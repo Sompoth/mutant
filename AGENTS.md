@@ -1,0 +1,42 @@
+# Working on MUTANT.IO
+
+The current deliverable is the application foundation. Check the requested stage in [the development plan](DEVELOPMENT_PLAN.md) before adding a feature.
+
+## Code ownership
+
+| Unit                   | Responsibility                                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `apps/client`          | React menus and HUD, PixiJS rendering, browser input adapters and the network client. Keep each concern in its own module. |
+| `apps/server`          | Process configuration, HTTP health, Colyseus transport and eventual room authority. Future storage adapters belong here.   |
+| `packages/shared`      | Wire contracts, protocol versions and small platform-neutral helpers shared by both apps.                                  |
+| `packages/simulation`  | Deterministic state transitions for both the server and the local runner.                                                  |
+| `packages/game-config` | Immutable gameplay and balance settings, including units.                                                                  |
+| `packages/test-utils`  | Reusable fixtures and test helpers. Keep imports from this package in tests.                                               |
+| `assets`               | Original artwork and asset source files. Record provenance for third-party material.                                       |
+
+## Implementation rules
+
+- Use strict TypeScript. Import workspace packages through their public `@mutant-io/*` exports. Keep platform-specific dependencies in the application that owns them.
+- Put rules, validation and state transitions outside React components. Let the HUD read view state and send commands through the input layer. The renderer owns Pixi resources, camera state and cleanup on unmount.
+- Pass time, inputs and randomness explicitly to future simulation steps. Preserve input order and use an injected seed for repeatable runs. Keep browser APIs, network calls, file access and system clocks outside the simulation.
+- Add a balance value once in `game-config`, with a meaningful name and unit. Keep deployment addresses, ports and secrets in environment configuration. Document new environment variables and distinguish browser-visible settings from server-only values.
+- The server owns gameplay outcomes. Validate future messages where they cross the network boundary, translate them into commands and publish server-owned state. Version incompatible wire changes and test their handling.
+- Keep persistence behind a server adapter when progression is introduced. Preserve a local development path with ordinary open-source tooling.
+- Use pnpm and the committed lockfile. Check engine requirements, peer ranges and the relevant upstream release notes before changing a dependency. Keep the package manifest and lockfile in the same commit.
+
+## Verification
+
+Run these from the workspace root.
+
+```sh
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm test:e2e
+```
+
+Use Vitest for deterministic unit cases and real HTTP integration checks. Give network tests an ephemeral port and close their listeners. Use Playwright for browser behavior, including viewport sizing, canvas initialization, input and development diagnostics. Exercise keyboard access and a narrow viewport when changing the shell. Keep diagnostics behind Vite's development flag.
+
+Update architecture notes when ownership or data flow changes. Record which checks ran and any environment limitation that prevented a check. Keep build output, dependency stores, personal environment files and test artifacts out of Git.

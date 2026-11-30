@@ -1,0 +1,44 @@
+import type { CSSProperties } from 'react'
+
+const paths = {
+  fullscreen: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5',
+  minimize: 'M3 8h5V3m13 5h-5V3M8 21v-5H3m13 5v-5h5',
+  scope: 'M12 2v4m0 12v4M2 12h4m12 0h4M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-6-1v2',
+  pulse: 'M2 13h4l3-8 4 14 3-9 2 3h4',
+  chevron: 'm6 14 6-6 6 6',
+  minus: 'M5 12h14',
+  plus: 'M5 12h14m-7-7v14',
+  fit: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5m-3-10a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
+  mouse: 'M7 11V8a5 5 0 0 1 10 0v8a5 5 0 0 1-10 0v-5Zm5-5v5',
+  hand: 'M7.2 12V6a1.4 1.4 0 0 1 2.8 0v5-7a1.4 1.4 0 0 1 2.8 0v7-6a1.4 1.4 0 0 1 2.8 0v6-3a1.4 1.4 0 0 1 2.8 0v7c0 4-2.8 6-6.2 6-2.2 0-3.5-.9-4.9-2.7l-3.5-4.7a1.4 1.4 0 0 1 2.1-1.9l2 2',
+  layers: 'm3 8 9-5 9 5-9 5-9-5Zm1 5 8 4 8-4M4 17l8 4 8-4',
+  signal: 'M4 19v-3m5 3v-7m5 7V8m5 11V4',
+  terminal: 'm4 6 5 5-5 5m8 1h7',
+}
+export type IconName = keyof typeof paths
+export function Icon({
+  name,
+  size = 16,
+  style,
+}: {
+  name: IconName
+  size?: number
+  style?: CSSProperties
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      style={style}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={paths[name]} />
+    </svg>
+  )
+}

@@ -1,0 +1,13 @@
+.git
+docs
+**/.tools
+**/node_modules
+**/dist
+**/coverage
+**/test-results
+**/playwright-report
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+**/.pnpm-store
+**/*.log

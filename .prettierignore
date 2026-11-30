@@ -1,0 +1,9 @@
+node_modules
+.tools
+.pnpm-store
+dist
+coverage
+playwright-report
+test-results
+pnpm-lock.yaml
+*.tsbuildinfo

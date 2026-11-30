@@ -1,0 +1,23 @@
+{
+  "name": "@mutant-io/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch --include ../../packages/shared/dist src/index.ts --load-env",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "test": "vitest run --root ../.. apps/server/test"
+  },
+  "dependencies": {
+    "@colyseus/core": "0.16.26",
+    "@colyseus/schema": "3.0.76",
+    "@colyseus/ws-transport": "0.16.5",
+    "@mutant-io/shared": "workspace:*",
+    "@pm2/io": "6.1.0"
+  }
+}
