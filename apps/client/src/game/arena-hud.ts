@@ -23,5 +23,10 @@ export function surveyArena(arena: Arena, local: Player) {
     })
   entries.sort((a, b) => b.mass - a.mass || a.id - b.id)
   const rank = entries.findIndex((entry) => entry.local) + 1
-  return { rank, population: entries.length, leaders: entries.slice(0, 3), contacts: entries }
+  return {
+    rank,
+    population: entries.length,
+    leaders: entries.slice(0, 3),
+    contacts: entries.map((row) => ({ ...row, cells: arena.players.get(row.id)!.cells.size })),
+  }
 }

@@ -16,7 +16,7 @@ import {
   type Point,
 } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
-import { moveCell, updateAim } from './movement.js'
+import { moveCell, updateAim, separateSiblings } from './movement.js'
 import { SpatialHash } from './spatial-hash.js'
 import type { ArenaEvent, ArenaEventKind } from './events.js'
 
@@ -28,9 +28,11 @@ export class Arena {
   readonly players = new Map<number, Player>()
   readonly index = new SpatialHash<Entity>()
   readonly pellets = new Set<Pellet>()
+  readonly hazards = new Set<Hazard>()
+  private relocated: Point[] = []
   /** Receipts for the most recent step. Hosts read them before advancing again. */
   readonly events: ArenaEvent[] = []
-  readonly massFlow = { spawned: 0, adjusted: 0, decayed: 0, expired: 0 }
+  readonly massFlow = { spawned: 0, adjusted: 0, decayed: 0, expired: 0, departed: 0 }
   private nextId = 1
   private randomState: number
 
@@ -73,14 +75,23 @@ export class Arena {
     return food
   }
   addHazard(point: Point) {
-    return this.add<Hazard>({
+    const hazard = this.add<Hazard>({
       id: this.nextId++,
       kind: 'hazard',
       x: point.x,
       y: point.y,
       radius: rules.hazardRadius,
-      readyAt: 0,
+      previousX: point.x,
+      previousY: point.y,
+      vx: 0,
+      vy: 0,
+      mass: rules.hazardMass,
     })
+    hazard.previousX = hazard.x
+    hazard.previousY = hazard.y
+    this.hazards.add(hazard)
+    this.massFlow.spawned += hazard.mass
+    return hazard
   }
   private newCell(owner: Player, position: Point, mass: number): Cell {
     const cell = this.add<Cell>({
@@ -98,7 +109,9 @@ export class Arena {
       mass,
       radius: radiusForMass(mass),
       mergeAt: this.tick,
-      hazardContacts: new Set(),
+      birthX: position.x,
+      birthY: position.y,
+      bornAt: this.tick,
     })
     cell.previousX = cell.x
     cell.previousY = cell.y
@@ -115,6 +128,7 @@ export class Arena {
       ejectAt: this.tick,
       bornAt: this.tick,
       diedAt: null,
+      protectedUntil: 0,
       peakMass: mass,
       foodEaten: 0,
       cellsEaten: 0,
@@ -141,17 +155,41 @@ export class Arena {
           Math.hypot(body.x - point.x, body.y - point.y) > reach + body.radius,
       )
   }
-  respawn(id: number): boolean {
+  findSpawn(preferred?: Point, range = 0) {
+    const radius = radiusForMass(rules.startMass)
+    for (let i = 0; i < rules.spawnAttempts; i++) {
+      let point: Point
+      if (preferred && i < rules.spawnAttempts / 2) {
+        const angle = this.random() * Math.PI * 2,
+          distance = i === 0 ? 0 : range * (0.45 + 0.55 * this.random())
+        point = {
+          x: preferred.x + Math.cos(angle) * distance,
+          y: preferred.y + Math.sin(angle) * distance,
+        }
+      } else point = this.randomPoint()
+      if (this.clearForSpawn(point, radius)) return point
+    }
+    return undefined
+  }
+  removePlayer(id: number) {
+    const player = this.players.get(id)
+    if (!player) return
+    for (const cell of player.cells) {
+      this.massFlow.departed += cell.mass
+      this.remove(cell)
+    }
+    this.players.delete(id)
+  }
+  respawn(id: number, preferred?: Point, range = 0): boolean {
     const player = this.players.get(id)
     if (!player || player.diedAt === null) return false
-    const radius = radiusForMass(rules.startMass)
-    for (let attempt = 0; attempt < rules.spawnAttempts; attempt++) {
-      const point = this.randomPoint()
-      if (!this.clearForSpawn(point, radius)) continue
+    const point = this.findSpawn(preferred, range)
+    if (point) {
       this.newCell(player, point, rules.startMass)
       Object.assign(player, {
         bornAt: this.tick,
         diedAt: null,
+        protectedUntil: 0,
         peakMass: rules.startMass,
         foodEaten: 0,
         cellsEaten: 0,
@@ -192,6 +230,7 @@ export class Arena {
       if (!owner.cells.size) owner.diedAt = this.tick
     } else if (body.kind === 'food') this.foodCount--
     else if (body.kind === 'pellet') this.pellets.delete(body)
+    else if (body.kind === 'hazard') this.hazards.delete(body)
   }
   private record(kind: ArenaEventKind, cell: Cell, from: Point = cell) {
     this.events.push({
@@ -201,6 +240,7 @@ export class Arena {
       x: cell.x,
       y: cell.y,
       radius: cell.radius,
+      ...('id' in from && typeof from.id === 'number' ? { sourceId: from.id } : {}),
       fromX: from.x,
       fromY: from.y,
     })
@@ -213,6 +253,8 @@ export class Arena {
       { x: parent.x + dx * parent.radius, y: parent.y + dy * parent.radius },
       mass,
     )
+    child.birthX = parent.x
+    child.birthY = parent.y
     child.vx = parent.vx
     child.vy = parent.vy
     child.impulseX = dx * rules.splitImpulse
@@ -270,6 +312,77 @@ export class Arena {
       player.ejectAt = this.tick + ticksFor(rules.ejectCooldown)
     }
   }
+  private moveHazards() {
+    for (const h of this.hazards) {
+      h.previousX = h.x
+      h.previousY = h.y
+      if (!h.vx && !h.vy) continue
+      h.x += h.vx * dt
+      h.y += h.vy * dt
+      confine(h)
+      const drag = Math.exp(-rules.hazardDrag * dt)
+      h.vx = h.x <= h.radius || h.x >= rules.size - h.radius ? 0 : h.vx * drag
+      h.vy = h.y <= h.radius || h.y >= rules.size - h.radius ? 0 : h.vy * drag
+      if (Math.hypot(h.vx, h.vy) < 1) h.vx = h.vy = 0
+      this.index.update(h)
+    }
+  }
+  private hitHazard(p: Pellet) {
+    const dx = p.x - p.previousX,
+      dy = p.y - p.previousY,
+      a = dx * dx + dy * dy
+    let first: Hazard | undefined,
+      firstTime = Infinity
+    for (const h of this.index.query(
+      Math.min(p.previousX, p.x) - p.radius,
+      Math.min(p.previousY, p.y) - p.radius,
+      Math.max(p.previousX, p.x) + p.radius,
+      Math.max(p.previousY, p.y) + p.radius,
+    )) {
+      if (h.kind !== 'hazard') continue
+      const ox = p.previousX - h.x,
+        oy = p.previousY - h.y,
+        c = ox * ox + oy * oy - (p.radius + h.radius) ** 2,
+        b = ox * dx + oy * dy
+      const disc = b * b - a * c
+      const t = c <= 0 ? 0 : a > 0 && disc >= 0 ? (-b - Math.sqrt(disc)) / a : Infinity
+      if (t >= 0 && t <= 1 && t < firstTime) {
+        first = h
+        firstTime = t
+      }
+    }
+    if (!first) return false
+    const speed = Math.hypot(p.vx, p.vy)
+    if (speed > 0) {
+      first.vx += (p.vx / speed) * Math.min(speed, rules.hazardPush)
+      first.vy += (p.vy / speed) * Math.min(speed, rules.hazardPush)
+      const scale = Math.max(1, Math.hypot(first.vx, first.vy) / rules.hazardMaxSpeed)
+      first.vx /= scale
+      first.vy /= scale
+    }
+    first.mass += p.mass
+    this.remove(p)
+    return true
+  }
+  private replaceHazards() {
+    for (const old of this.relocated) {
+      const r = rules.hazardRadius,
+        span = rules.size - 2 * r
+      // The opposite half of the arena is a bounded fallback even in a packed world.
+      let destination = {
+        x: r + ((old.x - r + span / 2) % span),
+        y: r + ((old.y - r + span / 2) % span),
+      }
+      for (let i = 0; i < rules.spawnAttempts; i++) {
+        const point = { x: r + this.random() * span, y: r + this.random() * span }
+        if (Math.hypot(point.x - old.x, point.y - old.y) < rules.hazardRelocationDistance) continue
+        destination = point
+        if (this.clearForSpawn(point, r)) break
+      }
+      this.addHazard(destination)
+    }
+    this.relocated.length = 0
+  }
   private movePellets() {
     const drag = Math.exp(-rules.ejectDrag * dt)
     for (const pellet of this.pellets) {
@@ -285,7 +398,7 @@ export class Arena {
       pellet.vx *= drag
       pellet.vy *= drag
       confine(pellet)
-      this.index.update(pellet)
+      if (!this.hitHazard(pellet)) this.index.update(pellet)
     }
   }
   private siblings(player: Player) {
@@ -313,15 +426,7 @@ export class Arena {
           setMass(a, mass)
           this.record('merge', a, b)
         } else {
-          const separation = (radii - distance) * Math.min(1, rules.separationPerSecond * dt)
-          const sx = distance ? dx / distance : 1,
-            sy = distance ? dy / distance : 0
-          a.x -= sx * separation * fraction
-          a.y -= sy * separation * fraction
-          b.x += sx * separation * (1 - fraction)
-          b.y += sy * separation * (1 - fraction)
-          confine(a)
-          confine(b)
+          separateSiblings(a, b, dx, dy, distance)
           this.index.update(b)
         }
         this.index.update(a)
@@ -330,29 +435,33 @@ export class Arena {
   private interact(cell: Cell) {
     const player = this.players.get(cell.owner)!
     const r = cell.radius
-    const contacts = new Set<number>()
+    const protectedPlayer = player.protectedUntil > this.tick
     const nearby = this.index.query(cell.x - r, cell.y - r, cell.x + r, cell.y + r)
     for (const target of nearby) {
       const distance = Math.hypot(cell.x - target.x, cell.y - target.y)
       if (target.kind === 'hazard') {
         if (distance > cell.radius + target.radius) continue
-        contacts.add(target.id)
-        const pieces = Math.min(rules.hazardPieces, 1 + rules.maxCells - player.cells.size)
         if (
-          !cell.hazardContacts.has(target.id) &&
-          target.readyAt <= this.tick &&
-          cell.mass >= rules.hazardMinMass &&
-          pieces > 1
-        ) {
-          this.divide(player, cell, pieces, this.random() * 2 * Math.PI)
-          this.record('fracture', cell, target)
-          target.readyAt = this.tick + ticksFor(rules.hazardCooldown)
-        }
+          protectedPlayer ||
+          cell.mass < rules.hazardMinMass ||
+          cell.mass + target.mass > largestFittingMass
+        )
+          continue
+        this.remove(target)
+        this.relocated.push({ x: target.x, y: target.y })
+        setMass(cell, cell.mass + target.mass)
+        const pieces = Math.min(rules.hazardPieces, 1 + rules.maxCells - player.cells.size)
+        if (pieces > 1) this.divide(player, cell, pieces, this.random() * 2 * Math.PI)
+        this.index.update(cell)
+        this.record(pieces > 1 ? 'fracture' : 'feed', cell, target)
         continue
       }
       if (
         target.kind === 'cell' &&
-        (target.owner === cell.owner || cell.mass < target.mass * rules.consumeRatio)
+        (target.owner === cell.owner ||
+          protectedPlayer ||
+          this.players.get(target.owner)!.protectedUntil > this.tick ||
+          cell.mass < target.mass * rules.consumeRatio)
       )
         continue
       if (
@@ -375,7 +484,6 @@ export class Arena {
       if (target.kind === 'cell') player.cellsEaten++
       if (target.kind === 'food') player.foodEaten++
     }
-    cell.hazardContacts = contacts
   }
   step(inputs?: ReadonlyMap<number, PlayerInput>) {
     this.events.length = 0
@@ -386,6 +494,7 @@ export class Arena {
       const input = inputs?.get(player.id) ?? idleInput
       const center = groupCenter(player)
       updateAim(player, input.steering, center)
+      if (input.split || input.eject) player.protectedUntil = 0
       if (input.split) this.split(player)
       if (input.eject) this.eject(player)
       for (const cell of player.cells) {
@@ -402,12 +511,14 @@ export class Arena {
       this.siblings(player)
       actors.push(...player.cells)
     }
+    this.moveHazards()
     this.movePellets()
     actors.sort((a, b) => b.mass - a.mass || a.id - b.id)
     for (const cell of actors) if (this.entities.has(cell.id)) this.interact(cell)
     for (const player of this.players.values()) {
       if (player.cells.size) player.peakMass = Math.max(player.peakMass, groupCenter(player).mass)
     }
+    this.replaceHazards()
     const replenish = Math.min(rules.foodPerTick, this.foodTarget - this.foodCount)
     for (let i = 0; i < replenish; i++) this.addFood()
   }

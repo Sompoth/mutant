@@ -21,7 +21,10 @@ export interface Cell extends Moving {
   impulseX: number
   impulseY: number
   mergeAt: number
-  hazardContacts: Set<number>
+  /** Presentation origin of a newly divided cell. */
+  birthX: number
+  birthY: number
+  bornAt: number
 }
 export interface Food extends Disc {
   kind: 'food'
@@ -34,9 +37,9 @@ export interface Pellet extends Moving {
   edibleByOwnerAt: number
   expiresAt: number
 }
-export interface Hazard extends Disc {
+export interface Hazard extends Moving {
   kind: 'hazard'
-  readyAt: number
+  mass: number
 }
 export type Entity = Cell | Food | Pellet | Hazard
 export type Steering = { mode: 'idle' } | ({ mode: 'direction' | 'target' } & Point)
@@ -55,6 +58,7 @@ export interface Player {
   ejectAt: number
   bornAt: number
   diedAt: number | null
+  protectedUntil: number
   peakMass: number
   foodEaten: number
   cellsEaten: number

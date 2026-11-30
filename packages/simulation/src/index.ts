@@ -17,6 +17,8 @@ export * from './arena.js'
 export type { ArenaEvent, ArenaEventKind } from './events.js'
 export * from './fixed-step.js'
 export * from './sandbox.js'
+export { moveCell, separateSiblings } from './movement.js'
+export { SpatialHash } from './spatial-hash.js'
 
 export interface SimulationState {
   readonly tick: number

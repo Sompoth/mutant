@@ -40,3 +40,26 @@ it('uses actions once across catch-up ticks and starts a fresh reproducible worl
   session.reset(77)
   expect([...session.world.arena.entities.values()]).toEqual(first)
 })
+
+it('buffers a second quick split, repeats held eject and clears pending presses on loss of focus', () => {
+  const session = new LocalSession()
+  session.setMass(160)
+  session.action('split')
+  session.frame(34, 800, 600)
+  session.action('split')
+  expect(session.world.player.cells.size).toBe(2)
+  for (let i = 0; i < 11; i++) session.frame(34, 800, 600)
+  expect(session.world.player.cells.size).toBe(4)
+  let ejections = 0
+  session.onFeedback((e) => {
+    if (e.kind === 'eject' && e.owner === session.world.player.id) ejections++
+  })
+  session.holdEject(true)
+  for (let i = 0; i < 12; i++) session.frame(34, 800, 600)
+  expect(ejections).toBeGreaterThan(4)
+  session.action('eject')
+  session.stop()
+  const released = ejections
+  for (let i = 0; i < 18; i++) session.frame(34, 800, 600)
+  expect(ejections).toBe(released)
+})

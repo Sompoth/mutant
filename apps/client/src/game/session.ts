@@ -1,0 +1,304 @@
+import { arenaConfig as rules, simulationConfig } from '@mutant-io/game-config'
+import {
+  type Arena,
+  type Player,
+  type Entity,
+  ticksFor,
+  FixedStepClock,
+  groupCenter,
+  type ArenaEvent,
+  type PlayerInput,
+  type Point,
+  type Steering,
+} from '@mutant-io/simulation'
+import type { RoomStandings } from '@mutant-io/shared'
+import { regionAt, surveyArena } from './arena-hud'
+
+export type ControlMode = 'pointer' | 'wasd'
+export type Action = 'split' | 'eject'
+
+export interface ConnectionStatus {
+  roomId: string
+  state: 'joining' | 'live' | 'reconnecting' | 'lost'
+  ping: number | null
+  detail: string
+  connected: number
+}
+export abstract class GameSession {
+  network: ConnectionStatus | null = null
+  protected standings: RoomStandings | null = null
+  readonly guards = new Set<number>()
+  abstract respawn(): void
+  constructor(public world: { arena: Arena; player: Player }) {
+    this.snapshot = this.read()
+  }
+  clock = new FixedStepClock()
+  camera = { x: rules.size / 2, y: rules.size / 2, zoom: 1 }
+  controlMode: ControlMode = 'pointer'
+  showBounds = false
+  showBuckets = false
+  private pointer: Point | null = null
+  private steering: Steering = { mode: 'idle' }
+  private pending: Record<Action, number[]> = { split: [], eject: [] }
+  private available = { split: 0, eject: 0 }
+  private inputTick = 0
+  private heldEject = false
+  private urgent = false
+  private listeners = new Set<() => void>()
+  private hudElapsed = 0
+  protected message = ''
+  protected snapCamera = true
+  private feedback = new Set<(event: ArenaEvent) => void>()
+  private notice = ''
+  private noticeUntil = 0
+  private frameTime = 0
+  private frameCount = 0
+  private fps = 0
+  private renderFrames = 0
+  private renderMs = 0
+  private viewport = { width: 0, height: 0 }
+  private snapshot: ReturnType<GameSession['read']>
+
+  getSnapshot = () => this.snapshot
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  private read() {
+    const { arena, player } = this.world
+    const center = groupCenter(player)
+    const mergeAt = Math.max(arena.tick, ...Array.from(player.cells, (c) => c.mergeAt))
+    const survey = surveyArena(arena, player)
+    if (this.standings) {
+      const rows = this.standings.rows
+      survey.rank = rows.findIndex((row) => row.id === player.id) + 1
+      survey.population = rows.length
+      for (const contact of survey.contacts) contact.name = this.nameOf(contact.id)
+      survey.leaders = rows
+        .slice(0, 3)
+        .map((row) => ({ ...row, local: row.id === player.id, x: 0, y: 0 }))
+    }
+    return {
+      ...survey,
+      network: this.network ? { ...this.network } : null,
+      shieldSeconds: Math.max(
+        0,
+        Math.ceil((player.protectedUntil - arena.tick) / simulationConfig.ticksPerSecond),
+      ),
+      region: regionAt(
+        center.mass ? center.x : this.camera.x,
+        center.mass ? center.y : this.camera.y,
+      ),
+      fps: this.fps,
+      renderFrames: this.renderFrames,
+      renderMs: this.renderMs,
+      notice: arena.tick < this.noticeUntil ? this.notice : '',
+      splitCooldown: Math.max(0, player.splitAt - arena.tick) / simulationConfig.ticksPerSecond,
+      ejectCooldown: Math.max(0, player.ejectAt - arena.tick) / simulationConfig.ticksPerSecond,
+      viewX: this.camera.x / rules.size,
+      viewY: this.camera.y / rules.size,
+      viewWidth: this.viewport.width / (this.camera.zoom * rules.size),
+      viewHeight: this.viewport.height / (this.camera.zoom * rules.size),
+      alive: player.diedAt === null,
+      mass: Math.round(center.mass),
+      cells: player.cells.size,
+      x: Math.round(center.mass ? center.x : this.camera.x),
+      y: Math.round(center.mass ? center.y : this.camera.y),
+      peak: Math.round(player.peakMass),
+      food: player.foodEaten,
+      consumed: player.cellsEaten,
+      seconds: Math.floor(
+        ((player.diedAt ?? arena.tick) - player.bornAt) / simulationConfig.ticksPerSecond,
+      ),
+      mergeSeconds:
+        player.cells.size > 1
+          ? Math.ceil((mergeAt - arena.tick) / simulationConfig.ticksPerSecond)
+          : 0,
+      tick: arena.tick,
+      seed: arena.seed,
+      pellets: arena.pellets.size,
+      dropped: Math.round(this.clock.droppedMs),
+      mode: this.controlMode,
+      bounds: this.showBounds,
+      buckets: this.showBuckets,
+      message: this.message,
+    }
+  }
+  protected publish() {
+    this.snapshot = this.read()
+    this.listeners.forEach((listener) => listener())
+  }
+  onFeedback(listener: (event: ArenaEvent) => void) {
+    this.feedback.add(listener)
+    return () => {
+      this.feedback.delete(listener)
+    }
+  }
+  protected dispatch(event: ArenaEvent) {
+    if (event.owner === this.world.player.id) {
+      const notices = {
+        split: 'Cell divided',
+        merge: 'Cells recombined',
+        consume: 'Specimen absorbed',
+        fracture: 'Hazard fracture',
+        spawn: 'Specimen spawned',
+        death: 'Specimen lost',
+        eject: 'Mass ejected',
+        feed: '',
+      }
+      if (notices[event.kind]) {
+        this.urgent = true
+        this.notice = notices[event.kind]
+        this.noticeUntil = this.world.arena.tick + simulationConfig.ticksPerSecond * 2
+      }
+    }
+    this.feedback.forEach((listener) => listener(event))
+  }
+  signalSpawn() {
+    const [cell] = this.world.player.cells
+    if (cell)
+      this.dispatch({
+        kind: 'spawn',
+        owner: cell.owner,
+        cellId: cell.id,
+        x: cell.x,
+        y: cell.y,
+        fromX: cell.x,
+        fromY: cell.y,
+        radius: cell.radius,
+      })
+  }
+  setMode(mode: ControlMode) {
+    this.stop()
+    this.controlMode = mode
+    this.publish()
+  }
+  aimAtScreenOffset(x: number, y: number) {
+    if (this.controlMode === 'pointer') this.pointer = { x, y }
+  }
+  leavePointer() {
+    this.pointer = null
+  }
+  direction(x: number, y: number) {
+    this.pointer = null
+    const length = Math.max(1, Math.hypot(x, y))
+    this.steering = x || y ? { mode: 'direction', x: x / length, y: y / length } : { mode: 'idle' }
+  }
+  action(action: Action) {
+    if (this.world.player.cells.size && this.pending[action].length < rules.maxBufferedActions)
+      this.pending[action].push(this.inputTick + ticksFor(rules.actionBufferSeconds))
+  }
+  holdEject(held: boolean) {
+    this.heldEject = held
+  }
+  private takeAction(kind: Action, readyAt: number) {
+    const queue = this.pending[kind]
+    while (queue.length && queue[0]! < this.inputTick) queue.shift()
+    if (!queue.length && !(kind === 'eject' && this.heldEject)) return false
+    if (this.inputTick < this.available[kind] || this.world.arena.tick + 1 < readyAt) return false
+    queue.shift()
+    this.available[kind] =
+      this.inputTick + ticksFor(kind === 'split' ? rules.splitCooldown : rules.ejectCooldown)
+    return true
+  }
+  stop() {
+    this.direction(0, 0)
+    this.pending.split.length = this.pending.eject.length = 0
+    this.heldEject = false
+  }
+  frame(ms: number, width: number, height: number) {
+    const { player } = this.world
+    this.viewport.width = width
+    this.viewport.height = height
+    this.frameTime += ms
+    this.frameCount++
+    this.renderFrames++
+    this.renderMs += ms
+    if (this.frameTime >= 1000) {
+      this.fps = Math.round((this.frameCount * 1000) / this.frameTime)
+      this.frameCount = 0
+      this.frameTime = 0
+    }
+    this.clock.advance(ms, () => {
+      const pointer = this.pointer
+      const steering: Steering = pointer
+        ? {
+            mode: 'target',
+            x: Math.max(0, Math.min(rules.size, this.camera.x + pointer.x / this.camera.zoom)),
+            y: Math.max(0, Math.min(rules.size, this.camera.y + pointer.y / this.camera.zoom)),
+          }
+        : this.steering
+      this.inputTick++
+      this.advance({
+        steering,
+        split: this.takeAction('split', player.splitAt),
+        eject: this.takeAction('eject', player.ejectAt),
+      })
+    })
+    this.present(ms)
+    this.follow(ms, width, height)
+    this.hudElapsed += ms
+    if (this.urgent || this.hudElapsed >= 200 || this.snapshot.alive !== (player.diedAt === null)) {
+      this.urgent = false
+      this.hudElapsed = 0
+      this.publish()
+    }
+  }
+  private follow(ms: number, width: number, height: number) {
+    const { player } = this.world
+    if (!player.cells.size) return
+    const { mass } = groupCenter(player)
+    const alpha = this.clock.alpha
+    let x = 0,
+      y = 0
+    for (const c of player.cells) {
+      const point = this.positionOf(c, alpha)
+      x += (point.x * c.mass) / mass
+      y += (point.y * c.mass) / mass
+    }
+    let spread = 1
+    for (const c of player.cells) spread = Math.max(spread, Math.hypot(c.x - x, c.y - y) + c.radius)
+    const base = Math.min(1.65, Math.max(0.8, width / 650), height / 380)
+    const zoom = Math.max(
+      0.14,
+      Math.min(
+        base * (rules.startMass / Math.max(rules.startMass, mass)) ** 0.23,
+        Math.min(width, height) / (3.4 * spread),
+      ),
+    )
+    const blend = this.snapCamera ? 1 : 1 - Math.exp(-Math.max(0, ms) / 130)
+    this.camera.x += (x - this.camera.x) * blend
+    this.camera.y += (y - this.camera.y) * blend
+    this.camera.zoom += (zoom - this.camera.zoom) * blend
+    this.snapCamera = false
+  }
+  protected abstract advance(input: PlayerInput): void
+  protected present(_ms: number) {
+    void _ms
+  }
+  protected clearTiming() {
+    this.hudElapsed = 0
+    this.available = { split: 0, eject: 0 }
+  }
+  protected clearNotice() {
+    this.notice = ''
+    this.noticeUntil = 0
+  }
+  protected notify(message: string) {
+    this.message = message
+    this.publish()
+  }
+  nameOf(id: number) {
+    return this.standings?.rows.find((r) => r.id === id)?.name ?? (this.network ? 'Guest' : 'DUMMY')
+  }
+  positionOf(e: Entity, alpha: number): Point {
+    return 'previousX' in e
+      ? {
+          x: e.previousX + (e.x - e.previousX) * alpha,
+          y: e.previousY + (e.y - e.previousY) * alpha,
+        }
+      : e
+  }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { PresentationSettings } from '../game/preferences'
 import { ArenaAudio } from '../audio/arena-audio'
 import { Settings } from './Settings'
@@ -10,8 +10,10 @@ import { Icon } from './Icons'
 import { useObservation } from './useObservation'
 import { Sandbox } from './Sandbox'
 
+const OnlineArena = lazy(() => import('./OnlineArena'))
 export function App() {
-  const [playing, setPlaying] = useState(false)
+  const [playing, setPlaying] = useState<'local' | 'online' | null>(null)
+  const [nickname, setNickname] = useState('')
   const [settings] = useState(() => new PresentationSettings())
   const [audio] = useState(() => new ArenaAudio(settings))
   const [settingsOpen, showSettings] = useState(false)
@@ -52,15 +54,36 @@ export function App() {
           </button>
         </div>
       </header>
-      {playing ? (
-        <Sandbox settings={settings} audio={audio} onExit={() => setPlaying(false)} />
+      {playing === 'online' ? (
+        <Suspense
+          fallback={
+            <p className="arena-notice" role="status">
+              Opening public arena…
+            </p>
+          }
+        >
+          <OnlineArena
+            nickname={nickname}
+            settings={settings}
+            audio={audio}
+            onExit={() => setPlaying(null)}
+          />
+        </Suspense>
+      ) : playing === 'local' ? (
+        <Sandbox settings={settings} audio={audio} onExit={() => setPlaying(null)} />
       ) : (
         <Observation
           health={health}
           settings={settings}
+          nickname={nickname}
+          setNickname={setNickname}
+          onOnline={() => {
+            audio.unlock()
+            setPlaying('online')
+          }}
           onPlay={() => {
             audio.unlock()
-            setPlaying(true)
+            setPlaying('local')
           }}
         />
       )}
@@ -75,10 +98,16 @@ function Observation({
   health,
   settings,
   onPlay,
+  nickname,
+  setNickname,
+  onOnline,
 }: {
   health: ServerHealth
   settings: PresentationSettings
   onPlay: () => void
+  nickname: string
+  setNickname: (value: string) => void
+  onOnline: () => void
 }) {
   const [camera] = useState(() => new FieldCamera())
   const { zoom, x, y } = useSyncExternalStore(camera.subscribe, camera.get)
@@ -102,12 +131,31 @@ function Observation({
             <span>Sector 01</span>
             <i aria-hidden="true">/</i>Primordial Basin
           </div>
-          <button className="enter-sandbox" onClick={onPlay}>
-            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
-              <path d="M2 1v10l9-5z" fill="currentColor" />
-            </svg>
-            Play sandbox
-          </button>
+          <form
+            className="field-entry"
+            onSubmit={(e) => {
+              e.preventDefault()
+              onOnline()
+            }}
+          >
+            <label htmlFor="guest-name">Guest name</label>
+            <input
+              id="guest-name"
+              value={nickname}
+              maxLength={18}
+              placeholder="Guest"
+              autoComplete="off"
+              onChange={(e) => setNickname(e.target.value)}
+            />
+            <div>
+              <button type="submit" className="enter-sandbox">
+                Play online
+              </button>
+              <button type="button" className="practice-entry" onClick={onPlay}>
+                Play sandbox
+              </button>
+            </div>
+          </form>
         </div>
         {import.meta.env.DEV && <Diagnostics stats={stats} health={health} />}
         {failed && (

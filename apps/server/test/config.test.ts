@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readServerConfig } from '../src/config.js'
+import { readArenaOptions, readServerConfig } from '../src/config.js'
 
 describe('server configuration', () => {
   it('binds to loopback by default', () => {
@@ -15,6 +15,19 @@ describe('server configuration', () => {
 
   it.each(['', '-1', '0', '65536', '12x', '2.5', '1e3'])('rejects invalid port %j', (port) => {
     expect(() => readServerConfig({ SERVER_PORT: port })).toThrow('SERVER_PORT')
+  })
+
+  it('reads room capacity, snapshot rate, reconnect grace and spawn shield from the deployment', () => {
+    expect(
+      readArenaOptions({
+        ROOM_CAPACITY: '4',
+        SNAPSHOT_HZ: '10',
+        RECONNECT_SECONDS: '2',
+        SPAWN_PROTECTION_SECONDS: '1',
+      }),
+    ).toEqual({ capacity: 4, snapshotHz: 10, graceSeconds: 2, protectionSeconds: 1 })
+    expect(() => readArenaOptions({ SNAPSHOT_HZ: '31' })).toThrow('SNAPSHOT_HZ')
+    expect(() => readArenaOptions({ ROOM_CAPACITY: '0' })).toThrow('ROOM_CAPACITY')
   })
 
   it('rejects an empty host', () => {

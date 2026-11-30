@@ -1,6 +1,6 @@
 # MUTANT.IO
 
-A browser game about growing and dividing microscopic organisms. Choose **Play sandbox** in the observation field to enter the seeded local arena. The browser runs the game rules and renders the world with PixiJS. The header shows the health of the separate Colyseus server. Online rooms are scheduled for Stage 3. [Development plan](DEVELOPMENT_PLAN.md)
+A browser game about growing and dividing microscopic organisms. Choose **Play online** for a shared public arena or **Play sandbox** to practice locally. Both modes use the same simulation and PixiJS renderer. [Development plan](DEVELOPMENT_PLAN.md)
 
 ## Run locally
 
@@ -11,13 +11,19 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open [the observation field](http://127.0.0.1:5173/) and [the server health endpoint](http://127.0.0.1:2567/health). The browser requests `/health` on its own origin. Vite forwards that request to the server. The diagnostics panel is available in development builds.
+Open [the observation field](http://127.0.0.1:5173/) and [the server health endpoint](http://127.0.0.1:2567/health). The browser requests `/health` on its own origin. Vite forwards that request to the server. The diagnostics panel is available in development builds. If Vite reports that port 5173 is occupied, open the existing URL first. To run a second workspace instance, give it distinct `CLIENT_PORT` and `SERVER_PORT` values.
 
 All defaults work without configuration. To change the client or server host, port, or proxy target, copy [.env.example](.env.example) to `.env` in the repository root and restart the development command. Set `CLIENT_PROXY_TARGET` when the server runs on another host. Local development requires no account or external service.
 
+## Play online
+
+Open the observation field in two tabs or browsers. Enter guest names and choose **Play online** in each. The room ID and online count appear in the bottom bar. The minimap shows nearby opponents and the leaderboard ranks the whole room. New arrivals receive a three-second shield. Splitting or ejecting ends it early.
+
+A dropped connection leaves your cells in play and vulnerable. Keep the tab open to reconnect within the default 12-second window. **Respawn** starts another life in the same room. After a server restart or expired reservation, **Join new arena** starts fresh. The room capacity, snapshot rate, spawn shield and reconnection window are configurable in the root environment. [Room protocol and verification](docs/stage-3.md)
+
 ## Play the local sandbox
 
-You start at mass 40. Follow the food trail to the right to grow and reach a small purple dummy. Larger dummies can absorb you. Amber hazards fracture a cell once it reaches mass 64.
+You start at mass 40. Follow the food trail to the right to grow and reach a small purple dummy. Larger dummies can absorb you. A cell with at least 64 mass can eat an amber hazard. It gains the hazard’s 20 base mass plus any pellets the hazard absorbed, then fractures into available cell slots. A fresh hazard appears elsewhere. Shoot a pellet into a hazard to push it along your aim.
 
 | Control             | Action                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -25,7 +31,7 @@ You start at mass 40. Follow the food trail to the right to grow and reach a sma
 | WASD                | Select **WASD** in the steering menu for keyboard movement.                                                               |
 | Touch               | Drag the joystick to steer. Lift your finger to brake.                                                                    |
 | Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup. |
-| W or **Eject**      | Eject a pellet from each eligible cell. In WASD mode, E ejects and W moves up.                                            |
+| W or **Eject**      | Tap to eject once, or hold the key to keep firing. In WASD mode, E ejects and W moves up.                                 |
 | **Respawn**         | Start another life in the same arena.                                                                                     |
 
 In development, **Lab tools** can place food, dummies or a hazard ahead of your oldest cell, adjust total mass, show collision circles and spatial buckets, and reset the arena to a chosen seed. Starting another sandbox session also starts a fresh arena. [Stage 1 rules and verification](docs/stage-1.md)
@@ -45,9 +51,10 @@ During play, rank compares the total mass of living players and practice dummies
 | `pnpm install --frozen-lockfile`        | Install the locked workspace dependencies.                                                                                  |
 | `pnpm dev`                              | Build shared packages once, then watch both apps and all four packages.                                                     |
 | `pnpm build`                            | Compile workspace dependencies in order, bundle the client in `apps/client/dist` and emit the server in `apps/server/dist`. |
-| `pnpm test`                             | Run deterministic unit tests and HTTP integration tests with Vitest.                                                        |
+| `pnpm test`                             | Run simulation, contract, prediction, HTTP and WebSocket integration tests.                                                 |
 | `pnpm exec playwright install chromium` | Install the browser used by the end-to-end suite.                                                                           |
 | `pnpm test:e2e`                         | Start an isolated client and server on ports 15173 and 12567 and run desktop and mobile Chromium tests.                     |
+| `pnpm load:arena`                       | Exercise a real server with 10, 25 and 50 headless WebSocket clients.                                                       |
 | `pnpm lint`                             | Run ESLint, including React Hooks rules.                                                                                    |
 | `pnpm typecheck`                        | Check application code, packages, tests and runner configs under strict TypeScript.                                         |
 | `pnpm format` / `pnpm format:check`     | Apply or verify Prettier formatting.                                                                                        |
@@ -59,16 +66,16 @@ Run `pnpm profile:client` to build and measure local play at the three Stage 2 v
 
 ## Workspace
 
-| Path                                         | Owns                                                                               |
-| -------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [apps/client](apps/client)                   | Local game session, input, camera, React HUD, network health and PixiJS rendering. |
-| [apps/server](apps/server)                   | HTTP and Colyseus WebSocket lifecycle and environment configuration.               |
-| [packages/shared](packages/shared)           | Versioned health contract and runtime validation.                                  |
-| [packages/simulation](packages/simulation)   | Seeded arena, fixed-step clock, entity index, movement and interaction rules.      |
-| [packages/game-config](packages/game-config) | Shared timing, physical units, balance values and local practice layout.           |
-| [packages/test-utils](packages/test-utils)   | Fixed-step replay helper used in tests.                                            |
-| [assets](assets)                             | Original brand, organism atlas, habitat artwork and bundled font licenses.         |
-| [tests/browser](tests/browser)               | Desktop and touch gameplay, viewport, HUD and connectivity checks.                 |
+| Path                                         | Owns                                                                                          |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [apps/client](apps/client)                   | Local and online sessions, input, camera, React HUD, prediction and PixiJS rendering.         |
+| [apps/server](apps/server)                   | Public authoritative Colyseus rooms, per-seat visibility, HTTP and environment configuration. |
+| [packages/shared](packages/shared)           | Versioned health, input, snapshot and standings contracts with input validation.              |
+| [packages/simulation](packages/simulation)   | Seeded arena, fixed-step clock, entity index, movement and interaction rules.                 |
+| [packages/game-config](packages/game-config) | Shared timing, physical units, balance values and local practice layout.                      |
+| [packages/test-utils](packages/test-utils)   | Fixed-step replay helper used in tests.                                                       |
+| [assets](assets)                             | Original brand, organism atlas, habitat artwork and bundled font licenses.                    |
+| [tests/browser](tests/browser)               | Desktop and touch gameplay, viewport, HUD and connectivity checks.                            |
 
 The lockfile pins transitive versions. The Vite 6 and Vitest 3 lines support the workspace's Node 20 runtime. Package installation enforces engine and peer compatibility. [Vite 6 Node support](https://vite.dev/blog/announcing-vite6#node-js-support) · [pnpm compatibility](https://pnpm.io/installation#compatibility)
 

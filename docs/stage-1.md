@@ -2,6 +2,8 @@
 
 Select **Play sandbox** in the observation field. A teal cell starts at the center of a seeded 12,000 × 12,000 world. Food leads east to a smaller dummy. A larger dummy sits southwest of the starting point and an amber hazard sits north. The default layout starts with 3,200 food particles, 52 practice opponents and 64 hazards. Device controls and local startup commands are in the [README](../README.md).
 
+This report records the original Stage 1 tuning. Both current play modes use the revised tick rate, hazard transfers, merge timers and input buffers. [Current rules](stage-3.md#gameplay-tuning)
+
 ## Simulation contract
 
 `Arena.step(inputs)` advances one 50 ms tick. Each owner can provide a direction, a world target or neutral steering, plus split and eject requests. The browser buffers a button press until one simulation tick consumes it. The clock runs at most five ticks per render frame and records discarded whole ticks in **Lab tools → Dropped time**. A sub-tick remainder drives presentation interpolation.

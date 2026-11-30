@@ -50,6 +50,19 @@ export function moveCell(cell: Cell, input: Steering, center: Point) {
   confine(cell)
 }
 
+/** Soft separation for a pair that is still on its merge cooldown. */
+export function separateSiblings(a: Cell, b: Cell, dx: number, dy: number, distance: number) {
+  const fraction = b.mass / (a.mass + b.mass)
+  const separation = (a.radius + b.radius - distance) * Math.min(1, rules.separationPerSecond * dt)
+  const sx = distance ? dx / distance : 1,
+    sy = distance ? dy / distance : 0
+  a.x -= sx * separation * fraction
+  a.y -= sy * separation * fraction
+  b.x += sx * separation * (1 - fraction)
+  b.y += sy * separation * (1 - fraction)
+  confine(a)
+  confine(b)
+}
 export function updateAim(player: Player, steering: Steering, center: Point) {
   const aim = aimVector(steering, center)
   const length = Math.hypot(aim.x, aim.y)

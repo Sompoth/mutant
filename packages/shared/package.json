@@ -2,6 +2,10 @@
   "name": "@mutant-io/shared",
   "version": "0.1.0",
   "private": true,
+  "dependencies": {
+    "@mutant-io/simulation": "workspace:*",
+    "@mutant-io/game-config": "workspace:*"
+  },
   "type": "module",
   "files": [
     "dist"

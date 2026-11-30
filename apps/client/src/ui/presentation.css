@@ -1,3 +1,55 @@
+/* Public arena and local practice share the field shell. */
+.field-entry {
+  display: grid;
+  gap: 6px;
+  width: max-content;
+  margin-top: 12px;
+  pointer-events: auto;
+}
+.field-entry label {
+  color: #b3cbc9;
+  font-size: 11px;
+}
+.field-entry input {
+  width: 100%;
+  max-width: 205px;
+  background: #0c1827e8;
+  border: 1px solid #506675;
+  border-radius: 5px;
+  padding: 7px 10px;
+  color: #e4f5ee;
+  font-size: 13px;
+}
+.field-entry > div {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.field-entry .enter-sandbox {
+  margin: 0;
+}
+.practice-entry {
+  background: #111c2be8;
+  border: 1px solid #56697a;
+  border-radius: 6px;
+  color: #daebe8;
+  padding: 9px 11px;
+  min-height: 42px;
+  font-size: 12px;
+}
+.connection-panel p {
+  max-width: 32ch;
+  margin: 10px 0;
+  color: #d2dde6;
+}
+.connection-panel .practice-entry {
+  margin: 8px 0 0;
+}
+@media (max-width: 510px) {
+  .arena-status:has(.room-code) .footer-group:last-child {
+    display: none;
+  }
+}
 /* Presentation for the local field, safe-area HUD and native modal. */
 :root {
   --mint: #80efd0;

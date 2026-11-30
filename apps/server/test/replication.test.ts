@@ -1,0 +1,115 @@
+import { expect, it } from 'vitest'
+import { arenaConfig, networkConfig } from '@mutant-io/game-config'
+import { Arena, groupCenter, idleInput, type PlayerInput } from '@mutant-io/simulation'
+import type { ArenaSnapshot, InputFrame } from '@mutant-io/shared'
+import { ArenaReplica } from '../../client/src/network/replica.js'
+import { InterestView } from '../src/room-snapshot.js'
+
+it('sends stationary food once, evicts out-of-interest entities and filters event locations', () => {
+  const arena = new Arena(8, 0),
+    self = arena.addPlayer({ x: 2500, y: 2500 })
+  const nearby = arena.addFood({ x: 2700, y: 2500 }),
+    far = arena.addFood({ x: 10000, y: 2500 })
+  const view = new InterestView(),
+    replica = new ArenaReplica()
+  const initial = view.frame(arena, self, 0)
+  expect(initial.bodies.map((b) => b.id)).toContain(nearby.id)
+  expect(initial.bodies.map((b) => b.id)).not.toContain(far.id)
+  replica.apply(structuredClone(initial))
+  expect(view.frame(arena, self, 0).bodies.some((b) => b.id === nearby.id)).toBe(false)
+  const c = [...self.cells][0]!
+  c.x = 10000
+  arena.index.update(c)
+  view.collect(self, [
+    { kind: 'split', owner: 999, cellId: 444, x: 0, y: 0, fromX: 0, fromY: 0, radius: 10 },
+  ])
+  const moved = view.frame(arena, self, 0)
+  expect(moved.events).toHaveLength(0)
+  expect(moved.removed).toContain(nearby.id)
+  replica.apply(structuredClone(moved))
+  expect(replica.world.arena.entities.has(nearby.id)).toBe(false)
+  expect(replica.world.arena.entities.has(far.id)).toBe(true)
+})
+
+it('replays unacknowledged movement through ordered delay and jitter, and settles at the server stop position', () => {
+  const arena = new Arena(17, 0),
+    self = arena.addPlayer({ x: 800, y: 1000 })
+  const remote = arena.addPlayer({ x: 900, y: 1500 }),
+    remoteCell = [...remote.cells][0]!
+  const view = new InterestView(),
+    replica = new ArenaReplica()
+  replica.apply(structuredClone(view.frame(arena, self, 0)))
+  const delivery: { due: number; frame: ArenaSnapshot }[] = []
+  let peak = 0,
+    previousX = 0,
+    seenInterpolation = false
+  for (let tick = 1; tick <= 90; tick++) {
+    const go: PlayerInput = { steering: { mode: 'direction', x: 1, y: 0 } }
+    const frame: InputFrame = { v: 1, seq: tick, ...(tick <= 28 ? go : idleInput) }
+    expect(replica.predict(frame)).toBe(true)
+    arena.step(
+      new Map([
+        [self.id, frame],
+        [remote.id, go],
+      ]),
+    )
+    if (tick % 3 !== 0) {
+      const lag = [1, 4, 2, 3][tick % 4]!
+      delivery.push({
+        due: Math.max(tick + lag, delivery.at(-1)?.due ?? 0),
+        frame: structuredClone(view.frame(arena, self, tick)),
+      })
+    }
+    while (delivery.length && delivery[0]!.due <= tick) replica.apply(delivery.shift()!.frame)
+    replica.present(1000 / 30)
+    const predicted = groupCenter(replica.world.player)
+    expect(predicted.x).toBeCloseTo(groupCenter(self).x, 6)
+    expect(predicted.x).toBeGreaterThanOrEqual(previousX - 1e-8)
+    previousX = predicted.x
+    peak = Math.max(peak, replica.pending)
+    const copy = replica.world.arena.entities.get(remoteCell.id)!
+    const render = replica.position(copy, 1)
+    expect(render.x).toBeLessThanOrEqual(copy.x + 0.0001)
+    if (render.x < copy.x) seenInterpolation = true
+  }
+  expect(peak).toBeGreaterThan(1)
+  expect(seenInterpolation).toBe(true)
+  const snapshot = structuredClone(view.frame(arena, self, 90))
+  replica.apply(snapshot)
+  expect(replica.pending).toBe(0)
+  expect(replica.apply({ ...snapshot, tick: 2 })).toBe(false)
+  // During an interruption prediction memory stays bounded and authoritative outcomes never run locally.
+  for (let i = 0; i < networkConfig.maxPredictionHistory; i++)
+    expect(replica.predict({ v: 1, seq: 91 + i, ...idleInput, split: true, eject: true })).toBe(
+      true,
+    )
+  expect(replica.predict({ v: 1, seq: 1000, ...idleInput })).toBe(false)
+  expect(replica.world.player.cells.size).toBe(1)
+  expect(groupCenter(replica.world.player).mass).toBe(arenaConfig.startMass)
+  arena.setPlayerMass(self.id, 80)
+  view.baseline = true
+  replica.apply(structuredClone(view.frame(arena, self, 1000)))
+  expect(replica.pending).toBe(0)
+  expect(groupCenter(replica.world.player).mass).toBe(80)
+})
+
+it('accepts server collision corrections without predicting a winner or keeping a ghost cell', () => {
+  const arena = new Arena(7, 0),
+    self = arena.addPlayer({ x: 6000, y: 6000 })
+  const rival = arena.addPlayer({ x: 6100, y: 6000 }, 100),
+    view = new InterestView(),
+    replica = new ArenaReplica()
+  replica.apply(structuredClone(view.frame(arena, self, 0)))
+  const cell = [...self.cells][0]!,
+    killer = [...rival.cells][0]!
+  const input: InputFrame = { v: 1, seq: 1, steering: { mode: 'direction', x: 1, y: 0 } }
+  replica.predict(input)
+  expect(replica.world.player.cells.size).toBe(1)
+  killer.x = cell.x + 8
+  arena.index.update(killer)
+  arena.step(new Map([[self.id, input]]))
+  replica.apply(structuredClone(view.frame(arena, self, 1)))
+  expect(replica.world.arena.entities.has(cell.id)).toBe(false)
+  expect(replica.world.player.diedAt).toBe(arena.tick)
+  expect(replica.world.arena.entities.get(killer.id)?.mass).toBe(140)
+})

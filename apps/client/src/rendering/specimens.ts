@@ -91,8 +91,8 @@ export class Organism {
       !this.visualRadius || reduced
         ? radius
         : Math.max(
-            0.89 * radius,
-            Math.min(radius * 1.11, this.visualRadius + (radius - this.visualRadius) * blend),
+            0.7 * radius,
+            Math.min(radius * 1.4, this.visualRadius + (radius - this.visualRadius) * blend),
           )
     if (speed > 4 && this.kind !== 'phage') {
       const diff = Math.atan2(vy, vx) - this.angle

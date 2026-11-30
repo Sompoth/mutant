@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { HEALTH_PATH } from '@mutant-io/shared'
-import { readServerConfig } from './config.js'
+import { readServerConfig, readArenaOptions } from './config.js'
 import { createGameServer } from './server.js'
 
 if (process.argv.includes('--load-env')) {
@@ -12,7 +12,10 @@ if (process.argv.includes('--load-env')) {
 }
 
 const { host, port } = readServerConfig(process.env)
-const { multiplayer } = createGameServer({ handleSignals: true })
+const { multiplayer } = createGameServer({
+  handleSignals: true,
+  arena: readArenaOptions(process.env),
+})
 try {
   await multiplayer.listen(port, host)
   const address = host.includes(':') ? `[${host}]` : host

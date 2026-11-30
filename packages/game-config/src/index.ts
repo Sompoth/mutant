@@ -1,5 +1,5 @@
 /** The server and local simulation advance at the same fixed tick rate. */
-export const simulationConfig = Object.freeze({ ticksPerSecond: 20 })
+export const simulationConfig = Object.freeze({ ticksPerSecond: 30 })
 
 /** Distances are world units, speeds are units/second and timers are seconds. */
 export const arenaConfig = Object.freeze({
@@ -28,26 +28,53 @@ export const arenaConfig = Object.freeze({
   maxCells: 16,
   minSplitMass: 32,
   splitImpulse: 430,
-  splitCooldown: 0.45,
+  splitCooldown: 0.27,
+  actionBufferSeconds: 0.5,
+  maxBufferedActions: 3,
   impulseDrag: 3.2,
-  mergeBase: 2.6,
-  mergePerSqrtMass: 0.12,
-  mergeOverlap: 0.82,
+  mergeBase: 10,
+  mergePerSqrtMass: 0.28,
+  mergeOverlap: 0.48,
   ejectMass: 4,
   ejectMinRemaining: 10,
-  ejectCooldown: 0.22,
-  ejectImpulse: 380,
-  ejectDrag: 3.5,
+  ejectCooldown: 0.14,
+  ejectImpulse: 740,
+  ejectDrag: 1.9,
   ejectClearance: 5,
   ejectOwnerGrace: 1.15,
   ejectLifetime: 32,
   hazardRadius: 34,
   hazardMinMass: 64,
   hazardPieces: 4,
-  hazardCooldown: 2.5,
+  hazardMass: 20,
+  hazardPush: 240,
+  hazardMaxSpeed: 500,
+  hazardDrag: 2.2,
+  hazardRelocationDistance: 600,
   spawnClearance: 130,
   spawnAttempts: 32,
   maxCatchUpTicks: 5,
+})
+
+export const networkConfig = Object.freeze({
+  snapshotHz: 20,
+  capacity: 50,
+  graceSeconds: 12,
+  reconnectRetryMs: 650,
+  protectionSeconds: 3,
+  interestRadius: 1400,
+  maxInterestRadius: 3500,
+  nearSpawnRange: 540,
+  maxInputRate: 66,
+  maxInputQueue: 12,
+  inputTimeoutSeconds: 0.25,
+  maxPredictionHistory: 48,
+  interpolationMs: 110,
+  maxSnapshots: 8,
+  standingsMs: 500,
+  pingMs: 1000,
+  maxInboundBytes: 2048,
+  maxEventsPerFrame: 128,
 })
 
 /** Local practice layout and developer tools, independent of the arena rules. */

@@ -1,3 +1,20 @@
+import { networkConfig, simulationConfig } from '@mutant-io/game-config'
+
+export function readArenaOptions(env: NodeJS.ProcessEnv) {
+  function setting(name: string, fallback: number, max: number) {
+    if (env[name] === undefined) return fallback
+    const n = Number(env[name])
+    if (!Number.isInteger(n) || n < 1 || n > max)
+      throw new Error(name + ' must be an integer from 1 to ' + max + '.')
+    return n
+  }
+  return {
+    capacity: setting('ROOM_CAPACITY', networkConfig.capacity, 100),
+    graceSeconds: setting('RECONNECT_SECONDS', networkConfig.graceSeconds, 60),
+    protectionSeconds: setting('SPAWN_PROTECTION_SECONDS', networkConfig.protectionSeconds, 15),
+    snapshotHz: setting('SNAPSHOT_HZ', networkConfig.snapshotHz, simulationConfig.ticksPerSecond),
+  }
+}
 export interface ServerConfig {
   readonly host: string
   readonly port: number

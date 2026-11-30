@@ -16,6 +16,7 @@ export class FixedStepClock {
     this.remainderMs += elapsedMs
     const count = Math.floor((this.remainderMs + 1e-7) / tickMs)
     this.remainderMs = Math.max(0, this.remainderMs - count * tickMs)
+    if (this.remainderMs < 1e-7) this.remainderMs = 0
     const run = Math.min(count, arenaConfig.maxCatchUpTicks)
     this.droppedMs += (count - run) * tickMs
     for (let n = 0; n < run; n++) step()

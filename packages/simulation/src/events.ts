@@ -15,6 +15,7 @@ export interface ArenaEvent extends Point {
   kind: ArenaEventKind
   owner: number
   cellId: number
+  sourceId?: number
   radius: number
   fromX: number
   fromY: number

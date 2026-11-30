@@ -2,7 +2,7 @@
 
 This roadmap follows Steps 0–10 of `docs/MUTANT_IO_Complete_Codex_Prompts.docx`. Use the matching step in the guide for detailed rules, tuning values and test scenarios.
 
-**Current status.** Stage 0 established the foundation at `7dd5e41`. Stage 1 delivered the local sandbox at `1618819`. Stage 2 completed the original organism art, animated arena, audio and responsive HUD. The next stage is **Stage 3 · Real-time online multiplayer**. [Stage 1 verification](docs/stage-1.md) · [Stage 2 verification](docs/stage-2.md)
+**Current status.** Stage 0 established the foundation at `7dd5e41`. Stage 1 delivered the local sandbox at `1618819`. Stage 2 delivered the organism art, animation, audio and responsive HUD at `eb7f088`. Stage 3 adds authoritative public arenas, guest reconnection and shared hazard and cell tuning. Next is **Stage 4 · Intelligent AI opponents**. [Stage 1 verification](docs/stage-1.md) · [Stage 2 verification](docs/stage-2.md) · [Stage 3 protocol and measurements](docs/stage-3.md)
 
 Stages 0–7 establish the core gameplay proof of concept (POC). Stage 8 is an optional progression and cosmetics experiment that can follow a successful gameplay playtest. Apply the relevant Stage 9 checks and Stage 10 deployment checks to any externally shared build, including one that defers Stage 8.
 

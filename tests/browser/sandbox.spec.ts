@@ -102,8 +102,9 @@ test('splits, ejects and naturally merges through the keyboard and touch actions
   await expect(stat(page, 'Owned cells')).toHaveText('2')
   if (desktop) await page.keyboard.press('w')
   else await page.getByRole('button', { name: 'Eject mass' }).tap()
-  await expect.poll(() => value(page, 'Ejected pellets'), poll).toBeGreaterThan(0)
-  await expect(stat(page, 'Owned cells')).toHaveText('1', { timeout: 15_000 })
+  // A nearby hazard or dummy can absorb a pellet before the next HUD sample.
+  await expect(page.locator('.field-notification')).toHaveText('Mass ejected')
+  await expect(stat(page, 'Owned cells')).toHaveText('1', { timeout: 25_000 })
   if (desktop) {
     await page.getByLabel('Steering mode').selectOption('wasd')
     const y = await value(page, 'World Y')
@@ -112,9 +113,8 @@ test('splits, ejects and naturally merges through the keyboard and touch actions
     await page.keyboard.up('w')
     await waitTicks(page, 8)
     const stopped = await value(page, 'World Y')
-    const pellets = await value(page, 'Ejected pellets')
     await page.keyboard.press('e')
-    await expect.poll(() => value(page, 'Ejected pellets'), poll).toBeGreaterThan(pellets)
+    await expect(page.locator('.field-notification')).toHaveText('Mass ejected')
     expect(await value(page, 'World Y')).toBe(stopped)
     await toolsToggle(page).click()
     const x = await value(page, 'World X')

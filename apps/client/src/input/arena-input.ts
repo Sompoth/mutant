@@ -1,4 +1,4 @@
-import type { LocalSession } from '../game/local-session'
+import type { GameSession } from '../game/session'
 
 function editing(target: EventTarget | null) {
   return (
@@ -7,7 +7,7 @@ function editing(target: EventTarget | null) {
   )
 }
 
-export function attachArenaInput(surface: HTMLElement, session: LocalSession) {
+export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   const abort = new AbortController()
   const options = { signal: abort.signal }
   const keys = new Set<string>()
@@ -58,7 +58,10 @@ export function attachArenaInput(surface: HTMLElement, session: LocalSession) {
           e.target.closest('button, summary')
         )
           return
-        if (!e.repeat) session.action(e.code === 'Space' ? 'split' : 'eject')
+        if (!e.repeat) {
+          session.action(e.code === 'Space' ? 'split' : 'eject')
+          if (e.code !== 'Space') session.holdEject(true)
+        }
       } else return
       e.preventDefault()
     },
@@ -67,6 +70,7 @@ export function attachArenaInput(surface: HTMLElement, session: LocalSession) {
   window.addEventListener(
     'keyup',
     (e) => {
+      if (e.code === 'KeyE' || e.code === 'KeyW') session.holdEject(false)
       if (keys.delete(e.code)) move()
     },
     options,
@@ -92,7 +96,7 @@ export function attachArenaInput(surface: HTMLElement, session: LocalSession) {
   }
 }
 
-export function attachJoystick(surface: HTMLElement, session: LocalSession) {
+export function attachJoystick(surface: HTMLElement, session: GameSession) {
   const controller = new AbortController()
   const options = { signal: controller.signal }
   let pointer: number | null = null

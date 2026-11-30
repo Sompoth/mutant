@@ -1,6 +1,6 @@
-import { arenaConfig } from '@mutant-io/game-config'
+import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
-import type { LocalSession } from '../game/local-session'
+import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
 import { Organism, type Morphology } from './specimens'
 import { openSurface } from './surface'
@@ -16,11 +16,16 @@ const foodColors = [0x75ffe0, 0xb5e8a4, 0x94b8fc]
 
 export async function mountArena(
   host: HTMLElement,
-  session: LocalSession,
+  session: GameSession,
   signal: AbortSignal,
   settings: PresentationSettings,
 ) {
-  const scene = await openSurface(host, signal, settings, 'Playable local specimen arena')
+  const scene = await openSurface(
+    host,
+    signal,
+    settings,
+    session.network ? 'Playable online specimen arena' : 'Playable local specimen arena',
+  )
   if (!scene || signal.aborted) return
   const { app, art, lights, mesh, atmosphere } = scene
   const world = new Container(),
@@ -45,7 +50,10 @@ export async function mountArena(
     v.label.destroy()
     views.delete(id)
   }
+  const merging: { view: SpecimenView; target: number; age: number; x: number; y: number }[] = []
   function clear() {
+    for (const { view } of merging) view.body.destroy()
+    merging.length = 0
     for (const [id, v] of views) dropView(id, v)
     fx.clear()
   }
@@ -67,6 +75,20 @@ export async function mountArena(
     )
       return
     fx.event(event, local)
+    if (event.kind === 'merge' && event.sourceId && !settings.reduced) {
+      const view = views.get(event.sourceId)
+      if (view) {
+        views.delete(event.sourceId)
+        view.label.destroy()
+        merging.push({
+          view,
+          target: event.cellId,
+          age: 0,
+          x: view.body.node.x,
+          y: view.body.node.y,
+        })
+      }
+    }
     const kick = {
       split: 0.14,
       merge: 0.1,
@@ -130,8 +152,7 @@ export async function mountArena(
       right + margin,
       bottom + margin,
     )) {
-      const px = 'previousX' in e ? e.previousX + (e.x - e.previousX) * alpha : e.x
-      const py = 'previousY' in e ? e.previousY + (e.y - e.previousY) * alpha : e.y
+      const { x: px, y: py } = session.positionOf(e, alpha)
       if (e.kind === 'food' || e.kind === 'pellet') {
         let sprite = foodSprites[foodCount++]
         if (!sprite) {
@@ -175,15 +196,56 @@ export async function mountArena(
         const vx = e.kind === 'cell' ? e.vx + e.impulseX : 0,
           vy = e.kind === 'cell' ? e.vy + e.impulseY : 0
         view.body.pose(e.radius, vx, vy, seconds, dt, settings.get().quality, settings.reduced)
-        view.body.node.position.set(px, py)
+        const budding =
+          e.kind === 'cell' && !settings.reduced && (e.birthX !== e.x || e.birthY !== e.y)
+        const fraction = budding
+          ? Math.min(
+              1,
+              Math.max(
+                0,
+                (arena.tick - e.bornAt + alpha) / (simulationConfig.ticksPerSecond * 0.22),
+              ),
+            )
+          : 1
+        const t = 1 - (1 - fraction) ** 3
+        if (e.kind === 'cell' && t < 1) {
+          view.body.node.position.set(
+            e.birthX + (px - e.birthX) * t,
+            e.birthY + (py - e.birthY) * t,
+          )
+          view.body.node.scale.set(0.48 + 0.52 * t)
+        } else {
+          view.body.node.position.set(px, py)
+          view.body.node.scale.set(1)
+        }
+        if (e.kind === 'cell' && session.guards.has(e.owner))
+          overlay
+            .circle(px, py, e.radius + 5 / zoom)
+            .stroke({ color: 0x8cddff, width: 2 / zoom, alpha: 0.85 })
         view.label.text =
-          e.kind === 'hazard' ? 'HAZARD' : (own ? ownLabel : 'DUMMY  ') + Math.round(e.mass)
+          (e.kind === 'hazard' ? 'HAZARD  ' : own ? ownLabel : session.nameOf(e.owner) + '  ') +
+          Math.round(e.mass)
         view.label.scale.set(1 / zoom)
         view.label.position.set(px, py - e.radius - 8 / zoom)
         if (own && trail && Math.hypot(vx, vy) > 80) fx.trail(px, py, e.radius)
       }
       if (session.showBounds)
         overlay.circle(e.x, e.y, e.radius).stroke({ color: 0x91f7df, width: 1 / zoom, alpha: 0.85 })
+    }
+    for (let i = merging.length - 1; i >= 0; i--) {
+      const m = merging[i]!,
+        target = views.get(m.target)?.body.node
+      m.age += dt
+      const t = Math.min(1, m.age / 0.26)
+      if (!target || t === 1 || settings.reduced) {
+        m.view.body.destroy()
+        merging.splice(i, 1)
+        continue
+      }
+      const blend = t * t * (3 - 2 * t)
+      m.view.body.node.position.set(m.x + (target.x - m.x) * blend, m.y + (target.y - m.y) * blend)
+      m.view.body.node.scale.set(1 - 0.8 * blend)
+      m.view.body.node.alpha = 1 - blend
     }
     if (trail) lastTrail = seconds
     for (let i = foodCount; i < foodSprites.length; i++) foodSprites[i]!.visible = false

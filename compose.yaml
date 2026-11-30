@@ -4,6 +4,11 @@ services:
       context: .
       target: server
     init: true
+    environment:
+      ROOM_CAPACITY: ${ROOM_CAPACITY:-50}
+      SNAPSHOT_HZ: ${SNAPSHOT_HZ:-20}
+      RECONNECT_SECONDS: ${RECONNECT_SECONDS:-12}
+      SPAWN_PROTECTION_SECONDS: ${SPAWN_PROTECTION_SECONDS:-3}
     healthcheck:
       test:
         - CMD

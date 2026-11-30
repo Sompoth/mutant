@@ -28,9 +28,9 @@ function firstCell(player: Player) {
 
 function checkMass(arena: Arena) {
   let mass = 0
-  for (const entity of arena.entities.values()) if (entity.kind !== 'hazard') mass += entity.mass
-  const { spawned, adjusted, decayed, expired } = arena.massFlow
-  expect(mass).toBeCloseTo(spawned + adjusted - decayed - expired, 8)
+  for (const entity of arena.entities.values()) mass += entity.mass
+  const { spawned, adjusted, decayed, expired, departed } = arena.massFlow
+  expect(mass).toBeCloseTo(spawned + adjusted - decayed - expired - departed, 8)
 }
 
 describe('movement, mass and bounds', () => {
@@ -283,10 +283,19 @@ describe('actions and life cycle', () => {
       const hazard = arena.addHazard(firstCell(player))
       arena.step()
       expect(player.cells.size).toBe(mass < rules.hazardMinMass ? 1 : rules.hazardPieces)
-      const firstDeadline = hazard.readyAt
-      run(arena, ticksFor(rules.hazardCooldown) + 1)
-      expect(hazard.readyAt).toBe(firstDeadline)
-      expect(groupCenter(player).mass).toBe(mass)
+      const eaten = mass >= rules.hazardMinMass
+      expect(arena.entities.has(hazard.id)).toBe(!eaten)
+      expect(arena.hazards.size).toBe(1)
+      expect(groupCenter(player).mass).toBe(mass + (eaten ? rules.hazardMass : 0))
+      if (eaten) {
+        const [next] = arena.hazards
+        expect(Math.hypot(next!.x - hazard.x, next!.y - hazard.y)).toBeGreaterThanOrEqual(
+          rules.hazardRelocationDistance,
+        )
+        expect(
+          arena.index.query(origin.x - 60, origin.y - 60, origin.x + 60, origin.y + 60),
+        ).not.toContain(hazard)
+      }
       checkMass(arena)
     }
   })
@@ -299,7 +308,7 @@ describe('actions and life cycle', () => {
     const hazard = arena.addHazard(firstCell(player))
     run(arena, ticksFor(rules.splitCooldown) + 1, player, split)
     expect(player.cells.size).toBe(rules.maxCells)
-    expect(hazard.readyAt).toBe(0)
+    expect(arena.entities.has(hazard.id)).toBe(false)
     expect(arena.massFlow.decayed).toBeGreaterThan(0)
     checkMass(arena)
   })
@@ -326,20 +335,39 @@ describe('actions and life cycle', () => {
     }
   })
 
-  it('requires leaving a hazard before its next eligible contact', () => {
-    const arena = new Arena(19, 0)
-    const player = arena.addPlayer(origin, 40)
-    const cell = firstCell(player)
-    const hazard = arena.addHazard(cell)
+  it('sends pellets beyond the old range and moves the first hazard struck in the shot direction', () => {
+    const arena = new Arena(19, 0),
+      player = arena.addPlayer(origin)
+    const hazard = arena.addHazard({ x: origin.x + 300, y: origin.y })
+    const behind = arena.addHazard({ x: origin.x + 390, y: origin.y })
+    run(arena, 1, player, eject)
+    run(arena, ticksFor(2))
+    expect(arena.pellets.size).toBe(0)
+    expect(hazard.x).toBeGreaterThan(origin.x + 310)
+    expect(hazard.y).toBe(origin.y)
+    expect(hazard.mass).toBe(rules.hazardMass + rules.ejectMass)
+    expect(behind.x).toBe(origin.x + 390)
+    const eater = arena.addPlayer(hazard, rules.hazardMinMass)
     arena.step()
-    arena.setPlayerMass(player.id, 100)
-    run(arena, ticksFor(rules.hazardCooldown) + 1)
-    expect(player.cells.size).toBe(1)
-    run(arena, 20, player, right)
-    expect(cell.hazardContacts.has(hazard.id)).toBe(false)
-    run(arena, 40, player, { steering: { mode: 'target', ...origin } })
-    expect(player.cells.size).toBe(rules.hazardPieces)
+    expect(groupCenter(eater).mass).toBe(rules.hazardMinMass + rules.hazardMass + rules.ejectMass)
+    expect(arena.hazards.size).toBe(2)
     checkMass(arena)
+  })
+
+  it('blocks protected attacks and victims, then clears a shield on a deliberate action', () => {
+    const arena = new Arena(49, 0),
+      large = arena.addPlayer(origin, 100),
+      small = arena.addPlayer(origin, 32)
+    large.protectedUntil = arena.tick + 10
+    arena.step()
+    expect(small.cells.size).toBe(1)
+    small.protectedUntil = arena.tick + 10
+    run(arena, 1, large, eject)
+    expect(large.protectedUntil).toBe(0)
+    expect(small.cells.size).toBe(1)
+    small.protectedUntil = arena.tick + 1
+    arena.step()
+    expect(small.cells.size).toBe(0)
   })
 
   it('respawns only dead players at a clear point, preserves the ticking world and resets life statistics', () => {

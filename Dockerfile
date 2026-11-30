@@ -10,9 +10,13 @@ WORKDIR /bundle
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/server/package.json ./apps/server/
 COPY packages/shared/package.json ./packages/shared/
+COPY packages/simulation/package.json ./packages/simulation/
+COPY packages/game-config/package.json ./packages/game-config/
 RUN pnpm --filter @mutant-io/server... install --prod --offline --frozen-lockfile
 COPY --from=build /workspace/apps/server/dist/ ./apps/server/dist/
 COPY --from=build /workspace/packages/shared/dist/ ./packages/shared/dist/
+COPY --from=build /workspace/packages/simulation/dist/ ./packages/simulation/dist/
+COPY --from=build /workspace/packages/game-config/dist/ ./packages/game-config/dist/
 
 FROM node:22-bookworm-slim AS server
 WORKDIR /app

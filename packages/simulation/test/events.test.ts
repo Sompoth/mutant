@@ -12,7 +12,7 @@ it('reports completed actions, suppresses rejected requests and clears old recei
   act(true, true)
   expect(arena.events).toEqual([])
   const merged = []
-  for (let i = 0; i < ticksFor(9); i++) {
+  for (let i = 0; i < Math.max(...[...player.cells].map((c) => c.mergeAt)) + ticksFor(2); i++) {
     arena.step()
     merged.push(...arena.events.filter((e) => e.kind === 'merge'))
   }

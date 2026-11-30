@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
-import type { LocalSession } from '../game/local-session'
+import type { GameSession } from '../game/session'
 import { attachJoystick } from '../input/arena-input'
 
-export function Joystick({ session }: { session: LocalSession }) {
+export function Joystick({ session }: { session: GameSession }) {
   const surface = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (surface.current) return attachJoystick(surface.current, session)

@@ -7,8 +7,10 @@ const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url))
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, workspaceRoot, '')
+  const target = env.CLIENT_PROXY_TARGET || `http://127.0.0.1:${env.SERVER_PORT || 2567}`
   const proxy = {
-    '/health': env.CLIENT_PROXY_TARGET || `http://127.0.0.1:${env.SERVER_PORT || 2567}`,
+    '/health': target,
+    '/arena-net': { target, ws: true, rewrite: (path: string) => path.replace(/^\/arena-net/, '') },
   }
   return {
     plugins: [react()],

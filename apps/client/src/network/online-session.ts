@@ -1,0 +1,167 @@
+import { Client, type Room } from 'colyseus.js'
+import {
+  ARENA_PROTOCOL,
+  ARENA_ROOM,
+  type ArenaSnapshot,
+  type RoomStandings,
+} from '@mutant-io/shared'
+import { networkConfig as net } from '@mutant-io/game-config'
+import type { Entity, PlayerInput } from '@mutant-io/simulation'
+import { GameSession } from '../game/session'
+import { ArenaReplica } from './replica'
+
+export class OnlineSession extends GameSession {
+  private room: Room | undefined
+  private generation = 0
+  private graceSeconds: number = net.graceSeconds
+  private pingAt = 0
+  private pingNonce = 0
+  private nextPing = 0
+  private retryTimer: ReturnType<typeof setTimeout> | undefined
+  private expiryTimer: ReturnType<typeof setTimeout> | undefined
+  private sdk: Client
+  constructor(
+    private nickname: string,
+    private replica = new ArenaReplica(),
+  ) {
+    super(replica.world)
+    const url = new URL('/arena-net', location.href)
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    this.sdk = new Client(url.toString())
+    this.network = {
+      roomId: '',
+      state: 'joining',
+      ping: null,
+      detail: 'Joining a public arena…',
+      connected: 0,
+    }
+    this.publish()
+  }
+  async connect() {
+    const generation = ++this.generation
+    this.network!.state = 'joining'
+    this.network!.detail = 'Joining a public arena…'
+    this.publish()
+    try {
+      const room = await this.sdk.joinOrCreate(ARENA_ROOM, {
+        v: ARENA_PROTOCOL,
+        nickname: this.nickname,
+      })
+      this.attach(room, generation)
+    } catch {
+      if (this.generation === generation)
+        this.lost('The arena could not be reached. You can join a new room.')
+    }
+  }
+  private attach(room: Room, generation: number) {
+    if (generation !== this.generation) {
+      void room.leave()
+      return
+    }
+    this.room = room
+    this.network!.roomId = room.roomId
+    this.nextPing = 0
+    this.pingNonce = 0
+    room.onMessage('frame', (frame: ArenaSnapshot) => {
+      if (this.room !== room || frame.v !== ARENA_PROTOCOL || !this.replica.apply(frame)) return
+      this.guards.clear()
+      for (const id of frame.guards) this.guards.add(id)
+      if (frame.baseline) {
+        clearTimeout(this.expiryTimer)
+        this.graceSeconds = frame.reconnectSeconds ?? net.graceSeconds
+        this.stop()
+        this.snapCamera = true
+        this.clearTiming()
+        this.clearNotice()
+        this.message = ''
+      }
+      if (frame.self.diedAt !== null && this.getSnapshot().alive) this.stop()
+      this.network!.state = 'live'
+      this.network!.detail = ''
+      for (const e of frame.events) this.dispatch(e)
+      if (frame.baseline || this.getSnapshot().alive !== (frame.self.diedAt === null))
+        this.publish()
+    })
+    room.onMessage('standings', (data: RoomStandings) => {
+      if (this.room !== room) return
+      this.standings = data
+      this.network!.connected = data.connected
+    })
+    room.onMessage('notice', (message: string) => {
+      if (this.room === room) this.notify(message)
+    })
+    room.onMessage('pong', (nonce: number) => {
+      if (this.room === room && nonce === this.pingNonce)
+        this.network!.ping = Math.round(performance.now() - this.pingAt)
+    })
+    room.onError(() => {
+      /* The leave notification owns reconnect and UI recovery. */
+    })
+    room.onLeave(() => {
+      if (this.room !== room || generation !== this.generation) return
+      this.room = undefined
+      this.stop()
+      this.network!.state = 'reconnecting'
+      this.network!.ping = null
+      this.network!.detail = 'Reconnecting… Your cells remain in the arena and can be eaten.'
+      this.publish()
+      this.expiryTimer = setTimeout(() => {
+        if (generation !== this.generation) return
+        this.dispose()
+        this.lost('Your room or reconnection window has ended. Join a new arena.')
+      }, this.graceSeconds * 1000)
+      void this.reconnect(room.reconnectionToken, generation)
+    })
+    room.send('ready', ARENA_PROTOCOL)
+  }
+  private async reconnect(token: string, generation: number) {
+    if (generation !== this.generation) return
+    try {
+      this.attach(await this.sdk.reconnect(token), generation)
+    } catch {
+      if (generation !== this.generation) return
+      this.retryTimer = setTimeout(
+        () => void this.reconnect(token, generation),
+        net.reconnectRetryMs,
+      )
+    }
+  }
+  private lost(message: string) {
+    this.network!.state = 'lost'
+    this.network!.connected = 0
+    this.network!.detail = message
+    this.publish()
+  }
+  dispose() {
+    this.generation++
+    clearTimeout(this.expiryTimer)
+    clearTimeout(this.retryTimer)
+    const room = this.room
+    this.room = undefined
+    if (room) void room.leave().catch(() => {})
+    this.stop()
+  }
+  protected advance(input: PlayerInput) {
+    if (!this.room || this.network!.state !== 'live') return
+    const frame = { v: ARENA_PROTOCOL, seq: this.replica.nextSeq, ...input }
+    if (this.replica.predict(frame)) this.room.send('input', frame)
+    const now = performance.now()
+    if (now >= this.nextPing) {
+      this.pingAt = now
+      this.nextPing = now + net.pingMs
+      this.room.send('ping', ++this.pingNonce)
+    }
+  }
+  protected override present(ms: number) {
+    this.replica.present(ms)
+  }
+  override positionOf(e: Entity, alpha: number) {
+    return this.replica.position(e, alpha)
+  }
+  override respawn() {
+    if (this.network!.state === 'live') this.room?.send('respawn', ARENA_PROTOCOL)
+  }
+  override signalSpawn() {
+    /* Online spawns arrive as authoritative receipts. */
+  }
+}

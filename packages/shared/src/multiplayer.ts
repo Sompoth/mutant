@@ -1,0 +1,88 @@
+import { arenaConfig } from '@mutant-io/game-config'
+import type { ArenaEvent, Entity, Player, PlayerInput, Steering } from '@mutant-io/simulation'
+
+export const ARENA_PROTOCOL = 1
+export const ARENA_ROOM = 'public_arena'
+export interface InputFrame extends PlayerInput {
+  v: number
+  seq: number
+}
+export interface Ranking {
+  id: number
+  name: string
+  mass: number
+}
+export type OwnerState = Omit<Player, 'cells'>
+export interface ArenaSnapshot {
+  v: number
+  tick: number
+  ack: number
+  baseline: boolean
+  reconnectSeconds?: number
+  self: OwnerState
+  bodies: Entity[]
+  removed: number[]
+  events: ArenaEvent[]
+  guards: number[]
+}
+export interface RoomStandings {
+  connected: number
+  rows: Ranking[]
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+function keys(value: Record<string, unknown>, allowed: readonly string[]) {
+  return Object.keys(value).every((key) => allowed.includes(key))
+}
+function steering(value: unknown): value is Steering {
+  if (!record(value)) return false
+  if (value.mode === 'idle') return keys(value, ['mode'])
+  if (
+    !keys(value, ['mode', 'x', 'y']) ||
+    typeof value.x !== 'number' ||
+    typeof value.y !== 'number' ||
+    !Number.isFinite(value.x) ||
+    !Number.isFinite(value.y)
+  )
+    return false
+  if (value.mode === 'direction') return Math.hypot(value.x, value.y) <= 1.000001
+  return (
+    value.mode === 'target' &&
+    value.x >= 0 &&
+    value.y >= 0 &&
+    value.x <= arenaConfig.size &&
+    value.y <= arenaConfig.size
+  )
+}
+export function isInputFrame(value: unknown): value is InputFrame {
+  return (
+    record(value) &&
+    keys(value, ['v', 'seq', 'steering', 'split', 'eject']) &&
+    value.v === ARENA_PROTOCOL &&
+    typeof value.seq === 'number' &&
+    Number.isSafeInteger(value.seq) &&
+    value.seq > 0 &&
+    steering(value.steering) &&
+    (value.split === undefined || typeof value.split === 'boolean') &&
+    (value.eject === undefined || typeof value.eject === 'boolean')
+  )
+}
+export function validJoin(value: unknown): value is { v: number; nickname?: string } {
+  return (
+    record(value) &&
+    keys(value, ['v', 'nickname']) &&
+    value.v === ARENA_PROTOCOL &&
+    (value.nickname === undefined ||
+      (typeof value.nickname === 'string' && value.nickname.length <= 64))
+  )
+}
+export function guestName(raw: string | undefined, id: number) {
+  const clean = (raw ?? '')
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{N} _-]/gu, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+  return Array.from(clean).slice(0, 18).join('').trim() || 'Guest ' + id
+}

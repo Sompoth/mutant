@@ -1,13 +1,13 @@
 # Working on MUTANT.IO
 
-The playable local sandbox uses the same rules that will power a server room. Check the requested stage and latest report before adding a feature. [Development plan](DEVELOPMENT_PLAN.md)
+The local sandbox and public multiplayer rooms share one deterministic simulation. Check the requested stage and latest report before adding a feature. [Development plan](DEVELOPMENT_PLAN.md)
 
 ## Code ownership
 
 | Unit                   | Responsibility                                                                                                             |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `apps/client`          | React menus and HUD, PixiJS rendering, browser input adapters and the network client. Keep each concern in its own module. |
-| `apps/server`          | Process configuration, HTTP health, Colyseus transport and eventual room authority. Future storage adapters belong here.   |
+| `apps/server`          | Process configuration, HTTP health, Colyseus transport and room authority. Future storage adapters belong here.            |
 | `packages/shared`      | Wire contracts, protocol versions and small platform-neutral helpers shared by both apps.                                  |
 | `packages/simulation`  | Deterministic state transitions for both the server and the local runner.                                                  |
 | `packages/game-config` | Immutable gameplay and balance settings, including units.                                                                  |
@@ -17,11 +17,11 @@ The playable local sandbox uses the same rules that will power a server room. Ch
 ## Implementation rules
 
 - Use strict TypeScript. Import workspace packages through their public `@mutant-io/*` exports. Keep platform-specific dependencies in the application that owns them.
-- Put rules, validation and state transitions outside React components. Let the HUD subscribe to local session snapshots and send commands to that session. The local session owns inputs and the follow camera. The renderer owns Pixi resources, viewport sizing and cleanup.
+- Put rules, validation and state transitions outside React components. Let the HUD subscribe to local session snapshots and send commands to that session. The active session owns inputs and the follow camera. The renderer owns Pixi resources, viewport sizing and cleanup.
 - Supply elapsed time to the fixed-step clock and one input per owner to each arena tick. Keep IDs monotonic, visit candidates in stable order and draw world randomness from the arena seed. Keep browser APIs, network calls, file access and system clocks outside the simulation.
 - Update the spatial hash whenever an entity moves, changes radius, spawns or disappears. Account for every mass source and sink. A player dies when their last cell disappears. Preserve the arena and its clock on respawn. [Rule order and mass accounting](docs/stage-1.md)
 - Add a balance value once in `game-config`, with a meaningful name and unit. Keep deployment addresses, ports and secrets in environment configuration. Document new environment variables and distinguish browser-visible settings from server-only values.
-- The server owns gameplay outcomes. Validate future messages where they cross the network boundary, translate them into commands and publish server-owned state. Version incompatible wire changes and test their handling.
+- The server owns gameplay outcomes. Validate messages where they cross the network boundary, translate them into commands and publish server-owned state. Version incompatible wire changes and test their handling.
 - Keep persistence behind a server adapter when progression is introduced. Preserve a local development path with ordinary open-source tooling.
 - Use pnpm and the committed lockfile. Check engine requirements, peer ranges and the relevant upstream release notes before changing a dependency. Keep the package manifest and lockfile in the same commit.
 - Drive animations and sounds from completed arena events. Read the event list after every fixed step, including catch-up steps. Keep cosmetic time, particles, audio and quality settings in the client. Preserve collision geometry and input behavior across presets.
@@ -40,6 +40,6 @@ pnpm build
 pnpm test:e2e
 ```
 
-Use Vitest for deterministic unit cases and real HTTP integration checks. Give network tests an ephemeral port and close their listeners. Use Playwright for browser behavior, including viewport sizing, canvas initialization, input and development diagnostics. Exercise keyboard access and a narrow viewport when changing the shell. Keep diagnostics behind Vite's development flag.
+Use Vitest for deterministic unit cases and real HTTP and WebSocket integration checks. Changes to room ownership, visibility, prediction or lifecycle must exercise two independent clients. Run the load harness when changing room throughput. [Stage 3 protocol and workload](docs/stage-3.md) Give network tests an ephemeral port and close their listeners. Use Playwright for browser behavior, including viewport sizing, canvas initialization, input and development diagnostics. Exercise keyboard access and a narrow viewport when changing the shell. Keep diagnostics behind Vite's development flag.
 
 Update architecture notes when ownership or data flow changes. Record which checks ran and any environment limitation that prevented a check. Keep build output, dependency stores, personal environment files and test artifacts out of Git.

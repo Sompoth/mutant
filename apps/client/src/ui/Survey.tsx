@@ -12,7 +12,7 @@ export function Leaderboard({ state }: { state: View }) {
   return (
     <aside className="leaderboard hud-panel">
       <button
-        aria-label="Local leaderboard"
+        aria-label={state.network ? 'Room leaderboard' : 'Local leaderboard'}
         aria-expanded={open}
         aria-controls="standings"
         onClick={() => setOpen(!open)}
@@ -69,7 +69,18 @@ export function Minimap({ state }: { state: View }) {
         {state.contacts
           .filter((c) => !c.local)
           .map((c) => (
-            <circle key={c.id} cx={c.x * 100} cy={c.y * 100} r=".85" fill="#bc9fe6" />
+            <circle
+              key={c.id}
+              aria-label={c.name}
+              cx={c.x * 100}
+              cy={c.y * 100}
+              r=".85"
+              fill="#bc9fe6"
+            >
+              <title>
+                {c.name} · {c.cells} {c.cells === 1 ? 'cell' : 'cells'} · {Math.round(c.mass)} mass
+              </title>
+            </circle>
           ))}
         <rect
           x={state.viewX * 100 - w / 2}
