@@ -1,4 +1,4 @@
-import { arenaConfig as rules } from '@mutant-io/game-config'
+import { arenaConfig as rules, simulationConfig } from '@mutant-io/game-config'
 import {
   confine,
   groupCenter,
@@ -30,6 +30,7 @@ export class Arena {
   readonly pellets = new Set<Pellet>()
   readonly hazards = new Set<Hazard>()
   private relocated: Point[] = []
+  private deathPoints = new Map<number, Point>()
   /** Receipts for the most recent step. Hosts read them before advancing again. */
   readonly events: ArenaEvent[] = []
   readonly massFlow = { spawned: 0, adjusted: 0, decayed: 0, expired: 0, departed: 0 }
@@ -155,7 +156,7 @@ export class Arena {
           Math.hypot(body.x - point.x, body.y - point.y) > reach + body.radius,
       )
   }
-  findSpawn(preferred?: Point, range = 0) {
+  findSpawn(preferred?: Point, range = 0, awayFrom?: Point) {
     const radius = radiusForMass(rules.startMass)
     for (let i = 0; i < rules.spawnAttempts; i++) {
       let point: Point
@@ -167,6 +168,11 @@ export class Arena {
           y: preferred.y + Math.sin(angle) * distance,
         }
       } else point = this.randomPoint()
+      if (
+        awayFrom &&
+        Math.hypot(point.x - awayFrom.x, point.y - awayFrom.y) < rules.respawnMinDistance
+      )
+        continue
       if (this.clearForSpawn(point, radius)) return point
     }
     return undefined
@@ -179,12 +185,14 @@ export class Arena {
       this.remove(cell)
     }
     this.players.delete(id)
+    this.deathPoints.delete(id)
   }
-  respawn(id: number, preferred?: Point, range = 0): boolean {
+  respawn(id: number): boolean {
     const player = this.players.get(id)
     if (!player || player.diedAt === null) return false
-    const point = this.findSpawn(preferred, range)
+    const point = this.findSpawn(undefined, 0, this.deathPoints.get(id))
     if (point) {
+      this.deathPoints.delete(id)
       this.newCell(player, point, rules.startMass)
       Object.assign(player, {
         bornAt: this.tick,
@@ -227,7 +235,10 @@ export class Arena {
     if (body.kind === 'cell') {
       const owner = this.players.get(body.owner)!
       owner.cells.delete(body)
-      if (!owner.cells.size) owner.diedAt = this.tick
+      if (!owner.cells.size) {
+        owner.diedAt = this.tick
+        this.deathPoints.set(owner.id, { x: body.x, y: body.y })
+      }
     } else if (body.kind === 'food') this.foodCount--
     else if (body.kind === 'pellet') this.pellets.delete(body)
     else if (body.kind === 'hazard') this.hazards.delete(body)
@@ -241,6 +252,9 @@ export class Arena {
       y: cell.y,
       radius: cell.radius,
       ...('id' in from && typeof from.id === 'number' ? { sourceId: from.id } : {}),
+      ...(kind === 'consume' && 'owner' in from && typeof from.owner === 'number'
+        ? { victimOwner: from.owner }
+        : {}),
       fromX: from.x,
       fromY: from.y,
     })
@@ -516,7 +530,21 @@ export class Arena {
     actors.sort((a, b) => b.mass - a.mass || a.id - b.id)
     for (const cell of actors) if (this.entities.has(cell.id)) this.interact(cell)
     for (const player of this.players.values()) {
-      if (player.cells.size) player.peakMass = Math.max(player.peakMass, groupCenter(player).mass)
+      if (!player.cells.size) continue
+      const { mass } = groupCenter(player)
+      player.peakMass = Math.max(player.peakMass, mass)
+      if (
+        (this.tick - player.bornAt) % simulationConfig.ticksPerSecond === 0 &&
+        mass > rules.metabolicFloor
+      ) {
+        // Charge the living group once, so splitting cannot protect mass from decay.
+        const loss = Math.min(mass - rules.metabolicFloor, mass * rules.metabolicRatePerSecond)
+        for (const cell of player.cells) {
+          setMass(cell, cell.mass * (1 - loss / mass))
+          this.index.update(cell)
+        }
+        this.massFlow.decayed += loss
+      }
     }
     this.replaceHazards()
     const replenish = Math.min(rules.foodPerTick, this.foodTarget - this.foodCount)

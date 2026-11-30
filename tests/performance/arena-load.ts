@@ -4,7 +4,7 @@ import type { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
-import { networkConfig, simulationConfig } from '@mutant-io/game-config'
+import { botConfig, networkConfig, simulationConfig } from '@mutant-io/game-config'
 import { FixedStepClock, type Arena } from '@mutant-io/simulation'
 
 const seconds = Number(process.argv.find((a) => a.startsWith('--seconds='))?.split('=')[1] ?? 15)
@@ -19,10 +19,8 @@ const server = createGameServer({
   handleSignals: false,
   arena: {
     onTick: (ms, world) => {
-      if (measuring) {
-        samples.push(ms)
-        latest = world
-      }
+      latest = world
+      if (measuring) samples.push(ms)
     },
   },
 })
@@ -88,7 +86,14 @@ async function measure(count: number, endpoint: string) {
       inputClock.advance(now - lastPulse, driveInputs)
       lastPulse = now
     }, 1000 / simulationConfig.ticksPerSecond)
-    await delay(1500)
+    await delay(
+      2000 +
+        (Math.max(0, botConfig.targetPopulation - count) *
+          botConfig.populationIntervalTicks *
+          1000) /
+          simulationConfig.ticksPerSecond,
+    )
+    const botSeatsAtStart = (latest?.players.size ?? count) - count
     const initialFrames = peers.reduce((n, p) => n + p.frames, 0),
       first = bytes(),
       initialSent = sent
@@ -105,10 +110,13 @@ async function measure(count: number, endpoint: string) {
       last = bytes(),
       consumed = process.cpuUsage(cpu)
     const world = latest
+    const humans = new Set(peers.map((p) => p.frame!.self.id))
     if (
       !world ||
       !samples.length ||
-      world.players.size !== count ||
+      humans.size !== count ||
+      [...humans].some((id) => !world.players.has(id)) ||
+      peers.some((p) => p.standings.connected !== count) ||
       peers.some((p) => !p.room.connection.isOpen)
     )
       throw new Error('Incomplete room sample')
@@ -118,11 +126,23 @@ async function measure(count: number, endpoint: string) {
       food: world.foodCount,
       hazards: world.hazards.size,
       pellets: world.pellets.size,
-      cells: [...world.players.values()].reduce((n, p) => n + p.cells.size, 0),
+      humanCells: [...world.players.values()].reduce(
+        (n, p) => n + (humans.has(p.id) ? p.cells.size : 0),
+        0,
+      ),
+      aiCells: [...world.players.values()].reduce(
+        (n, p) => n + (humans.has(p.id) ? 0 : p.cells.size),
+        0,
+      ),
     }
     console.log(
       JSON.stringify({
-        players: count,
+        humanGuests: count,
+        botSeatsAtStart,
+        botSeatsAtEnd: world.players.size - count,
+        livingBotsAtEnd: [...world.players.values()].filter(
+          (p) => !humans.has(p.id) && p.cells.size,
+        ).length,
         seconds: round(elapsed),
         entities,
         ticks: samples.length,

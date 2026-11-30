@@ -141,7 +141,8 @@ test('lab controls change the world, a hazard fractures a large cell, and seeded
   await waitTicks(page, 5)
   expect(await value(page, 'World Y')).toBe(6000)
   await page.getByRole('button', { name: 'Set mass' }).click()
-  await expect(stat(page, 'Player mass')).toHaveText('121')
+  await expect(page.getByText('Mass set.', { exact: true })).toBeVisible()
+  await expect(stat(page, 'Player mass')).toHaveText(/^(120|121)$/)
   await page.getByRole('button', { name: 'Place food' }).click()
   await page.getByRole('button', { name: 'Small dummy' }).click()
   await page.getByRole('button', { name: 'Place hazard' }).click()
@@ -157,7 +158,7 @@ test('lab controls change the world, a hazard fractures a large cell, and seeded
   await page.getByRole('button', { name: 'Reset arena' }).click()
   await expect(page.getByText('Seed 888', { exact: true })).toBeVisible()
   await expect(stat(page, 'Owned cells')).toHaveText('1')
-  await expect(stat(page, 'Player mass')).toHaveText('40')
+  await expect(stat(page, 'Player mass')).toHaveText(/^(39|40)$/)
   expect(await value(page, 'World X')).toBe(6000)
   expect(await value(page, 'Food eaten')).toBe(0)
 })
@@ -172,6 +173,7 @@ test('plays locally through two deaths and respawns while the server is unavaila
     await toolsToggle(page).click()
     await page.getByRole('button', { name: 'Large dummy' }).click()
     await toolsToggle(page).click()
+    const approach = { x: await value(page, 'World X'), y: await value(page, 'World Y') }
     await page.keyboard.down('ArrowRight')
     const summary = page.getByRole('dialog', { name: 'Specimen absorbed' })
     await expect(summary).toBeVisible({ timeout: 15_000 })
@@ -182,7 +184,13 @@ test('plays locally through two deaths and respawns while the server is unavaila
     await summary.getByRole('button', { name: 'Respawn' }).click()
     await expect(summary).toHaveCount(0)
     await expect(stat(page, 'Owned cells')).toHaveText('1')
-    expect(await value(page, 'Player mass')).toBeGreaterThanOrEqual(40)
+    expect(await value(page, 'Player mass')).toBeGreaterThanOrEqual(39)
+    expect(
+      Math.hypot(
+        (await value(page, 'World X')) - approach.x,
+        (await value(page, 'World Y')) - approach.y,
+      ),
+    ).toBeGreaterThan(2000)
     expect(await value(page, 'Arena tick')).toBeGreaterThan(deathTick)
     expect(await value(page, 'World X')).not.toBe(6000)
   }

@@ -118,6 +118,25 @@ export function Sandbox({
             )}
           </div>
           <Leaderboard state={state} />
+          {import.meta.env.DEV && live && online?.supportsBotDiagnostics && (
+            <details
+              className="bot-debug hud-panel"
+              onToggle={(e) => session.setBotDiagnostics?.(e.currentTarget.open)}
+            >
+              <summary>AI diagnostics</summary>
+              <ul aria-label="Visible AI decisions">
+                {online.decisions.map((row) => (
+                  <li key={row.id}>
+                    <span>
+                      {session.nameOf(row.id)} · {row.difficulty}
+                    </span>
+                    <b>{row.activity}</b>
+                  </li>
+                ))}
+              </ul>
+              {!online.decisions.length && <p>No AI in view</p>}
+            </details>
+          )}
         </div>
         <Minimap state={state} />
         <div className="field-notification" role="status">
@@ -240,7 +259,15 @@ export function Sandbox({
                 </div>
                 <div>
                   <dt>Cells consumed</dt>
-                  <dd>{state.consumed}</dd>
+                  <dd>
+                    {online
+                      ? state.consumed -
+                        online.botCellsEaten +
+                        ' human · ' +
+                        online.botCellsEaten +
+                        ' AI'
+                      : state.consumed}
+                  </dd>
                 </div>
               </dl>
               <button
@@ -272,7 +299,9 @@ export function Sandbox({
           )}
           {online && (
             <span>
-              <output aria-label="Connected players">{online.connected}</output> online
+              <output aria-label="Connected players">{online.connected}</output>{' '}
+              {online.connected === 1 ? 'human' : 'humans'} ·{' '}
+              <output aria-label="AI opponents">{online.bots}</output> AI
             </span>
           )}
           <span

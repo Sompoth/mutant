@@ -1,7 +1,13 @@
 import { randomInt } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { Room, type Client } from '@colyseus/core'
-import { arenaConfig, networkConfig as net, simulationConfig } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  botConfig,
+  networkConfig as net,
+  simulationConfig,
+  type BotDifficulty,
+} from '@mutant-io/game-config'
 import {
   Arena,
   FixedStepClock,
@@ -20,17 +26,21 @@ import {
   type RoomStandings,
 } from '@mutant-io/shared'
 import { InterestView } from './room-snapshot.js'
+import { BotPopulation, shieldSpawn } from './bots/population.js'
 
 export interface ArenaRoomOptions {
   capacity?: number
+  populationTarget?: number
+  botDifficulty?: BotDifficulty
+  botDiagnostics?: boolean
   graceSeconds?: number
   protectionSeconds?: number
   snapshotHz?: number
   createWorld?: () => Arena
   onTick?: (durationMs: number, world: Arena) => void
 }
-function publicWorld() {
-  const arena = new Arena(randomInt(0x100000000))
+export function publicWorld(seed = randomInt(0x100000000)) {
+  const arena = new Arena(seed)
   while (arena.foodCount < arena.foodTarget) arena.addFood()
   for (let i = 0; i < arenaConfig.hazardCount; i++) arena.addHazard(arena.randomPoint())
   return arena
@@ -40,6 +50,8 @@ interface Seat {
   name: string
   link: Client | null
   ready: boolean
+  debug: boolean
+  botCellsEaten: number
   view: InterestView
   inputs: InputFrame[]
   received: number
@@ -50,8 +62,10 @@ interface Seat {
   refill: number
 }
 export function arenaRoom(options: ArenaRoomOptions): new () => Room {
+  const botDiagnostics = options.botDiagnostics === true && process.env.NODE_ENV !== 'production'
   return class PublicArena extends Room {
     private arena!: Arena
+    private bots!: BotPopulation
     private fixed = new FixedStepClock()
     private seats = new Map<string, Seat>()
     private commands = new Map<number, PlayerInput>()
@@ -62,14 +76,25 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
     override onCreate() {
       this.arena = options.createWorld?.() ?? publicWorld()
       this.maxClients = options.capacity ?? net.capacity
+      this.bots = new BotPopulation(
+        this.arena,
+        Math.min(this.maxClients, options.populationTarget ?? botConfig.targetPopulation),
+        options.botDifficulty ?? botConfig.defaultDifficulty,
+        options.protectionSeconds,
+      )
       this.setPatchRate(null)
       this.onMessage('ready', (client, value: unknown) => {
         const s = this.seat(client)
         if (!s || s.ready || value !== ARENA_PROTOCOL) return
         s.ready = true
-        client.send('frame', s.view.frame(this.arena, s.player, s.ack))
+        this.sendFrame(s)
         this.publishStandings()
       })
+      if (botDiagnostics)
+        this.onMessage('bot-debug', (client, value: unknown) => {
+          const seat = this.seat(client)
+          if (seat?.ready && typeof value === 'boolean') seat.debug = value
+        })
       this.onMessage('input', (client, value: unknown) => {
         const s = this.seat(client)
         if (
@@ -94,10 +119,11 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
       this.onMessage('respawn', (client, v: unknown) => {
         const s = this.seat(client)
         if (!s?.ready || v !== ARENA_PROTOCOL || s.player.diedAt === null) return
-        if (this.arena.respawn(s.player.id, this.spawnCenter(), net.nearSpawnRange)) {
+        if (this.arena.respawn(s.player.id)) {
           this.protect(s)
+          s.botCellsEaten = 0
           s.view.baseline = true
-          this.spawnCue(s)
+          this.spawnCue(s.player)
         } else client.send('notice', 'No clear spawn location. Try again.')
       })
       this.onMessage('*', (client) => {
@@ -109,14 +135,19 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
       )
       const period = 1000 / (options.snapshotHz ?? net.snapshotHz)
       this.clock.setInterval(() => {
-        for (const s of this.seats.values())
-          if (s.ready && s.link) s.link.send('frame', s.view.frame(this.arena, s.player, s.ack))
+        for (const s of this.seats.values()) if (s.ready && s.link) this.sendFrame(s)
         this.standingsElapsed += period
         if (this.standingsElapsed >= net.standingsMs) {
           this.standingsElapsed = 0
           this.publishStandings()
         }
       }, period)
+    }
+    private sendFrame(seat: Seat) {
+      const frame = seat.view.frame(this.arena, seat.player, seat.ack)
+      frame.botCellsEaten = seat.botCellsEaten
+      if (frame.baseline && botDiagnostics) frame.botDiagnostics = true
+      seat.link?.send('frame', frame)
     }
     private seat(client: Client) {
       const s = this.seats.get(client.sessionId)
@@ -141,7 +172,23 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
         } else if (s.link && this.arena.tick - s.lastTick < ticksFor(net.inputTimeoutSeconds))
           this.commands.set(s.player.id, { steering: s.steering })
       }
+      if (this.seats.size) {
+        const born = this.bots.control(
+          [...this.seats.values()].map((s) => s.player),
+          this.commands,
+        )
+        if (born) this.spawnCue(born)
+      }
       this.arena.step(this.commands)
+      for (const e of this.arena.events)
+        if (
+          e.kind === 'consume' &&
+          e.victimOwner !== undefined &&
+          this.bots.members.has(e.victimOwner)
+        ) {
+          for (const seat of this.seats.values())
+            if (seat.player.id === e.owner) seat.botCellsEaten++
+        }
       for (const s of this.seats.values()) if (s.ready) s.view.collect(s.player, this.arena.events)
       options.onTick?.(performance.now() - start, this.arena)
     }
@@ -150,18 +197,17 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
       return { x: arenaConfig.size / 2, y: arenaConfig.size / 2 }
     }
     private protect(s: Seat) {
-      s.player.protectedUntil =
-        this.arena.tick + ticksFor(options.protectionSeconds ?? net.protectionSeconds)
+      shieldSpawn(this.arena, s.player, options.protectionSeconds ?? net.protectionSeconds)
       s.inputs.length = 0
       s.steering = idleInput.steering
       s.ack = s.received
     }
-    private spawnCue(s: Seat) {
-      const [cell] = s.player.cells
+    private spawnCue(player: Player) {
+      const [cell] = player.cells
       if (!cell) return
       const cue = {
         kind: 'spawn' as const,
-        owner: s.player.id,
+        owner: player.id,
         cellId: cell.id,
         x: cell.x,
         y: cell.y,
@@ -180,6 +226,8 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
         name: guestName(join.nickname, player.id),
         link: client,
         ready: false,
+        debug: false,
+        botCellsEaten: 0,
         view: new InterestView(options.graceSeconds),
         inputs: [],
         received: 0,
@@ -191,12 +239,13 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
       }
       this.seats.set(client.sessionId, s)
       this.protect(s)
-      this.spawnCue(s)
+      this.spawnCue(s.player)
     }
     private publishStandings() {
       const seats = [...this.seats.values()]
       const standings: RoomStandings = {
         connected: seats.filter((s) => s.link).length,
+        bots: this.bots.living,
         rows: seats
           .filter((s) => s.player.cells.size)
           .map((s) => ({
@@ -204,15 +253,22 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
             name: s.name,
             mass: Math.round(groupCenter(s.player).mass * 100) / 100,
           }))
+          .concat(this.bots.rankings())
           .sort((a, b) => b.mass - a.mass || a.id - b.id),
       }
-      for (const s of seats) if (s.ready) s.link?.send('standings', standings)
+      for (const seat of seats)
+        if (seat.ready) {
+          seat.link?.send('standings', standings)
+          if (seat.debug)
+            seat.link?.send('bot-debug', this.bots.observations(seat.view.visibleOwners))
+        }
     }
     override async onLeave(client: Client, consented: boolean) {
       const s = this.seats.get(client.sessionId)
       if (!s || s.link !== client) return
       s.link = null
       s.ready = false
+      s.debug = false
       s.steering = idleInput.steering
       s.inputs.length = 0
       if (!consented) {

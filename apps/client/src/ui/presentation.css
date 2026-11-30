@@ -1,3 +1,42 @@
+.bot-debug {
+  padding: 6px 10px;
+  color: #bdd9d2;
+  font-size: 11px;
+  max-width: min(240px, 52vw);
+}
+.bot-debug summary {
+  cursor: pointer;
+}
+.bot-debug ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.bot-debug li {
+  display: grid;
+  gap: 2px;
+  padding: 4px 0;
+  border-top: 1px solid #385059;
+}
+.bot-debug b {
+  color: #8eead4;
+  font-weight: 500;
+}
+.bot-debug p {
+  margin: 5px 0;
+}
+@media (max-width: 600px), (max-height: 550px) {
+  .bot-debug ul {
+    max-height: 12vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+@media (max-width: 510px) {
+  .arena-status:has(.room-code) .engine-state {
+    display: none;
+  }
+}
 /* Public arena and local practice share the field shell. */
 .field-entry {
   display: grid;

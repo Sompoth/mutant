@@ -19,6 +19,7 @@ export function visibleTo(body: Entity, owner: number, center: Point, extent: nu
 }
 export class InterestView {
   constructor(private readonly reconnectSeconds: number = net.graceSeconds) {}
+  readonly visibleOwners = new Set<number>()
   private known = new Set<number>()
   private center: Point = { x: 0, y: 0 }
   baseline = true
@@ -65,7 +66,9 @@ export class InterestView {
     for (const c of player.cells) nearby.set(c.id, c)
     const bodies: Entity[] = [],
       guards = new Set<number>()
+    this.visibleOwners.clear()
     for (const body of nearby.values()) {
+      if (body.kind === 'cell') this.visibleOwners.add(body.owner)
       if (this.baseline || body.kind !== 'food' || !this.known.has(body.id)) bodies.push(body)
       if (body.kind === 'cell' && (arena.players.get(body.owner)?.protectedUntil ?? 0) > arena.tick)
         guards.add(body.owner)

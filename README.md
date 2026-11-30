@@ -17,9 +17,11 @@ All defaults work without configuration. To change the client or server host, po
 
 ## Play online
 
-Open the observation field in two tabs or browsers. Enter guest names and choose **Play online** in each. The room ID and online count appear in the bottom bar. The minimap shows nearby opponents and the leaderboard ranks the whole room. New arrivals receive a three-second shield. Splitting or ejecting ends it early.
+Open the observation field in two tabs or browsers. Enter guest names and choose **Play online** in each. The bottom bar shows the room ID, connected humans and living AI separately. Public arenas aim for 40 participants. AI opponents forage, hunt, flee and engage each other and guests. Their names start with **AI ·** on the field, minimap and leaderboard. In development, open **AI diagnostics** to see what nearby opponents are doing. New arrivals receive a three-second shield. Splitting or ejecting ends it early.
 
-A dropped connection leaves your cells in play and vulnerable. Keep the tab open to reconnect within the default 12-second window. **Respawn** starts another life in the same room. After a server restart or expired reservation, **Join new arena** starts fresh. The room capacity, snapshot rate, spawn shield and reconnection window are configurable in the root environment. [Room protocol and verification](docs/stage-3.md)
+A dropped connection leaves your cells in play and vulnerable. Keep the tab open to reconnect within the default 12-second window. **Respawn** starts a new life at a random clear location at least 2,400 world units from where your last cell died. After a server restart or expired reservation, **Join new arena** starts fresh. The room capacity, snapshot rate, spawn shield and reconnection window are configurable in the root environment. Set `ROOM_POPULATION_TARGET` to a total participant target or to `0` for human-only rooms. `BOT_DIFFICULTY` accepts `easy`, `normal` or `hard`. [Room protocol](docs/stage-3.md) · [Opponent behavior and measurements](docs/stage-4.md)
+
+In both modes, every second of a life drains 0.6% of the organism’s current total mass, down to 10. A 40-mass organism with no food reaches about 28 after one minute. Cells above 240 also lose 1.2% of their excess per second. Splitting distributes ordinary metabolism across all your cells.
 
 ## Play the local sandbox
 
@@ -54,7 +56,8 @@ During play, rank compares the total mass of living players and practice dummies
 | `pnpm test`                             | Run simulation, contract, prediction, HTTP and WebSocket integration tests.                                                 |
 | `pnpm exec playwright install chromium` | Install the browser used by the end-to-end suite.                                                                           |
 | `pnpm test:e2e`                         | Start an isolated client and server on ports 15173 and 12567 and run desktop and mobile Chromium tests.                     |
-| `pnpm load:arena`                       | Exercise a real server with 10, 25 and 50 headless WebSocket clients.                                                       |
+| `pnpm profile:bots`                     | Run 15 simulated minutes with 40 AI and a repeatable seed. Reports survival, consumption, entity counts and tick times.     |
+| `pnpm load:arena`                       | Measure 10, 25 and 50 WebSocket guests with the regular AI population policy.                                               |
 | `pnpm lint`                             | Run ESLint, including React Hooks rules.                                                                                    |
 | `pnpm typecheck`                        | Check application code, packages, tests and runner configs under strict TypeScript.                                         |
 | `pnpm format` / `pnpm format:check`     | Apply or verify Prettier formatting.                                                                                        |

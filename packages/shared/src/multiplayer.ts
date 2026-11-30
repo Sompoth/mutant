@@ -1,4 +1,4 @@
-import { arenaConfig } from '@mutant-io/game-config'
+import { arenaConfig, type BotDifficulty, type BotPersonality } from '@mutant-io/game-config'
 import type { ArenaEvent, Entity, Player, PlayerInput, Steering } from '@mutant-io/simulation'
 
 export const ARENA_PROTOCOL = 1
@@ -7,10 +7,28 @@ export interface InputFrame extends PlayerInput {
   v: number
   seq: number
 }
+export type BotActivity =
+  | 'forage'
+  | 'explore'
+  | 'hunt'
+  | 'split attack'
+  | 'flee'
+  | 'regroup'
+  | 'avoid hazard'
+  | 'line up hazard'
+  | 'push hazard'
+  | 'leave edge'
+export interface BotObservation {
+  id: number
+  personality: BotPersonality
+  difficulty: BotDifficulty
+  activity: BotActivity
+}
 export interface Ranking {
   id: number
   name: string
   mass: number
+  bot?: true
 }
 export type OwnerState = Omit<Player, 'cells'>
 export interface ArenaSnapshot {
@@ -19,6 +37,8 @@ export interface ArenaSnapshot {
   ack: number
   baseline: boolean
   reconnectSeconds?: number
+  botDiagnostics?: true
+  botCellsEaten?: number
   self: OwnerState
   bodies: Entity[]
   removed: number[]
@@ -27,6 +47,7 @@ export interface ArenaSnapshot {
 }
 export interface RoomStandings {
   connected: number
+  bots?: number
   rows: Ranking[]
 }
 

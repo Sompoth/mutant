@@ -2,19 +2,30 @@ import { Client } from 'colyseus.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { arenaConfig } from '@mutant-io/game-config'
 import { ARENA_PROTOCOL, ARENA_ROOM } from '@mutant-io/shared'
-import { Arena, idleInput } from '@mutant-io/simulation'
+import { Arena, groupCenter, idleInput } from '@mutant-io/simulation'
 import { createGameServer } from '../src/server.js'
 import { ArenaPeer } from './peer.js'
 
 describe('authoritative public rooms over real WebSockets', () => {
   const worlds: Arena[] = []
+  const history = new WeakMap<Arena, Map<number, Map<number, number>>>()
   const server = createGameServer({
     handleSignals: false,
     arena: {
       capacity: 2,
+      populationTarget: 0,
       graceSeconds: 1,
+      onTick: (_ms, world) => {
+        const samples = history.get(world)!
+        samples.set(
+          world.tick,
+          new Map([...world.players.values()].map((p) => [p.id, groupCenter(p).mass])),
+        )
+        samples.delete(world.tick - 120)
+      },
       createWorld: () => {
         const world = new Arena(391, 0)
+        history.set(world, new Map())
         worlds.push(world)
         return world
       },
@@ -63,7 +74,7 @@ describe('authoritative public rooms over real WebSockets', () => {
     expect(world.players.get(id)!.cells.size).toBe(1)
     expect(a.frame!.self.foodEaten).toBe(1)
     for (const p of [a, b])
-      expect(p.bodies.get(cell!.id)?.mass).toBe(arenaConfig.startMass + food.mass)
+      expect(p.bodies.get(cell!.id)?.mass).toBe(history.get(world)!.get(p.frame!.tick)!.get(id))
     a.input({ ...idleInput, split: true })
     const owned = (p: ArenaPeer) =>
       [...p.bodies.values()].filter((e) => e.kind === 'cell' && e.owner === id)
@@ -117,7 +128,10 @@ describe('authoritative public rooms over real WebSockets', () => {
                 (e) => e.kind === 'cell' && e.owner === owner,
               )
               expect(pieces).toHaveLength(arenaConfig.hazardPieces)
-              expect(pieces.reduce((n, e) => n + e.mass, 0)).toBe(104 + arenaConfig.hazardMass)
+              const mass = pieces.reduce((n, e) => n + e.mass, 0)
+              expect(mass).toBeCloseTo(history.get(world)!.get(peer.frame!.tick)!.get(owner)!, 9)
+              expect(mass).toBeGreaterThan(104)
+              expect(mass).toBeLessThanOrEqual(104 + arenaConfig.hazardMass)
             }
           },
           { timeout: 5000 },

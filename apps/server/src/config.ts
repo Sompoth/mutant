@@ -1,15 +1,29 @@
-import { networkConfig, simulationConfig } from '@mutant-io/game-config'
+import {
+  botConfig,
+  networkConfig,
+  simulationConfig,
+  type BotDifficulty,
+} from '@mutant-io/game-config'
 
-export function readArenaOptions(env: NodeJS.ProcessEnv) {
-  function setting(name: string, fallback: number, max: number) {
+export function readArenaOptions(
+  env: NodeJS.ProcessEnv,
+  development = env.NODE_ENV === 'development',
+) {
+  function setting(name: string, fallback: number, max: number, min = 1) {
     if (env[name] === undefined) return fallback
     const n = Number(env[name])
-    if (!Number.isInteger(n) || n < 1 || n > max)
-      throw new Error(name + ' must be an integer from 1 to ' + max + '.')
+    if (!env[name]?.trim() || !Number.isInteger(n) || n < min || n > max)
+      throw new Error(name + ' must be an integer from ' + min + ' to ' + max + '.')
     return n
   }
+  const difficulty = env.BOT_DIFFICULTY ?? botConfig.defaultDifficulty
+  if (difficulty !== 'easy' && difficulty !== 'normal' && difficulty !== 'hard')
+    throw new Error('BOT_DIFFICULTY must be easy, normal or hard.')
   return {
     capacity: setting('ROOM_CAPACITY', networkConfig.capacity, 100),
+    populationTarget: setting('ROOM_POPULATION_TARGET', botConfig.targetPopulation, 100, 0),
+    botDifficulty: difficulty as BotDifficulty,
+    botDiagnostics: development && env.NODE_ENV !== 'production',
     graceSeconds: setting('RECONNECT_SECONDS', networkConfig.graceSeconds, 60),
     protectionSeconds: setting('SPAWN_PROTECTION_SECONDS', networkConfig.protectionSeconds, 15),
     snapshotHz: setting('SNAPSHOT_HZ', networkConfig.snapshotHz, simulationConfig.ticksPerSecond),

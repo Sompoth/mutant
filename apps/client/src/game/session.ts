@@ -11,7 +11,7 @@ import {
   type Point,
   type Steering,
 } from '@mutant-io/simulation'
-import type { RoomStandings } from '@mutant-io/shared'
+import type { RoomStandings, BotObservation } from '@mutant-io/shared'
 import { regionAt, surveyArena } from './arena-hud'
 
 export type ControlMode = 'pointer' | 'wasd'
@@ -23,12 +23,17 @@ export interface ConnectionStatus {
   ping: number | null
   detail: string
   connected: number
+  bots: number
+  botCellsEaten: number
+  supportsBotDiagnostics: boolean
+  decisions: BotObservation[]
 }
 export abstract class GameSession {
   network: ConnectionStatus | null = null
   protected standings: RoomStandings | null = null
   readonly guards = new Set<number>()
   abstract respawn(): void
+  setBotDiagnostics?(open: boolean): void
   constructor(public world: { arena: Arena; player: Player }) {
     this.snapshot = this.read()
   }
@@ -76,9 +81,13 @@ export abstract class GameSession {
       survey.rank = rows.findIndex((row) => row.id === player.id) + 1
       survey.population = rows.length
       for (const contact of survey.contacts) contact.name = this.nameOf(contact.id)
-      survey.leaders = rows
-        .slice(0, 3)
-        .map((row) => ({ ...row, local: row.id === player.id, x: 0, y: 0 }))
+      survey.leaders = rows.slice(0, 3).map((row) => ({
+        ...row,
+        name: this.nameOf(row.id),
+        local: row.id === player.id,
+        x: 0,
+        y: 0,
+      }))
     }
     return {
       ...survey,
@@ -291,7 +300,8 @@ export abstract class GameSession {
     this.publish()
   }
   nameOf(id: number) {
-    return this.standings?.rows.find((r) => r.id === id)?.name ?? (this.network ? 'Guest' : 'DUMMY')
+    const row = this.standings?.rows.find((r) => r.id === id)
+    return row ? (row.bot ? 'AI · ' : '') + row.name : this.network ? 'Specimen' : 'DUMMY'
   }
   positionOf(e: Entity, alpha: number): Point {
     return 'previousX' in e

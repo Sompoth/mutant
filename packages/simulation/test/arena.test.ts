@@ -83,9 +83,10 @@ describe('movement, mass and bounds', () => {
     run(arena, 50, player, { steering: { mode: 'direction', x: 1, y: -1 } })
     expect(cell.x + cell.radius).toBeCloseTo(rules.size)
     expect(cell.y - cell.radius).toBeCloseTo(0)
+    const beforeFood = cell.mass
     arena.addFood(cell)
     arena.step()
-    expect(cell.mass).toBe(rules.startMass + rules.foodMass)
+    expect(cell.mass).toBe(beforeFood + rules.foodMass)
     expect(cell.radius).toBeCloseTo(Math.sqrt(cell.mass) * rules.radiusPerSqrtMass)
     expect(cell.x + cell.radius).toBeCloseTo(rules.size)
     expect(cell.y - cell.radius).toBeCloseTo(0)
@@ -108,7 +109,28 @@ describe('movement, mass and bounds', () => {
     checkMass(arena)
   })
 
-  it('decays only excess mass and introduces bounded replacement food', () => {
+  it('charges metabolism once per life-second, equally for split and whole organisms, down to the floor', () => {
+    const arena = new Arena(47, 0)
+    const whole = arena.addPlayer(origin, 40)
+    const divided = arena.addPlayer({ x: 3000, y: 3000 }, 40)
+    const atFloor = arena.addPlayer({ x: 6000, y: 6000 }, rules.metabolicFloor + 0.02)
+    const tiny = arena.addPlayer({ x: 9000, y: 9000 }, 3)
+    run(arena, 1, divided, split)
+    run(arena, ticksFor(1) - 2)
+    expect(arena.massFlow.decayed).toBe(0)
+    for (let second = 1; second <= 3; second++) {
+      run(arena, second === 1 ? 1 : ticksFor(1))
+      const expected = 40 * (1 - rules.metabolicRatePerSecond) ** second
+      expect(groupCenter(whole).mass).toBeCloseTo(expected, 9)
+      expect(groupCenter(divided).mass).toBeCloseTo(expected, 9)
+      expect([...divided.cells].every((c) => Math.abs(c.mass - expected / 2) < 1e-8)).toBe(true)
+      expect(groupCenter(atFloor).mass).toBeCloseTo(rules.metabolicFloor, 10)
+      expect(groupCenter(tiny).mass).toBe(3)
+      checkMass(arena)
+    }
+  })
+
+  it('charges extra decay on oversized cells between metabolic charges and replaces food within budget', () => {
     const arena = new Arena(1, rules.foodPerTick + 2)
     const player = arena.addPlayer(origin, rules.decayAboveMass + 100)
     const cell = firstCell(player)
@@ -230,7 +252,7 @@ describe('actions and life cycle', () => {
       expect(Math.hypot(a!.x - b!.x, a!.y - b!.y)).toBeGreaterThan(original.radius)
       run(arena, ticksFor(3))
       expect([...player.cells]).toEqual([original])
-      expect(original.mass).toBe(mass)
+      expect(original.mass).toBeCloseTo(mass - arena.massFlow.decayed, 9)
       checkMass(arena)
     }
   })
@@ -269,7 +291,7 @@ describe('actions and life cycle', () => {
         run(arena, pellet!.edibleByOwnerAt - arena.tick - 1)
         expect(arena.pellets.size).toBe(1)
         arena.step()
-        expect(firstCell(player).mass).toBe(rules.startMass)
+        expect(firstCell(player).mass).toBeCloseTo(rules.startMass - arena.massFlow.decayed, 9)
       }
       expect(arena.pellets.size).toBe(0)
       checkMass(arena)
@@ -388,9 +410,12 @@ describe('actions and life cycle', () => {
       const born = firstCell(player)
       expect(born.id).toBeGreaterThan(original.id)
       expect(born.mass).toBe(rules.startMass)
-      expect(Math.hypot(born.x - original.x, born.y - original.y)).toBeGreaterThan(
-        born.radius + firstCell(killer).radius + rules.spawnClearance,
+      expect(Math.hypot(born.x - original.x, born.y - original.y)).toBeGreaterThanOrEqual(
+        rules.respawnMinDistance,
       )
+      expect(
+        Math.hypot(born.x - firstCell(killer).x, born.y - firstCell(killer).y),
+      ).toBeGreaterThan(born.radius + firstCell(killer).radius + rules.spawnClearance)
       expect(arena.entities.get(marker.id)).toBe(marker)
       expect(arena.tick).toBe(tick)
       expect(player.bornAt).toBe(tick)
@@ -398,6 +423,29 @@ describe('actions and life cycle', () => {
       expect(player.foodEaten).toBe(0)
       checkMass(arena)
     }
+  })
+
+  it('samples respawns across the full arena and replays each seeded result', () => {
+    const midpoint = rules.size / 2
+    function birth(seed: number) {
+      const arena = new Arena(seed, 0),
+        at = { x: midpoint, y: midpoint },
+        p = arena.addPlayer(at)
+      arena.addPlayer(at, 100)
+      arena.step()
+      expect(arena.respawn(p.id)).toBe(true)
+      const { x, y } = firstCell(p)
+      expect(Math.hypot(x - at.x, y - at.y)).toBeGreaterThanOrEqual(rules.respawnMinDistance)
+      return { x, y }
+    }
+    const quadrants = new Set<string>()
+    for (let i = 1; i <= 32; i++) {
+      const seed = Math.imul(i, 0x9e3779b9) >>> 0
+      const { x, y } = birth(seed)
+      expect(birth(seed)).toEqual({ x, y })
+      quadrants.add(String(x > midpoint) + String(y > midpoint))
+    }
+    expect(quadrants.size).toBe(4)
   })
 
   it('keeps a dead player and the mass budget intact when no safe spawn is found', () => {

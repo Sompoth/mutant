@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { arenaConfig, networkConfig } from '@mutant-io/game-config'
+import { networkConfig } from '@mutant-io/game-config'
 import { Arena, groupCenter, idleInput, type PlayerInput } from '@mutant-io/simulation'
 import type { ArenaSnapshot, InputFrame } from '@mutant-io/shared'
 import { ArenaReplica } from '../../client/src/network/replica.js'
@@ -85,7 +85,7 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
     )
   expect(replica.predict({ v: 1, seq: 1000, ...idleInput })).toBe(false)
   expect(replica.world.player.cells.size).toBe(1)
-  expect(groupCenter(replica.world.player).mass).toBe(arenaConfig.startMass)
+  expect(groupCenter(replica.world.player).mass).toBe(groupCenter(self).mass)
   arena.setPlayerMass(self.id, 80)
   view.baseline = true
   replica.apply(structuredClone(view.frame(arena, self, 1000)))

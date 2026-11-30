@@ -16,6 +16,14 @@ MUTANT.IO has one browser application and one Node server. The observation field
 
 The local host and each public room advance the same simulation at 30 ticks per second. Only the host resolves collisions, changes mass and advances gameplay timers. The online browser predicts owned movement, including pre-merge sibling separation. It reconciles from snapshots and interpolates remote bodies for rendering. The HUD samples the session roughly five times per second and updates on lifecycle events. [Wire protocol, visibility and recovery](stage-3.md)
 
+## Server-controlled opponents
+
+Each public room owns one `BotPopulation`. It adds ordinary simulation players, collects local observations from the spatial index and writes AI intentions into the same per-owner input map as human intentions. The arena resolves all movement, costs, shields, cooldowns, collisions and deaths. AI state stays on the server. The offline sandbox keeps its seeded practice dummies.
+
+Each room counts reserved human seats for population adjustment, connected human sockets for the HUD, and living AI for the AI counter. Per-seat diagnostics reuse the visible owners from that seat's last snapshot. Global rankings carry the AI label and mass. Private life statistics count AI cells absorbed. The inspector requires a development server, a development client and an explicit subscription. [Stage 4 AI rules and workloads](stage-4.md)
+
+The simulation records the position of the last cell lost by each owner. A respawn draws from the full arena using its seed, checks death-point distance, hazards, live cells and borders, and preserves the room clock. Each life has its own one-second metabolism clock. Mass loss is charged to the existing simulation mass ledger.
+
 ## Presentation outcomes
 
 After each fixed step, the local session or server room reads the arena's value-only event list before advancing again. Receipts identify the owner, cell, action and world positions after an action succeeds. They drive the particle pool, membrane recoil, transient HUD messages and synthesized sounds. A denied action emits no receipt. Safe respawn emits a spawn cue only after the new cell exists. Rendering and audio never write back into the simulation.

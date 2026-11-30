@@ -4,6 +4,7 @@ import {
   ARENA_ROOM,
   type ArenaSnapshot,
   type RoomStandings,
+  type BotObservation,
 } from '@mutant-io/shared'
 import { networkConfig as net } from '@mutant-io/game-config'
 import type { Entity, PlayerInput } from '@mutant-io/simulation'
@@ -13,6 +14,7 @@ import { ArenaReplica } from './replica'
 export class OnlineSession extends GameSession {
   private room: Room | undefined
   private generation = 0
+  private debugOpen = false
   private graceSeconds: number = net.graceSeconds
   private pingAt = 0
   private pingNonce = 0
@@ -28,12 +30,17 @@ export class OnlineSession extends GameSession {
     const url = new URL('/arena-net', location.href)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     this.sdk = new Client(url.toString())
+    this.standings = { connected: 0, rows: [] }
     this.network = {
       roomId: '',
       state: 'joining',
       ping: null,
       detail: 'Joining a public arena…',
       connected: 0,
+      bots: 0,
+      botCellsEaten: 0,
+      supportsBotDiagnostics: false,
+      decisions: [],
     }
     this.publish()
   }
@@ -66,7 +73,11 @@ export class OnlineSession extends GameSession {
       if (this.room !== room || frame.v !== ARENA_PROTOCOL || !this.replica.apply(frame)) return
       this.guards.clear()
       for (const id of frame.guards) this.guards.add(id)
+      this.network!.botCellsEaten = frame.botCellsEaten ?? 0
       if (frame.baseline) {
+        this.network!.supportsBotDiagnostics = import.meta.env.DEV && frame.botDiagnostics === true
+        this.network!.decisions = []
+        if (this.debugOpen && this.network!.supportsBotDiagnostics) room.send('bot-debug', true)
         clearTimeout(this.expiryTimer)
         this.graceSeconds = frame.reconnectSeconds ?? net.graceSeconds
         this.stop()
@@ -82,10 +93,15 @@ export class OnlineSession extends GameSession {
       if (frame.baseline || this.getSnapshot().alive !== (frame.self.diedAt === null))
         this.publish()
     })
+    if (import.meta.env.DEV)
+      room.onMessage('bot-debug', (rows: BotObservation[]) => {
+        if (this.room === room && this.debugOpen) this.network!.decisions = rows
+      })
     room.onMessage('standings', (data: RoomStandings) => {
       if (this.room !== room) return
       this.standings = data
       this.network!.connected = data.connected
+      this.network!.bots = data.bots ?? 0
     })
     room.onMessage('notice', (message: string) => {
       if (this.room === room) this.notify(message)
@@ -102,6 +118,8 @@ export class OnlineSession extends GameSession {
       this.room = undefined
       this.stop()
       this.network!.state = 'reconnecting'
+      this.debugOpen = false
+      this.network!.decisions = []
       this.network!.ping = null
       this.network!.detail = 'Reconnecting… Your cells remain in the arena and can be eaten.'
       this.publish()
@@ -129,6 +147,8 @@ export class OnlineSession extends GameSession {
   private lost(message: string) {
     this.network!.state = 'lost'
     this.network!.connected = 0
+    this.network!.bots = 0
+    this.network!.decisions = []
     this.network!.detail = message
     this.publish()
   }
@@ -157,6 +177,12 @@ export class OnlineSession extends GameSession {
   }
   override positionOf(e: Entity, alpha: number) {
     return this.replica.position(e, alpha)
+  }
+  override setBotDiagnostics(open: boolean) {
+    this.debugOpen = open
+    if (!open) this.network!.decisions = []
+    if (import.meta.env.DEV && this.network!.supportsBotDiagnostics)
+      this.room?.send('bot-debug', open)
   }
   override respawn() {
     if (this.network!.state === 'live') this.room?.send('respawn', ARENA_PROTOCOL)

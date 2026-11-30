@@ -14,7 +14,10 @@ if (process.argv.includes('--load-env')) {
 const { host, port } = readServerConfig(process.env)
 const { multiplayer } = createGameServer({
   handleSignals: true,
-  arena: readArenaOptions(process.env),
+  arena: readArenaOptions(
+    process.env,
+    process.argv.includes('--load-env') || process.env.NODE_ENV === 'development',
+  ),
 })
 try {
   await multiplayer.listen(port, host)

@@ -25,9 +25,33 @@ describe('server configuration', () => {
         RECONNECT_SECONDS: '2',
         SPAWN_PROTECTION_SECONDS: '1',
       }),
-    ).toEqual({ capacity: 4, snapshotHz: 10, graceSeconds: 2, protectionSeconds: 1 })
+    ).toEqual({
+      capacity: 4,
+      snapshotHz: 10,
+      graceSeconds: 2,
+      protectionSeconds: 1,
+      populationTarget: 40,
+      botDifficulty: 'normal',
+      botDiagnostics: false,
+    })
     expect(() => readArenaOptions({ SNAPSHOT_HZ: '31' })).toThrow('SNAPSHOT_HZ')
     expect(() => readArenaOptions({ ROOM_CAPACITY: '0' })).toThrow('ROOM_CAPACITY')
+  })
+
+  it('accepts an empty AI population and restricts the decision inspector to development', () => {
+    expect(
+      readArenaOptions({
+        ROOM_POPULATION_TARGET: '0',
+        BOT_DIFFICULTY: 'hard',
+        NODE_ENV: 'development',
+      }),
+    ).toMatchObject({ populationTarget: 0, botDifficulty: 'hard', botDiagnostics: true })
+    expect(readArenaOptions({ NODE_ENV: 'production' }, true).botDiagnostics).toBe(false)
+    expect(() => readArenaOptions({ BOT_DIFFICULTY: 'maximum' })).toThrow('BOT_DIFFICULTY')
+    for (const value of ['', '-1', '101', '1.5'])
+      expect(() => readArenaOptions({ ROOM_POPULATION_TARGET: value })).toThrow(
+        'ROOM_POPULATION_TARGET',
+      )
   })
 
   it('rejects an empty host', () => {

@@ -33,7 +33,7 @@ export default defineConfig({
   webServer: [
     {
       command: 'pnpm --filter @mutant-io/server exec tsx src/index.ts',
-      env: { SERVER_HOST: host, SERVER_PORT: serverPort },
+      env: { SERVER_HOST: host, SERVER_PORT: serverPort, NODE_ENV: 'development' },
       url: `${serverURL}/health`,
       timeout: 60_000,
     },

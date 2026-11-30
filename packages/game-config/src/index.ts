@@ -23,6 +23,8 @@ export const arenaConfig = Object.freeze({
   targetDeadZone: 10,
   cohesionPerSecond: 1.8,
   separationPerSecond: 9,
+  metabolicFloor: 10,
+  metabolicRatePerSecond: 0.006,
   decayAboveMass: 240,
   decayPerSecond: 0.012,
   maxCells: 16,
@@ -52,6 +54,7 @@ export const arenaConfig = Object.freeze({
   hazardDrag: 2.2,
   hazardRelocationDistance: 600,
   spawnClearance: 130,
+  respawnMinDistance: 2400,
   spawnAttempts: 32,
   maxCatchUpTicks: 5,
 })
@@ -76,6 +79,99 @@ export const networkConfig = Object.freeze({
   maxInboundBytes: 2048,
   maxEventsPerFrame: 128,
 })
+
+/** Server-controlled opponents choose ordinary player inputs at these intervals. */
+export const botConfig = Object.freeze({
+  targetPopulation: 40,
+  defaultDifficulty: 'normal' as const,
+  perceptionRadius: 810,
+  populationIntervalTicks: 5,
+  maxDecisionsPerTick: 8,
+  respawnSeconds: 3,
+  nearHumanDistance: 590,
+  nearHumanLimit: 2,
+  retirementRange: 360,
+  quietSeconds: 3,
+  foragePatchSize: 180,
+  patchDensityBonus: 0.16,
+  foodDistanceBias: 18,
+  preyDistanceBias: 60,
+  ordinaryThreatReach: 0.86,
+  splitThreatReach: 1.55,
+  breakOffHazardUrgency: 1.6,
+  reactionJitter: 0.2,
+  edgeClearance: 115,
+  edgeRecoveryMargin: 74.75,
+  escapeTurns: Object.freeze([0, 0.75, -0.75, 1.48, -1.48, 2.15, -2.15]),
+  escapeTravelWeight: 0.52,
+  escapeClearanceWeight: 0.25,
+  escapeDistance: 480,
+  hazardClearance: 48,
+  hazardLaneMargin: 16.8,
+  hazardShotRange: 360,
+  hazardAlignment: 0.9,
+  attackReach: 170,
+  splitSafety: 1.09,
+  regroupDistance: 135,
+  explorationDistance: 560,
+  explorationSeconds: 3,
+  targetMemorySeconds: 1.6,
+  maxDebugRows: 6,
+})
+export const botProfiles = {
+  Farmer: {
+    pursuit: 0.32,
+    caution: 1.08,
+    reactionSeconds: 0.42,
+    persistence: 1.55,
+    aimError: 16,
+    splitChance: 0.18,
+    hazardTactics: false,
+  },
+  Survivor: {
+    pursuit: 0.65,
+    caution: 1.35,
+    reactionSeconds: 0.24,
+    persistence: 1.15,
+    aimError: 10,
+    splitChance: 0.22,
+    hazardTactics: false,
+  },
+  Hunter: {
+    pursuit: 1.75,
+    caution: 0.85,
+    reactionSeconds: 0.3,
+    persistence: 1.45,
+    aimError: 13,
+    splitChance: 0.87,
+    hazardTactics: false,
+  },
+  Trickster: {
+    pursuit: 1.25,
+    caution: 0.95,
+    reactionSeconds: 0.34,
+    persistence: 1.2,
+    aimError: 12,
+    splitChance: 0.65,
+    hazardTactics: true,
+  },
+  Opportunist: {
+    pursuit: 1.08,
+    caution: 1.14,
+    reactionSeconds: 0.38,
+    persistence: 1.38,
+    aimError: 8,
+    splitChance: 0.72,
+    hazardTactics: true,
+  },
+} as const
+export const botDifficulties = {
+  easy: { reaction: 1.55, error: 1.8, split: 0.6 },
+  normal: { reaction: 1, error: 1, split: 1 },
+  hard: { reaction: 0.74, error: 0.45, split: 1.12 },
+} as const
+export type BotPersonality = keyof typeof botProfiles
+export type BotDifficulty = keyof typeof botDifficulties
 
 /** Local practice layout and developer tools, independent of the arena rules. */
 export const sandboxConfig = Object.freeze({
