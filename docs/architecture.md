@@ -45,4 +45,4 @@ Open `http://127.0.0.1:8080/` and `http://127.0.0.1:8080/health`. Set `WEB_PORT`
 
 Local play will supply tick inputs directly to the simulation. Multiplayer will translate validated room messages into the same inputs. Both runners will advance rules in `packages/simulation` using settings from `packages/game-config`. Renderers and replication adapters will consume the resulting state independently.
 
-Persistent progression starts in Stage 6. Its server-side adapter will commit authoritative match results outside the tick loop. The future economy and entitlements can then refer to durable player records. See [the development plan](../DEVELOPMENT_PLAN.md).
+The optional Stage 8 progression experiment introduces PostgreSQL for guest profiles, earned coins and cosmetic inventory. Its server-side adapter will commit authoritative rewards outside the simulation tick. See [the development plan](../DEVELOPMENT_PLAN.md).
