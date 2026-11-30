@@ -1,0 +1,189 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const stat = (page: Page, label: string) => page.locator('output[aria-label="' + label + '"]')
+const value = async (page: Page, label: string) => Number(await stat(page, label).textContent())
+const poll = { intervals: [80, 150, 250], timeout: 15_000 }
+const toolsToggle = (page: Page) => page.locator('.sandbox-tools summary')
+
+async function enter(page: Page) {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Play sandbox' }).click()
+  await expect(page.locator('canvas[aria-label="Playable local specimen arena"]')).toBeVisible({
+    timeout: 15_000,
+  })
+  await expect.poll(() => value(page, 'Arena tick'), poll).toBeGreaterThan(0)
+}
+
+async function waitTicks(page: Page, ticks: number) {
+  const start = await value(page, 'Arena tick')
+  await expect.poll(() => value(page, 'Arena tick'), poll).toBeGreaterThanOrEqual(start + ticks)
+}
+
+async function viewportFits(page: Page) {
+  await expect
+    .poll(
+      () =>
+        page.locator('canvas').evaluate((canvas) => {
+          if (!(canvas instanceof HTMLCanvasElement)) return false
+          const box = canvas.getBoundingClientRect()
+          const dpr = Math.min(2, window.devicePixelRatio)
+          return (
+            box.x === 0 &&
+            box.y === 0 &&
+            box.width === innerWidth &&
+            box.height === innerHeight &&
+            Math.abs(canvas.width - box.width * dpr) <= 1 &&
+            Math.abs(canvas.height - box.height * dpr) <= 1 &&
+            document.documentElement.scrollWidth === innerWidth &&
+            document.documentElement.scrollHeight === innerHeight
+          )
+        }),
+      poll,
+    )
+    .toBe(true)
+}
+
+test.setTimeout(70_000)
+test.afterEach(async ({ page }) => {
+  expect((await page.pageErrors()).map((error) => error.message)).toEqual([])
+})
+
+test('device steering feeds on the starter trail, consumes a dummy and brakes on release', async ({
+  page,
+}, info) => {
+  await enter(page)
+  await viewportFits(page)
+  await page.screenshot({ path: info.outputPath('local-arena.png') })
+  const mobile = info.project.name === 'mobile'
+  const touch = mobile ? await page.context().newCDPSession(page) : undefined
+  if (touch) {
+    const stick = await page.getByRole('group', { name: 'Movement joystick' }).boundingBox()
+    if (!stick) throw new Error('Expected a visible joystick')
+    const x = stick.x + stick.width / 2,
+      y = stick.y + stick.height / 2
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: x + stick.width * 0.38, y }],
+    })
+  } else {
+    const { width, height } = page.viewportSize()!
+    await page.mouse.move(width * 0.79, height / 2)
+  }
+  await expect.poll(() => value(page, 'Cells consumed'), poll).toBeGreaterThan(0)
+  if (touch) {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await touch.detach()
+  } else {
+    await page.mouse.move(8, 8)
+  }
+  const released = await value(page, 'World X')
+  await waitTicks(page, 8)
+  const stopped = await value(page, 'World X')
+  expect(stopped).toBeGreaterThanOrEqual(released)
+  await waitTicks(page, 8)
+  expect(await value(page, 'World X')).toBe(stopped)
+  expect(await value(page, 'Food eaten')).toBeGreaterThan(0)
+  expect(await value(page, 'Player mass')).toBeGreaterThan(40)
+  await page.setViewportSize(mobile ? { width: 844, height: 390 } : { width: 1024, height: 700 })
+  await viewportFits(page)
+  expect(await value(page, 'World X')).toBe(stopped)
+  await page.getByRole('button', { name: 'Exit sandbox' }).click()
+  await expect(page.getByRole('heading', { name: 'Observation Field' })).toBeVisible()
+})
+
+test('splits, ejects and naturally merges through the keyboard and touch actions', async ({
+  page,
+}, info) => {
+  await enter(page)
+  const desktop = info.project.name === 'desktop'
+  if (desktop) await page.keyboard.press('Space')
+  else await page.getByRole('button', { name: 'Split cell' }).tap()
+  await expect(stat(page, 'Owned cells')).toHaveText('2')
+  if (desktop) await page.keyboard.press('w')
+  else await page.getByRole('button', { name: 'Eject mass' }).tap()
+  await expect.poll(() => value(page, 'Ejected pellets'), poll).toBeGreaterThan(0)
+  await expect(stat(page, 'Owned cells')).toHaveText('1', { timeout: 15_000 })
+  if (desktop) {
+    await page.getByLabel('Steering mode').selectOption('wasd')
+    const y = await value(page, 'World Y')
+    await page.keyboard.down('w')
+    await expect.poll(() => value(page, 'World Y'), poll).toBeLessThan(y - 25)
+    await page.keyboard.up('w')
+    await waitTicks(page, 8)
+    const stopped = await value(page, 'World Y')
+    const pellets = await value(page, 'Ejected pellets')
+    await page.keyboard.press('e')
+    await expect.poll(() => value(page, 'Ejected pellets'), poll).toBeGreaterThan(pellets)
+    expect(await value(page, 'World Y')).toBe(stopped)
+    await toolsToggle(page).click()
+    const x = await value(page, 'World X')
+    await page.keyboard.down('d')
+    await expect.poll(() => value(page, 'World X'), poll).toBeGreaterThan(x + 20)
+    await page.getByRole('spinbutton', { name: 'Seed' }).focus()
+    await waitTicks(page, 8)
+    const focusedX = await value(page, 'World X')
+    await waitTicks(page, 8)
+    expect(await value(page, 'World X')).toBe(focusedX)
+    await page.keyboard.up('d')
+  }
+})
+
+test('lab controls change the world, a hazard fractures a large cell, and seeded reset starts a new arena', async ({
+  page,
+}, info) => {
+  await enter(page)
+  await toolsToggle(page).click()
+  const mass = page.getByRole('spinbutton', { name: 'Player mass' })
+  await mass.fill('120')
+  await mass.press('ArrowUp')
+  await expect(mass).toHaveValue('121')
+  await waitTicks(page, 5)
+  expect(await value(page, 'World Y')).toBe(6000)
+  await page.getByRole('button', { name: 'Set mass' }).click()
+  await expect(stat(page, 'Player mass')).toHaveText('121')
+  await page.getByRole('button', { name: 'Place food' }).click()
+  await page.getByRole('button', { name: 'Small dummy' }).click()
+  await page.getByRole('button', { name: 'Place hazard' }).click()
+  await page.getByLabel('Collision bounds').check()
+  await page.getByLabel('Spatial buckets').check()
+  await toolsToggle(page).click()
+  await page.keyboard.down('ArrowRight')
+  await expect.poll(() => value(page, 'Owned cells'), poll).toBeGreaterThan(1)
+  await page.keyboard.up('ArrowRight')
+  await page.screenshot({ path: info.outputPath('hazard-fracture.png') })
+  await toolsToggle(page).click()
+  await page.getByRole('spinbutton', { name: 'Seed' }).fill('888')
+  await page.getByRole('button', { name: 'Reset arena' }).click()
+  await expect(page.getByText('Seed 888', { exact: true })).toBeVisible()
+  await expect(stat(page, 'Owned cells')).toHaveText('1')
+  await expect(stat(page, 'Player mass')).toHaveText('40')
+  expect(await value(page, 'World X')).toBe(6000)
+  expect(await value(page, 'Food eaten')).toBe(0)
+})
+
+test('plays locally through two deaths and respawns while the server is unavailable', async ({
+  page,
+}, info) => {
+  await page.route('**/health', (route) => route.fulfill({ status: 503, body: 'Unavailable' }))
+  await enter(page)
+  await expect(page.getByText('Server offline', { exact: true }).first()).toBeVisible()
+  for (let life = 0; life < 2; life++) {
+    await toolsToggle(page).click()
+    await page.getByRole('button', { name: 'Large dummy' }).click()
+    await toolsToggle(page).click()
+    await page.keyboard.down('ArrowRight')
+    const summary = page.getByRole('dialog', { name: 'Specimen absorbed' })
+    await expect(summary).toBeVisible({ timeout: 15_000 })
+    await page.keyboard.up('ArrowRight')
+    const deathTick = await value(page, 'Arena tick')
+    await waitTicks(page, 5)
+    if (!life) await page.screenshot({ path: info.outputPath('death-summary.png') })
+    await summary.getByRole('button', { name: 'Respawn' }).click()
+    await expect(summary).toHaveCount(0)
+    await expect(stat(page, 'Owned cells')).toHaveText('1')
+    expect(await value(page, 'Player mass')).toBeGreaterThanOrEqual(40)
+    expect(await value(page, 'Arena tick')).toBeGreaterThan(deathTick)
+    expect(await value(page, 'World X')).not.toBe(6000)
+  }
+})

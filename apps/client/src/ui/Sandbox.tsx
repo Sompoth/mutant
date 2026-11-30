@@ -1,0 +1,194 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { LocalSession } from '../game/local-session'
+import { attachArenaInput } from '../input/arena-input'
+import { Icon } from './Icons'
+import { Joystick } from './Joystick'
+import { SandboxTools } from './SandboxTools'
+
+export function Sandbox({ onExit }: { onExit: () => void }) {
+  const [session] = useState(() => new LocalSession())
+  const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
+  const surface = useRef<HTMLDivElement>(null)
+  const respawnButton = useRef<HTMLButtonElement>(null)
+  const [engine, setEngine] = useState<'loading' | 'ready' | 'failed'>('loading')
+  useEffect(() => {
+    if (!state.alive) respawnButton.current?.focus({ preventScroll: true })
+  }, [state.alive])
+  useEffect(() => {
+    const host = surface.current
+    if (!host) return
+    const controller = new AbortController()
+    const detach = attachArenaInput(host, session)
+    host.focus({ preventScroll: true })
+    void import('../rendering/arena-view')
+      .then(async ({ mountArena }) => {
+        if (controller.signal.aborted) return
+        await mountArena(host, session, controller.signal)
+        if (!controller.signal.aborted) setEngine('ready')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setEngine('failed')
+      })
+    return () => {
+      detach()
+      controller.abort()
+    }
+  }, [session])
+
+  return (
+    <>
+      <div
+        className="render-surface arena-surface"
+        ref={surface}
+        tabIndex={0}
+        aria-label="Local arena controls"
+      />
+      <section className="hud arena-hud" aria-label="Local sandbox">
+        <div className="field-title arena-title">
+          <div className="eyebrow">
+            <span className="live-indicator" />
+            Local sandbox
+          </div>
+          <h1>Primordial Basin</h1>
+          <dl className="arena-vitals" aria-label="Player statistics">
+            <div>
+              <dt>Mass</dt>
+              <dd>
+                <output aria-label="Player mass">{state.mass}</output>
+              </dd>
+            </div>
+            <div>
+              <dt>Cells</dt>
+              <dd>
+                <output aria-label="Owned cells">{state.cells}</output>
+              </dd>
+            </div>
+            <div>
+              <dt>Food</dt>
+              <dd>
+                <output aria-label="Food eaten">{state.food}</output>
+              </dd>
+            </div>
+          </dl>
+          {state.alive && <p className="arena-objective">Eat food and smaller cells to grow.</p>}
+        </div>
+        <div className="sandbox-menu">
+          <button className="exit-field hud-panel" onClick={onExit}>
+            Exit sandbox
+          </button>
+          {import.meta.env.DEV && <SandboxTools session={session} />}
+        </div>
+        {engine !== 'ready' && (
+          <div className="arena-notice" role="status">
+            {engine === 'loading' ? 'Opening arena…' : 'The arena renderer could not start.'}
+          </div>
+        )}
+        {state.alive ? (
+          <>
+            <div className="steering-card hud-panel">
+              <label>
+                Steering
+                <select
+                  aria-label="Steering mode"
+                  value={state.mode}
+                  onChange={(e) => {
+                    session.setMode(e.target.value === 'wasd' ? 'wasd' : 'pointer')
+                    surface.current?.focus()
+                  }}
+                >
+                  <option value="pointer">Mouse</option>
+                  <option value="wasd">WASD</option>
+                </select>
+              </label>
+              <p>
+                {state.mode === 'pointer'
+                  ? 'Point to move. Arrow keys also steer.'
+                  : 'Use W, A, S and D to move.'}
+              </p>
+            </div>
+            <Joystick session={session} />
+            <div className="arena-actions">
+              {state.cells > 1 && (
+                <span className="merge-state">
+                  {state.mergeSeconds ? 'Merge in ' + state.mergeSeconds + 's' : 'Regroup to merge'}
+                </span>
+              )}
+              <button
+                className="game-action hud-panel"
+                aria-label="Split cell"
+                onClick={() => {
+                  session.action('split')
+                  surface.current?.focus({ preventScroll: true })
+                }}
+              >
+                <kbd>Space</kbd> Split
+              </button>
+              <button
+                className="game-action hud-panel"
+                aria-label="Eject mass"
+                onClick={() => {
+                  session.action('eject')
+                  surface.current?.focus({ preventScroll: true })
+                }}
+              >
+                <kbd>{state.mode === 'wasd' ? 'E' : 'W'}</kbd> Eject
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="death-panel hud-panel" role="dialog" aria-labelledby="death-title">
+            <div className="eyebrow">Life summary</div>
+            <h2 id="death-title">Specimen absorbed</h2>
+            <dl>
+              <div>
+                <dt>Peak mass</dt>
+                <dd>{state.peak}</dd>
+              </div>
+              <div>
+                <dt>Time alive</dt>
+                <dd>{state.seconds}s</dd>
+              </div>
+              <div>
+                <dt>Food eaten</dt>
+                <dd>{state.food}</dd>
+              </div>
+              <div>
+                <dt>Cells consumed</dt>
+                <dd>{state.consumed}</dd>
+              </div>
+            </dl>
+            <button
+              className="enter-sandbox"
+              ref={respawnButton}
+              onClick={() => {
+                session.respawn()
+                surface.current?.focus({ preventScroll: true })
+              }}
+            >
+              Respawn
+            </button>
+            {state.message.startsWith('No clear') && <p role="status">{state.message}</p>}
+          </div>
+        )}
+      </section>
+      <footer className="status-bar arena-status flex items-center justify-between">
+        <div className="footer-group">
+          <span className="engine-state ready">
+            <Icon name="terminal" size={13} /> Local arena
+          </span>
+          <i />
+          <span>Seed {state.seed}</span>
+        </div>
+        <div className="footer-group">
+          <Icon name="scope" size={12} />
+          <span>
+            X <output aria-label="World X">{state.x}</output>
+          </span>
+          <span>
+            Y <output aria-label="World Y">{state.y}</output>
+          </span>
+        </div>
+      </footer>
+    </>
+  )
+}

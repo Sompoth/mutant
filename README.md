@@ -1,6 +1,6 @@
 # MUTANT.IO
 
-A browser multiplayer game in development. Stage 0 provides a full-screen observation field, a PixiJS renderer and a live health connection to the Colyseus server. The specimens are original presentation artwork. Playable rooms and player progression are scheduled in the [development plan](DEVELOPMENT_PLAN.md).
+A browser game about growing and dividing microscopic organisms. Choose **Play sandbox** in the observation field to enter the seeded local arena. The browser runs the game rules and renders the world with PixiJS. The header shows the health of the separate Colyseus server. Online rooms are scheduled for Stage 3. [Development plan](DEVELOPMENT_PLAN.md)
 
 ## Run locally
 
@@ -14,6 +14,21 @@ pnpm dev
 Open [the observation field](http://127.0.0.1:5173/) and [the server health endpoint](http://127.0.0.1:2567/health). The browser requests `/health` on its own origin. Vite forwards that request to the server. The diagnostics panel is available in development builds.
 
 All defaults work without configuration. To change the client or server host, port, or proxy target, copy [.env.example](.env.example) to `.env` in the repository root and restart the development command. Set `CLIENT_PROXY_TARGET` when the server runs on another host. Local development requires no account or external service.
+
+## Play the local sandbox
+
+You start at mass 40. Follow the food trail to the right to grow and reach a small purple dummy. Larger dummies can absorb you. Amber hazards fracture a cell once it reaches mass 64.
+
+| Control             | Action                                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Mouse or arrow keys | Point to steer, or hold an arrow. Moving the pointer off the field or releasing the arrow lets the cell brake.            |
+| WASD                | Select **WASD** in the steering menu for keyboard movement.                                                               |
+| Touch               | Drag the joystick to steer. Lift your finger to brake.                                                                    |
+| Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup. |
+| W or **Eject**      | Eject a pellet from each eligible cell. In WASD mode, E ejects and W moves up.                                            |
+| **Respawn**         | Start another life in the same arena.                                                                                     |
+
+In development, **Lab tools** can place food, dummies or a hazard ahead of your oldest cell, adjust total mass, show collision circles and spatial buckets, and reset the arena to a chosen seed. Starting another sandbox session also starts a fresh arena. [Stage 1 rules and verification](docs/stage-1.md)
 
 ## Root commands
 
@@ -34,16 +49,16 @@ To preview a release build without Docker, run `pnpm build`, then `pnpm --filter
 
 ## Workspace
 
-| Path                                         | Owns                                                                  |
-| -------------------------------------------- | --------------------------------------------------------------------- |
-| [apps/client](apps/client)                   | React HUD, camera input, network health monitor and PixiJS rendering. |
-| [apps/server](apps/server)                   | HTTP and Colyseus WebSocket lifecycle and environment configuration.  |
-| [packages/shared](packages/shared)           | Versioned health contract and runtime validation.                     |
-| [packages/simulation](packages/simulation)   | Renderer-independent deterministic simulation clock.                  |
-| [packages/game-config](packages/game-config) | Shared simulation timing and future balance settings.                 |
-| [packages/test-utils](packages/test-utils)   | Fixed-step replay helper used in tests.                               |
-| [assets](assets)                             | Original game brand artwork, served locally.                          |
-| [tests/browser](tests/browser)               | Viewport, HUD, and connectivity checks.                               |
+| Path                                         | Owns                                                                               |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [apps/client](apps/client)                   | Local game session, input, camera, React HUD, network health and PixiJS rendering. |
+| [apps/server](apps/server)                   | HTTP and Colyseus WebSocket lifecycle and environment configuration.               |
+| [packages/shared](packages/shared)           | Versioned health contract and runtime validation.                                  |
+| [packages/simulation](packages/simulation)   | Seeded arena, fixed-step clock, entity index, movement and interaction rules.      |
+| [packages/game-config](packages/game-config) | Shared timing, physical units, balance values and local practice layout.           |
+| [packages/test-utils](packages/test-utils)   | Fixed-step replay helper used in tests.                                            |
+| [assets](assets)                             | Original game brand artwork, served locally.                                       |
+| [tests/browser](tests/browser)               | Desktop and touch gameplay, viewport, HUD and connectivity checks.                 |
 
 The lockfile pins transitive versions. The Vite 6 and Vitest 3 lines support the workspace's Node 20 runtime. Package installation enforces engine and peer compatibility. [Vite 6 Node support](https://vite.dev/blog/announcing-vite6#node-js-support) · [pnpm compatibility](https://pnpm.io/installation#compatibility)
 

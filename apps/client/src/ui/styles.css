@@ -2,6 +2,296 @@
 @tailwind components;
 @tailwind utilities;
 
+.enter-sandbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: auto;
+  min-height: 42px;
+  margin-top: 16px;
+  padding: 9px 17px;
+  border-radius: 4px;
+  background: #62e6c8;
+  color: #092923;
+  font-size: 13px;
+  font-weight: 500;
+}
+.enter-sandbox:hover {
+  background: #96f5df;
+}
+.arena-surface.render-surface {
+  cursor: crosshair;
+}
+.arena-hud {
+  user-select: none;
+}
+.arena-title {
+  pointer-events: none;
+}
+.field-title.arena-title h1 {
+  font-size: clamp(28px, 3vw, 44px);
+}
+.arena-objective {
+  margin-top: 7px;
+  color: #adbec2;
+  font-size: 11px;
+}
+.arena-vitals {
+  display: flex;
+  gap: 20px;
+  margin-top: 12px;
+}
+.arena-vitals dt,
+.death-panel dt,
+.tool-stats dt {
+  font-size: 11px;
+  color: #9cabb5;
+}
+.arena-vitals dd {
+  color: #e9f6f3;
+  font:
+    600 28px/1.15 'Barlow Condensed',
+    sans-serif;
+}
+.arena-vitals div:first-child dd {
+  color: #75ebca;
+}
+.sandbox-menu {
+  pointer-events: auto;
+  position: absolute;
+  right: var(--gutter);
+  top: 20px;
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+  z-index: 2;
+}
+.exit-field,
+.sandbox-tools summary {
+  padding: 9px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.exit-field:hover,
+.sandbox-tools summary:hover,
+.game-action:hover,
+.tool-body button:hover {
+  color: var(--mint);
+  background: #1b3338;
+}
+.sandbox-tools.hud-panel {
+  max-height: calc(100dvh - var(--header) - var(--footer) - 80px);
+  overflow: auto;
+  background: #0c171ef5;
+}
+.sandbox-tools[open] {
+  width: min(255px, calc(100vw - 34px));
+}
+.sandbox-tools summary .dev-badge {
+  margin-left: 5px;
+}
+.tool-body {
+  padding: 12px;
+  border-top: 1px solid #304149;
+  display: grid;
+  gap: 10px;
+  font-size: 12px;
+}
+.tool-pair,
+.tool-body form {
+  display: flex;
+  align-items: end;
+  gap: 7px;
+}
+.tool-pair button {
+  flex: 1;
+}
+.tool-body button,
+.tool-body input[type='number'],
+.steering-card select {
+  border: 1px solid #42545e;
+  border-radius: 3px;
+  background: #111f27;
+  color: #dbe8e9;
+  font: inherit;
+  padding: 6px 8px;
+}
+.tool-body form label {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: #a7bdc4;
+}
+.tool-body input[type='number'] {
+  width: 100%;
+}
+.tool-checks {
+  display: grid;
+  gap: 5px;
+}
+.tool-checks input {
+  margin-right: 5px;
+  accent-color: var(--mint);
+}
+.tool-stats {
+  border-top: 1px solid #2c3c45;
+  padding-top: 7px;
+}
+.tool-stats div,
+.death-panel dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+}
+.tool-message {
+  font-size: 11px;
+  color: var(--mint);
+}
+.steering-card,
+.arena-actions,
+.joystick {
+  position: absolute;
+  bottom: 24px;
+  pointer-events: auto;
+}
+.steering-card {
+  left: var(--gutter);
+  padding: 10px 13px;
+  font-size: 12px;
+}
+.steering-card label {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.steering-card p {
+  margin-top: 6px;
+  color: #aac0c5;
+  font-size: 11px;
+}
+.arena-actions {
+  right: var(--gutter);
+  display: flex;
+  gap: 8px;
+}
+.game-action {
+  height: 44px;
+  min-width: 70px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 12px;
+  font-size: 13px;
+  touch-action: manipulation;
+}
+.game-action kbd {
+  color: #83c5b7;
+  font-size: 11px;
+}
+.merge-state {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  margin-bottom: 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: #aacbc3;
+}
+.joystick {
+  display: none;
+  left: var(--gutter);
+  width: 92px;
+  height: 92px;
+  border: 1px solid #466467;
+  border-radius: 50%;
+  background: #0c2027b8;
+  touch-action: none;
+}
+.joystick span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #75d4bd;
+  border-radius: 50%;
+  background: #2e70669e;
+  transform: translate(calc(-50% + var(--stick-x, 0px)), calc(-50% + var(--stick-y, 0px)));
+  pointer-events: none;
+}
+.death-panel,
+.arena-notice {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+.arena-notice {
+  font-size: 13px;
+  padding: 12px;
+  background: #0e1d24;
+}
+.death-panel.hud-panel {
+  width: min(340px, calc(100vw - 32px));
+  padding: 24px;
+  background: #0e1b23f5;
+  z-index: 3;
+}
+.death-panel h2 {
+  font:
+    600 36px/1.1 'Barlow Condensed',
+    sans-serif;
+  margin: 9px 0 14px;
+}
+.death-panel dl {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.death-panel .enter-sandbox {
+  width: 100%;
+}
+@media (pointer: coarse) {
+  .steering-card {
+    display: none;
+  }
+  .joystick {
+    display: block;
+  }
+  .game-action kbd {
+    display: none;
+  }
+  .sandbox-menu {
+    top: 14px;
+  }
+  .arena-title {
+    max-width: 55%;
+  }
+  .field-title.arena-title h1 {
+    font-size: 30px;
+  }
+  .arena-vitals {
+    gap: 13px;
+  }
+}
+@media (max-width: 700px) {
+  .arena-status .footer-group:last-child > span:last-child {
+    display: inline;
+  }
+  .arena-title {
+    max-width: 55%;
+  }
+  .exit-field,
+  .sandbox-tools summary {
+    min-height: 44px;
+  }
+}
+
 :root {
   color-scheme: dark;
   font-family: 'IBM Plex Mono', ui-monospace, monospace;

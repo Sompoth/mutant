@@ -1,17 +1,15 @@
 import { useState, useSyncExternalStore } from 'react'
 import { FieldCamera, MAX_ZOOM, MIN_ZOOM } from '../input/camera'
-import { useServerHealth } from '../network/useServerHealth'
+import { useServerHealth, type ServerHealth } from '../network/useServerHealth'
 import { Diagnostics } from './Diagnostics'
 import { FullscreenButton } from './FullscreenButton'
 import { Icon } from './Icons'
 import { useObservation } from './useObservation'
+import { Sandbox } from './Sandbox'
 
 export function App() {
-  const [camera] = useState(() => new FieldCamera())
-  const { zoom, x, y } = useSyncExternalStore(camera.subscribe, camera.get)
+  const [playing, setPlaying] = useState(false)
   const health = useServerHealth()
-  const { host, stats, failed } = useObservation(camera)
-  const ready = stats.width > 0
   return (
     <main className="field-app">
       <header className="top-bar flex items-center justify-between">
@@ -31,6 +29,22 @@ export function App() {
           <FullscreenButton />
         </div>
       </header>
+      {playing ? (
+        <Sandbox onExit={() => setPlaying(false)} />
+      ) : (
+        <Observation health={health} onPlay={() => setPlaying(true)} />
+      )}
+    </main>
+  )
+}
+
+function Observation({ health, onPlay }: { health: ServerHealth; onPlay: () => void }) {
+  const [camera] = useState(() => new FieldCamera())
+  const { zoom, x, y } = useSyncExternalStore(camera.subscribe, camera.get)
+  const { host, stats, failed } = useObservation(camera)
+  const ready = stats.width > 0
+  return (
+    <>
       <div
         ref={host}
         className="render-surface"
@@ -47,6 +61,12 @@ export function App() {
             <span>Sector 01</span>
             <i aria-hidden="true">/</i>Primordial Basin
           </div>
+          <button className="enter-sandbox" onClick={onPlay}>
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+              <path d="M2 1v10l9-5z" fill="currentColor" />
+            </svg>
+            Play sandbox
+          </button>
         </div>
         {import.meta.env.DEV && <Diagnostics stats={stats} health={health} />}
         {failed && (
@@ -147,6 +167,6 @@ export function App() {
           <span>Sector 01</span>
         </div>
       </footer>
-    </main>
+    </>
   )
 }

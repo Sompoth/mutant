@@ -1,6 +1,6 @@
 # Working on MUTANT.IO
 
-The current deliverable is the application foundation. Check the requested stage in [the development plan](DEVELOPMENT_PLAN.md) before adding a feature.
+The playable local sandbox uses the same rules that will power a server room. Check the requested stage and latest report before adding a feature. [Development plan](DEVELOPMENT_PLAN.md)
 
 ## Code ownership
 
@@ -17,8 +17,9 @@ The current deliverable is the application foundation. Check the requested stage
 ## Implementation rules
 
 - Use strict TypeScript. Import workspace packages through their public `@mutant-io/*` exports. Keep platform-specific dependencies in the application that owns them.
-- Put rules, validation and state transitions outside React components. Let the HUD read view state and send commands through the input layer. The renderer owns Pixi resources, camera state and cleanup on unmount.
-- Pass time, inputs and randomness explicitly to future simulation steps. Preserve input order and use an injected seed for repeatable runs. Keep browser APIs, network calls, file access and system clocks outside the simulation.
+- Put rules, validation and state transitions outside React components. Let the HUD subscribe to local session snapshots and send commands to that session. The local session owns inputs and the follow camera. The renderer owns Pixi resources, viewport sizing and cleanup.
+- Supply elapsed time to the fixed-step clock and one input per owner to each arena tick. Keep IDs monotonic, visit candidates in stable order and draw world randomness from the arena seed. Keep browser APIs, network calls, file access and system clocks outside the simulation.
+- Update the spatial hash whenever an entity moves, changes radius, spawns or disappears. Account for every mass source and sink. A player dies when their last cell disappears. Preserve the arena and its clock on respawn. [Rule order and mass accounting](docs/stage-1.md)
 - Add a balance value once in `game-config`, with a meaningful name and unit. Keep deployment addresses, ports and secrets in environment configuration. Document new environment variables and distinguish browser-visible settings from server-only values.
 - The server owns gameplay outcomes. Validate future messages where they cross the network boundary, translate them into commands and publish server-owned state. Version incompatible wire changes and test their handling.
 - Keep persistence behind a server adapter when progression is introduced. Preserve a local development path with ordinary open-source tooling.

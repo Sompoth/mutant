@@ -53,9 +53,15 @@ importers:
       '@fontsource/ibm-plex-mono':
         specifier: 5.2.6
         version: 5.2.6
+      '@mutant-io/game-config':
+        specifier: workspace:*
+        version: link:../../packages/game-config
       '@mutant-io/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@mutant-io/simulation':
+        specifier: workspace:*
+        version: link:../../packages/simulation
       pixi.js:
         specifier: 8.19.0
         version: 8.19.0

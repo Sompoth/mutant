@@ -23,7 +23,7 @@ const catalog: {
 ]
 
 // Fixed-seed field illustrations are local scene art, with no entity or network state.
-function drawFieldBackground(width: number, height: number) {
+export function drawFieldBackground(width: number, height: number) {
   const backdrop = document.createElement('canvas')
   backdrop.width = width
   backdrop.height = height

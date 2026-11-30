@@ -1,0 +1,57 @@
+import { arenaConfig as rules } from '@mutant-io/game-config'
+import { confine, type Cell, type Player, type Point, type Steering } from './entities.js'
+import { stepSeconds as dt } from './fixed-step.js'
+
+const speedAtUnitMass = rules.speedAtStartMass * rules.startMass ** rules.speedMassExponent
+
+export function aimVector(input: Steering, origin: Point): Point {
+  if (input.mode === 'idle' || !Number.isFinite(input.x) || !Number.isFinite(input.y))
+    return { x: 0, y: 0 }
+  const targeted = input.mode === 'target'
+  const x = targeted ? input.x - origin.x : input.x
+  const y = targeted ? input.y - origin.y : input.y
+  const length = Math.hypot(x, y)
+  if (!Number.isFinite(length) || length === 0 || (targeted && length <= rules.targetDeadZone))
+    return { x: 0, y: 0 }
+  const divisor = targeted ? length : Math.max(1, length)
+  return { x: x / divisor, y: y / divisor }
+}
+
+export function moveCell(cell: Cell, input: Steering, center: Point) {
+  const speed = speedAtUnitMass / cell.mass ** rules.speedMassExponent
+  const aim = aimVector(input, cell)
+  let desiredX = aim.x * speed,
+    desiredY = aim.y * speed
+  if (input.mode === 'target' && (aim.x || aim.y)) {
+    const distance = Math.max(
+      0,
+      Math.hypot(input.x - cell.x, input.y - cell.y) - rules.targetDeadZone,
+    )
+    const approach = Math.min(speed, Math.sqrt(2 * rules.braking * distance), distance / dt)
+    desiredX = aim.x * approach
+    desiredY = aim.y * approach
+  } else {
+    // Siblings return to their shared center even after directional input stops.
+    desiredX += (center.x - cell.x) * rules.cohesionPerSecond
+    desiredY += (center.y - cell.y) * rules.cohesionPerSecond
+  }
+  const limit = Math.max(1, Math.hypot(desiredX, desiredY) / speed)
+  const dx = desiredX / limit - cell.vx,
+    dy = desiredY / limit - cell.vy
+  const acceleration = aim.x || aim.y ? rules.acceleration : rules.braking
+  const factor = Math.min(1, (acceleration * dt) / (Math.hypot(dx, dy) || 1))
+  cell.vx += dx * factor
+  cell.vy += dy * factor
+  cell.x += (cell.vx + cell.impulseX) * dt
+  cell.y += (cell.vy + cell.impulseY) * dt
+  const drag = Math.exp(-rules.impulseDrag * dt)
+  cell.impulseX *= drag
+  cell.impulseY *= drag
+  confine(cell)
+}
+
+export function updateAim(player: Player, steering: Steering, center: Point) {
+  const aim = aimVector(steering, center)
+  const length = Math.hypot(aim.x, aim.y)
+  if (length > 0) player.aim = { x: aim.x / length, y: aim.y / length }
+}

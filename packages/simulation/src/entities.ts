@@ -1,0 +1,93 @@
+import { arenaConfig as rules } from '@mutant-io/game-config'
+
+export interface Point {
+  x: number
+  y: number
+}
+export interface Disc extends Point {
+  id: number
+  radius: number
+}
+interface Moving extends Disc {
+  previousX: number
+  previousY: number
+  vx: number
+  vy: number
+}
+export interface Cell extends Moving {
+  kind: 'cell'
+  owner: number
+  mass: number
+  impulseX: number
+  impulseY: number
+  mergeAt: number
+  hazardContacts: Set<number>
+}
+export interface Food extends Disc {
+  kind: 'food'
+  mass: number
+}
+export interface Pellet extends Moving {
+  kind: 'pellet'
+  mass: number
+  owner: number
+  edibleByOwnerAt: number
+  expiresAt: number
+}
+export interface Hazard extends Disc {
+  kind: 'hazard'
+  readyAt: number
+}
+export type Entity = Cell | Food | Pellet | Hazard
+export type Steering = { mode: 'idle' } | ({ mode: 'direction' | 'target' } & Point)
+export interface PlayerInput {
+  steering: Steering
+  split?: boolean
+  eject?: boolean
+}
+export const idleInput: PlayerInput = { steering: { mode: 'idle' } }
+
+export interface Player {
+  id: number
+  cells: Set<Cell>
+  aim: Point
+  splitAt: number
+  ejectAt: number
+  bornAt: number
+  diedAt: number | null
+  peakMass: number
+  foodEaten: number
+  cellsEaten: number
+}
+
+export const largestFittingMass = (rules.size / (2 * rules.radiusPerSqrtMass)) ** 2
+
+export function radiusForMass(mass: number) {
+  if (!Number.isFinite(mass) || mass <= 0) throw new RangeError('Mass must be positive and finite')
+  return Math.sqrt(mass) * rules.radiusPerSqrtMass
+}
+
+export function setMass(cell: Cell, mass: number) {
+  const radius = radiusForMass(mass)
+  cell.radius = radius
+  cell.mass = mass
+  confine(cell)
+}
+
+export function confine(body: Disc) {
+  const inset = Math.min(body.radius, rules.size / 2)
+  body.x = Math.max(inset, Math.min(rules.size - inset, body.x))
+  body.y = Math.max(inset, Math.min(rules.size - inset, body.y))
+}
+
+export function groupCenter(player: Player) {
+  let mass = 0,
+    x = 0,
+    y = 0
+  for (const cell of player.cells) {
+    mass += cell.mass
+    x += cell.x * cell.mass
+    y += cell.y * cell.mass
+  }
+  return { x: mass ? x / mass : 0, y: mass ? y / mass : 0, mass }
+}

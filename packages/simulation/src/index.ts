@@ -1,5 +1,22 @@
 import { simulationConfig } from '@mutant-io/game-config'
 
+export { groupCenter, idleInput, radiusForMass } from './entities.js'
+export type {
+  Cell,
+  Disc,
+  Entity,
+  Food,
+  Hazard,
+  Pellet,
+  Player,
+  PlayerInput,
+  Point,
+  Steering,
+} from './entities.js'
+export * from './arena.js'
+export * from './fixed-step.js'
+export * from './sandbox.js'
+
 export interface SimulationState {
   readonly tick: number
 }

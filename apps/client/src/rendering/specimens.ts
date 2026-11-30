@@ -7,6 +7,11 @@ const size = 512
 const center = size / 2
 const membraneRadius = 163
 
+export function specimenWidth(kind: Morphology, radius: number) {
+  const proportion = kind === 'phage' ? 0.77 : kind === 'vesicle' ? 0.86 : 1
+  return (radius * size) / (membraneRadius * proportion)
+}
+
 export function seededRandom(seed: number) {
   return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
