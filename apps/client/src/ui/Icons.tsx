@@ -1,6 +1,13 @@
 import type { CSSProperties } from 'react'
 
 const paths = {
+  close: 'm6 6 12 12M18 6 6 18',
+  settings: 'M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m6 4v6',
+  rank: 'm4 9 4 3 4-7 4 7 4-3-2 9H6z',
+  map: 'm3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zm6-2v15m6-12v15',
+  split: 'M12 21v-5c0-5-5-5-7-11m0 5V5h5m2 11c0-5 5-5 7-11m-5 0h5v5',
+  eject: 'm5 18 5-5m2-3 6-6m-5 0h5v5M5 18c-2-2-3-5-1-7s5-1 7 1 3 5 1 7-5 1-7-1z',
+  lock: 'M6 10h12v10H6zm3 0V7a3 3 0 0 1 6 0v3',
   fullscreen: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5',
   minimize: 'M3 8h5V3m13 5h-5V3M8 21v-5H3m13 5v-5h5',
   scope: 'M12 2v4m0 12v4M2 12h4m12 0h4M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-6-1v2',

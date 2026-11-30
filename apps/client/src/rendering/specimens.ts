@@ -1,223 +1,139 @@
-// Original microscopy artwork, baked once into transparent sprite textures.
-// All coordinates here describe the observation illustration in texture pixels.
+import { Container, MeshPlane, Rectangle, Sprite, Texture } from 'pixi.js'
+import { graphicsPresets, type Quality } from '../game/preferences'
+
 export type Morphology = 'protoform' | 'vesicle' | 'phage'
-
-const TAU = Math.PI * 2
-const size = 512
-const center = size / 2
-const membraneRadius = 163
-
-export function specimenWidth(kind: Morphology, radius: number) {
-  const proportion = kind === 'phage' ? 0.77 : kind === 'vesicle' ? 0.86 : 1
-  return (radius * size) / (membraneRadius * proportion)
+const anatomy = {
+  protoform: { slot: 0, centerX: 313, centerY: 248, radius: 181, eyeX: 0.87 },
+  vesicle: { slot: 1, centerX: 292, centerY: 252, radius: 178, eyeX: 0.82 },
+  phage: { slot: 2, centerX: 255, centerY: 248, radius: 222, eyeX: 0 },
 }
+function loadImage(url: string) {
+  const bitmap = new Image()
+  bitmap.src = url
+  return bitmap.decode().then(() => bitmap)
+}
+let images: Promise<[HTMLImageElement, HTMLImageElement]> | undefined
 
-export function seededRandom(seed: number) {
-  return () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    return seed / 4294967296
+/** HTML image data is reusable. Each mounted renderer owns its GPU resources. */
+export async function loadFieldArt() {
+  images ??= Promise.all([
+    loadImage('/biome/specimens.webp'),
+    loadImage('/biome/primordial-basin.webp'),
+  ]).catch((error) => {
+    images = undefined
+    throw error
+  })
+  const [sheet, background] = await images
+  const atlas = Texture.from(sheet, true),
+    plate = Texture.from(background, true)
+  atlas.source.autoGenerateMipmaps = true
+  atlas.source.mipmapFilter = 'linear'
+  const frame = (slot: number) =>
+    new Texture({ source: atlas.source, frame: new Rectangle(slot * 512, 0, 512, 512) })
+  const textures = {
+    protoform: frame(anatomy.protoform.slot),
+    vesicle: frame(anatomy.vesicle.slot),
+    phage: frame(anatomy.phage.slot),
+  }
+  return {
+    textures,
+    plate,
+    dispose() {
+      Object.values(textures).forEach((t) => t.destroy())
+      atlas.destroy(true)
+      plate.destroy(true)
+    },
   }
 }
+export type FieldArt = Awaited<ReturnType<typeof loadFieldArt>>
 
-const palettes = {
-  protoform: { bright: '93,255,213', medium: '22,189,159', deep: '#073c39' },
-  vesicle: { bright: '202,163,255', medium: '143,78,221', deep: '#322247' },
-  phage: { bright: '255,202,106', medium: '231,145,49', deep: '#583717' },
-}
-
-function radiusAt(theta: number, kind: Morphology) {
-  const fine = 0.016 * Math.sin(17 * theta) + 0.013 * Math.cos(23 * theta + 0.6)
-  switch (kind) {
-    case 'protoform':
-      return (
-        membraneRadius *
-        (1 +
-          fine +
-          0.126 * Math.cos(5 * theta + 1.4) +
-          0.13 * Math.sin(3 * theta - 0.5) +
-          0.055 * Math.cos(7 * theta + 0.25))
-      )
-    case 'vesicle':
-      return (
-        membraneRadius *
-        (0.86 + fine + 0.16 * Math.cos(2 * theta - 1.2) + 0.08 * Math.cos(3 * theta))
-      )
-    case 'phage':
-      return (
-        membraneRadius * (0.77 + fine + 0.045 * Math.cos(7 * theta) + 0.049 * Math.sin(11 * theta))
-      )
+/** The mesh moves the membrane, fins and lens within a few percent of the hit radius. */
+export class Organism {
+  readonly node = new Container()
+  private readonly tissue: MeshPlane | Sprite
+  private readonly original: Float32Array | undefined
+  private visualRadius = 0
+  private angle = 0
+  private pulse = 0
+  private wasDeformed = false
+  constructor(
+    private kind: Morphology,
+    art: FieldArt,
+    mesh: boolean,
+    private seed: number,
+  ) {
+    const texture = art.textures[kind]
+    if (mesh) {
+      const plane = new MeshPlane({ texture, verticesX: 9, verticesY: 9 })
+      this.original = plane.geometry.positions.slice()
+      this.tissue = plane
+    } else this.tissue = new Sprite(texture)
+    const shape = anatomy[kind]
+    this.tissue.pivot.set(shape.centerX, shape.centerY)
+    this.node.addChild(this.tissue)
   }
-}
-
-function edge(context: CanvasRenderingContext2D, kind: Morphology, scale: number, wave = 0) {
-  context.beginPath()
-  for (let i = 0; i <= 400; i++) {
-    const a = (i / 400) * TAU
-    const r = radiusAt(a, kind) * scale + wave * Math.sin(13 * a + scale * 33)
-    const x = r * Math.cos(a)
-    const y = r * Math.sin(a)
-    if (i === 0) context.moveTo(x, y)
-    else context.lineTo(x, y)
+  kick(amount: number) {
+    this.pulse = Math.max(this.pulse, amount)
   }
-  context.closePath()
-}
-
-function organelle(
-  context: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  r: number,
-  bright: string,
-  medium: string,
-  seed: number,
-) {
-  context.save()
-  context.translate(x, y)
-  context.rotate(seed)
-  context.scale(1.08, 0.83)
-  const halo = context.createRadialGradient(0, 0, 0, 0, 0, r * 1.75)
-  halo.addColorStop(0.28, `rgba(${medium},.30)`)
-  halo.addColorStop(0.7, `rgba(${medium},.19)`)
-  halo.addColorStop(1, `rgba(${medium},0)`)
-  context.fillStyle = halo
-  context.fillRect(-2 * r, -2 * r, 4 * r, 4 * r)
-  const core = context.createRadialGradient(-r * 0.38, -r * 0.35, 0, 0, 0, r)
-  core.addColorStop(0, `rgba(${bright},.65)`)
-  core.addColorStop(0.26, `rgba(${medium},.9)`)
-  core.addColorStop(0.63, `rgba(${medium},.52)`)
-  core.addColorStop(0.82, 'rgba(8,26,31,.75)')
-  core.addColorStop(1, `rgba(${bright},.77)`)
-  for (let layer = 0; layer < 4; layer++) {
-    context.beginPath()
-    for (let i = 0; i <= 70; i++) {
-      const a = (i * TAU) / 70
-      const d =
-        r * (1 + 0.13 * layer + 0.05 * Math.sin(a * 5 + seed) + 0.065 * Math.cos(a * 3 + seed))
-      const px = d * Math.cos(a),
-        py = d * Math.sin(a)
-      if (i === 0) context.moveTo(px, py)
-      else context.lineTo(px, py)
+  pose(
+    radius: number,
+    vx: number,
+    vy: number,
+    seconds: number,
+    dt: number,
+    quality: Quality,
+    reduced: boolean,
+  ) {
+    const shape = anatomy[this.kind],
+      speed = Math.hypot(vx, vy)
+    const blend = 1 - Math.exp(-dt * 12)
+    this.visualRadius =
+      !this.visualRadius || reduced
+        ? radius
+        : Math.max(
+            0.89 * radius,
+            Math.min(radius * 1.11, this.visualRadius + (radius - this.visualRadius) * blend),
+          )
+    if (speed > 4 && this.kind !== 'phage') {
+      const diff = Math.atan2(vy, vx) - this.angle
+      this.angle += Math.atan2(Math.sin(diff), Math.cos(diff)) * (reduced ? 1 : blend)
     }
-    context.closePath()
-    if (layer === 0) {
-      context.fillStyle = core
-      context.fill()
+    const phase = seconds * 2.4 + this.seed * 1.17
+    this.pulse *= Math.exp(-dt * 9)
+    const stretch = reduced ? 0 : Math.min(speed / 320, 1) * 0.055 + this.pulse
+    const breath = reduced ? 1 : 1 + 0.012 * Math.sin(phase)
+    const scale = this.visualRadius / shape.radius
+    this.tissue.rotation = this.angle
+    this.tissue.scale.set(scale * breath * (1 + stretch), scale / breath / (1 + stretch))
+    if (!(this.tissue instanceof MeshPlane) || !this.original) return
+    const deform = graphicsPresets[quality].deform && !reduced
+    if (!deform && !this.wasDeformed) return
+    const geometry = this.tissue.geometry,
+      positions = geometry.positions,
+      base = this.original
+    if (!deform) positions.set(base)
+    else {
+      const blink = Math.max(0, Math.cos(seconds * 1.42 + this.seed)) ** 80
+      for (let i = 0; i < positions.length; i += 2) {
+        const x = base[i]!,
+          y = base[i + 1]!,
+          u = x / 512,
+          v = y / 512
+        const fin = this.kind === 'phage' ? 1 : 1 + 2 * Math.max(0, 0.5 - u)
+        positions[i] = x + Math.sin(phase + v * 6 + u * 2) * 2.9 * fin
+        const lens =
+          this.kind === 'phage'
+            ? 0
+            : Math.exp(-((u - shape.eyeX) ** 2 / 0.012 + (v - 0.5) ** 2 / 0.035))
+        positions[i + 1] =
+          y + Math.sin(phase * 0.87 + u * 8 - v * 3) * 4 * fin - (y - 246) * lens * blink * 0.56
+      }
     }
-    context.strokeStyle = `rgba(${bright},${0.55 / (layer + 1)})`
-    context.lineWidth = layer === 0 ? 1.8 : 1
-    context.stroke()
+    geometry.getBuffer('aPosition').update()
+    this.wasDeformed = deform
   }
-  context.restore()
-}
-
-export function makeSpecimen(kind: Morphology) {
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  const random = seededRandom({ protoform: 725, vesicle: 53, phage: 618 }[kind])
-  const { bright, medium, deep } = palettes[kind]
-  ctx.translate(center, center)
-
-  // Concentric low-opacity strokes accumulate into a localized outer glow.
-  for (let width = 68; width >= 5; width -= 4) {
-    edge(ctx, kind, 1)
-    ctx.lineWidth = width
-    ctx.strokeStyle = `rgba(${medium},${0.008 + 0.06 * (1 - width / 68) ** 4})`
-    ctx.stroke()
+  destroy() {
+    if (this.tissue instanceof MeshPlane) this.tissue.geometry.destroy()
+    this.node.destroy({ children: true })
   }
-  if (kind === 'phage') {
-    for (let i = 0; i < 132; i++) {
-      const a = (i / 132) * TAU + random() * 0.022
-      const r = radiusAt(a, kind) - 2
-      const length = 5 + 28 * random()
-      ctx.beginPath()
-      ctx.moveTo(r * Math.cos(a), r * Math.sin(a))
-      ctx.quadraticCurveTo(
-        (r + length * 0.6) * Math.cos(a + 0.012),
-        (r + length * 0.6) * Math.sin(a + 0.012),
-        (r + length) * Math.cos(a - 0.013),
-        (r + length) * Math.sin(a - 0.013),
-      )
-      ctx.strokeStyle = `rgba(${bright},${0.21 + 0.6 * random()})`
-      ctx.lineWidth = 1.1 + 1.1 * random()
-      ctx.stroke()
-    }
-  }
-  edge(ctx, kind, 1)
-  ctx.fillStyle = deep
-  ctx.fill()
-  ctx.save()
-  ctx.clip()
-  const interior = ctx.createRadialGradient(-50, -55, 4, 12, 8, 200)
-  interior.addColorStop(0, `rgba(${bright},.40)`)
-  interior.addColorStop(0.34, `rgba(${medium},.42)`)
-  interior.addColorStop(0.68, 'rgba(6,18,25,.15)')
-  interior.addColorStop(1, `rgba(${bright},.50)`)
-  ctx.fillStyle = interior
-  ctx.fillRect(-center, -center, size, size)
-  // Interlaced fibrils and granules form a granular, translucent cytoplasm.
-  for (let i = 0; i < 580; i++) {
-    const x = (random() - 0.5) * 400,
-      y = (random() - 0.5) * 400
-    const length = 4 + random() * 20
-    const angle = Math.sin(x / 64) * 2 + Math.cos(y / 48) * 1.3 + random() * 0.5
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.quadraticCurveTo(
-      x + length * Math.cos(angle + 0.4),
-      y + length * Math.sin(angle + 0.4),
-      x + 2 * length * Math.cos(angle),
-      y + 2 * length * Math.sin(angle),
-    )
-    ctx.strokeStyle = `rgba(${bright},${0.035 + random() * 0.16})`
-    ctx.lineWidth = 0.7 + random() * 1.6
-    ctx.stroke()
-  }
-  for (let i = 0; i < 4700; i++) {
-    const x = (random() - 0.5) * 420,
-      y = (random() - 0.5) * 420
-    const r = 0.35 + random() ** 2 * 1.9
-    ctx.beginPath()
-    ctx.arc(x, y, r, 0, TAU)
-    ctx.fillStyle =
-      random() > 0.25 ? `rgba(${bright},${0.05 + random() * 0.32})` : 'rgba(1,14,21,.35)'
-    ctx.fill()
-  }
-  for (let i = 0; i < 37; i++) {
-    const angle = random() * TAU,
-      d = Math.sqrt(random()) * radiusAt(angle, kind) * 0.82
-    organelle(
-      ctx,
-      d * Math.cos(angle),
-      d * Math.sin(angle),
-      2.2 + random() ** 2 * 8.8,
-      bright,
-      medium,
-      random() * TAU,
-    )
-  }
-  if (kind === 'protoform') {
-    organelle(ctx, -36, -18, 41, bright, medium, 0.4)
-    organelle(ctx, 61, 56, 22, bright, medium, -1.1)
-    organelle(ctx, 74, -66, 13, bright, medium, 1)
-  } else if (kind === 'vesicle') {
-    organelle(ctx, -42, -40, 38, bright, medium, 0.7)
-    organelle(ctx, 45, 45, 33, bright, medium, 0.2)
-  } else {
-    organelle(ctx, 3, -2, 54, bright, medium, -0.4)
-  }
-  ctx.restore()
-  for (let i = 0; i < 9; i++) {
-    edge(ctx, kind, 1 - i * 0.013, i * 0.34)
-    ctx.strokeStyle = `rgba(${bright},${i === 0 ? 0.96 : 0.44 / (i * 0.5 + 1)})`
-    ctx.lineWidth = i === 0 ? 3.4 : 1.6
-    ctx.stroke()
-  }
-  for (let i = 0; i < 1150; i++) {
-    const a = random() * TAU,
-      r = radiusAt(a, kind) * (0.91 + random() * 0.1)
-    ctx.fillStyle = `rgba(${bright},${random() * 0.65})`
-    ctx.fillRect(r * Math.cos(a), r * Math.sin(a), 1.3, 1.6)
-  }
-  return canvas
 }

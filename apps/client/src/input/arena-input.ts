@@ -3,7 +3,7 @@ import type { LocalSession } from '../game/local-session'
 function editing(target: EventTarget | null) {
   return (
     target instanceof HTMLElement &&
-    Boolean(target.closest('input, select, textarea, [contenteditable="true"]'))
+    Boolean(target.closest('dialog[open], input, select, textarea, [contenteditable="true"]'))
   )
 }
 

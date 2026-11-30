@@ -20,6 +20,12 @@ The browser translates device input into a world target or direction and latches
 
 The renderer interpolates previous and current positions and queries the visible area of the spatial hash. The session follows the mass-weighted player center and publishes HUD snapshots about five times per second, plus updates for life changes and tool actions. The server continues to serve health independently. [Step 1 rules and verification](stage-1.md)
 
+## Presentation outcomes
+
+After each fixed step, the local session reads the arena's value-only event list before advancing again. Receipts identify the owner, cell, action and world positions after an action succeeds. They drive the particle pool, membrane recoil, transient HUD messages and synthesized sounds. A denied action emits no receipt. Safe respawn emits a spawn cue only after the new cell exists. Rendering and audio never write back into the simulation.
+
+The PixiJS observation and arena scenes share locally served textures. Each scene owns its GPU resources and releases them on exit. The client culls by camera bounds, reuses nutrient sprites and caps particle counts by preset. Preferences use browser-local storage. Audio starts through a user gesture and separates the effects and music gain controls. [Display and sound settings](../README.md#display-and-sound)
+
 ## Transport
 
 The development browser calls `GET /health` on the Vite origin. The dev proxy forwards it to the Node process, normally `127.0.0.1:2567`. HTTP and WebSocket transport share the server listener. Successful health checks use a shared versioned contract.

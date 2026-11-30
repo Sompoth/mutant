@@ -14,6 +14,7 @@ export type {
   Steering,
 } from './entities.js'
 export * from './arena.js'
+export type { ArenaEvent, ArenaEventKind } from './events.js'
 export * from './fixed-step.js'
 export * from './sandbox.js'
 

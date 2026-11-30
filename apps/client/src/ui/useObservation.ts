@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { attachCameraInput, type FieldCamera } from '../input/camera'
 import type { RenderStats } from '../rendering/field'
+import type { PresentationSettings } from '../game/preferences'
 
-export function useObservation(camera: FieldCamera) {
+export function useObservation(camera: FieldCamera, settings: PresentationSettings) {
   const host = useRef<HTMLDivElement>(null)
   const [stats, setStats] = useState<RenderStats>({
     renderer: 'Starting',
@@ -19,7 +20,7 @@ export function useObservation(camera: FieldCamera) {
     void import('../rendering/field')
       .then(async ({ createObservationField }) => {
         if (!controller.signal.aborted)
-          await createObservationField(surface, camera, setStats, controller.signal)
+          await createObservationField(surface, camera, setStats, controller.signal, settings)
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true)
@@ -28,6 +29,6 @@ export function useObservation(camera: FieldCamera) {
       detach()
       controller.abort()
     }
-  }, [camera])
+  }, [camera, settings])
   return { host, stats, failed }
 }

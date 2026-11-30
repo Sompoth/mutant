@@ -38,7 +38,7 @@ export function Diagnostics({ stats, health }: { stats: RenderStats; health: Ser
             </dd>
           </div>
           <div>
-            <dt>Server RTT</dt>
+            <dt>HTTP health RTT</dt>
             <dd>
               {health.latency ?? '—'} <small>ms</small>
             </dd>

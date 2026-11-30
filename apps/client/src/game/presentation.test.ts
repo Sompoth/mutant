@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest'
+import { Arena } from '@mutant-io/simulation'
+import { parsePreferences } from './preferences'
+import { regionAt, surveyArena } from './arena-hud'
+import { LocalSession } from './local-session'
+
+describe('client presentation', () => {
+  it('accepts valid preferences and recovers from corrupt or old storage', () => {
+    expect(parsePreferences(null)).toEqual({
+      quality: 'high',
+      motion: 'system',
+      music: 0,
+      effects: 55,
+    })
+    expect(
+      parsePreferences({ quality: 'broken', motion: 'full', music: Infinity, effects: 200 }),
+    ).toEqual({ quality: 'high', motion: 'full', music: 0, effects: 100 })
+    expect(
+      parsePreferences({ quality: 'low', motion: 'reduced', music: 34.6, effects: 0 }),
+    ).toEqual({ quality: 'low', motion: 'reduced', music: 35, effects: 0 })
+  })
+  it('ranks living owners by actual total mass and maps the region from world position', () => {
+    const arena = new Arena(3, 0),
+      p = arena.addPlayer({ x: 500, y: 500 }, 40)
+    arena.addPlayer({ x: 700, y: 600 }, 65)
+    const victim = arena.addPlayer({ x: 500, y: 500 }, 12)
+    expect(surveyArena(arena, p).rank).toBe(2)
+    arena.step()
+    const view = surveyArena(arena, p)
+    expect(view.population).toBe(2)
+    expect(view.contacts.find((c) => c.id === victim.id)).toBeUndefined()
+    expect(view.leaders.find((c) => c.local)?.mass).toBe(52)
+    expect([regionAt(400, 800), regionAt(9000, 7000), regionAt(6000, 6000)]).toEqual([
+      'Glass Shoals',
+      'Violet Shelf',
+      'Primordial Basin',
+    ])
+  })
+  it('delivers local effects on committed ticks and stops delivery after unsubscribe', () => {
+    const session = new LocalSession(),
+      events: string[] = []
+    const off = session.onFeedback((e) => {
+      if (e.owner === session.world.player.id) events.push(e.kind)
+    })
+    session.signalSpawn()
+    session.action('split')
+    session.frame(249, 1366, 768)
+    expect(session.getSnapshot().splitCooldown).toBeGreaterThan(0)
+    expect(events).toContain('spawn')
+    expect(events.filter((k) => k === 'split')).toHaveLength(1)
+    off()
+    const count = events.length
+    session.reset(1701)
+    session.action('eject')
+    session.frame(55, 1366, 768)
+    expect(events).toHaveLength(count)
+  })
+})

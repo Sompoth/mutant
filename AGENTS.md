@@ -24,6 +24,8 @@ The playable local sandbox uses the same rules that will power a server room. Ch
 - The server owns gameplay outcomes. Validate future messages where they cross the network boundary, translate them into commands and publish server-owned state. Version incompatible wire changes and test their handling.
 - Keep persistence behind a server adapter when progression is introduced. Preserve a local development path with ordinary open-source tooling.
 - Use pnpm and the committed lockfile. Check engine requirements, peer ranges and the relevant upstream release notes before changing a dependency. Keep the package manifest and lockfile in the same commit.
+- Drive animations and sounds from completed arena events. Read the event list after every fixed step, including catch-up steps. Keep cosmetic time, particles, audio and quality settings in the client. Preserve collision geometry and input behavior across presets.
+- When changing presentation, capture menu, gameplay and death at the stage gate sizes. Report the active graphics renderer and environment with performance numbers. Record the provenance and use of any new art or sound. [Asset register](docs/asset-register.md)
 
 ## Verification
 

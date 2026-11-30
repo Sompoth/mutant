@@ -7,11 +7,13 @@ import {
   createSandbox,
   FixedStepClock,
   groupCenter,
+  type ArenaEvent,
   radiusForMass,
   type PlayerInput,
   type Point,
   type Steering,
 } from '@mutant-io/simulation'
+import { regionAt, surveyArena } from './arena-hud'
 
 export type ControlMode = 'pointer' | 'wasd'
 export type Action = 'split' | 'eject'
@@ -32,6 +34,15 @@ export class LocalSession {
   private hudElapsed = 0
   private message = ''
   private snapCamera = true
+  private feedback = new Set<(event: ArenaEvent) => void>()
+  private notice = ''
+  private noticeUntil = 0
+  private frameTime = 0
+  private frameCount = 0
+  private fps = 0
+  private renderFrames = 0
+  private renderMs = 0
+  private viewport = { width: 0, height: 0 }
   private snapshot = this.read()
 
   getSnapshot = () => this.snapshot
@@ -46,6 +57,21 @@ export class LocalSession {
     const center = groupCenter(player)
     const mergeAt = Math.max(arena.tick, ...Array.from(player.cells, (c) => c.mergeAt))
     return {
+      ...surveyArena(arena, player),
+      region: regionAt(
+        center.mass ? center.x : this.camera.x,
+        center.mass ? center.y : this.camera.y,
+      ),
+      fps: this.fps,
+      renderFrames: this.renderFrames,
+      renderMs: this.renderMs,
+      notice: arena.tick < this.noticeUntil ? this.notice : '',
+      splitCooldown: Math.max(0, player.splitAt - arena.tick) / simulationConfig.ticksPerSecond,
+      ejectCooldown: Math.max(0, player.ejectAt - arena.tick) / simulationConfig.ticksPerSecond,
+      viewX: this.camera.x / rules.size,
+      viewY: this.camera.y / rules.size,
+      viewWidth: this.viewport.width / (this.camera.zoom * rules.size),
+      viewHeight: this.viewport.height / (this.camera.zoom * rules.size),
       alive: player.diedAt === null,
       mass: Math.round(center.mass),
       cells: player.cells.size,
@@ -75,6 +101,45 @@ export class LocalSession {
     this.snapshot = this.read()
     this.listeners.forEach((listener) => listener())
   }
+  onFeedback(listener: (event: ArenaEvent) => void) {
+    this.feedback.add(listener)
+    return () => {
+      this.feedback.delete(listener)
+    }
+  }
+  private dispatch(event: ArenaEvent) {
+    if (event.owner === this.world.player.id) {
+      const notices = {
+        split: 'Cell divided',
+        merge: 'Cells recombined',
+        consume: 'Specimen absorbed',
+        fracture: 'Hazard fracture',
+        spawn: 'Specimen spawned',
+        death: 'Specimen lost',
+        eject: 'Mass ejected',
+        feed: '',
+      }
+      if (notices[event.kind]) {
+        this.notice = notices[event.kind]
+        this.noticeUntil = this.world.arena.tick + simulationConfig.ticksPerSecond * 2
+      }
+    }
+    this.feedback.forEach((listener) => listener(event))
+  }
+  signalSpawn() {
+    const [cell] = this.world.player.cells
+    if (cell)
+      this.dispatch({
+        kind: 'spawn',
+        owner: cell.owner,
+        cellId: cell.id,
+        x: cell.x,
+        y: cell.y,
+        fromX: cell.x,
+        fromY: cell.y,
+        radius: cell.radius,
+      })
+  }
   setMode(mode: ControlMode) {
     this.stop()
     this.controlMode = mode
@@ -99,6 +164,17 @@ export class LocalSession {
   }
   frame(ms: number, width: number, height: number) {
     const { arena, player } = this.world
+    this.viewport.width = width
+    this.viewport.height = height
+    this.frameTime += ms
+    this.frameCount++
+    this.renderFrames++
+    this.renderMs += ms
+    if (this.frameTime >= 1000) {
+      this.fps = Math.round((this.frameCount * 1000) / this.frameTime)
+      this.frameCount = 0
+      this.frameTime = 0
+    }
     this.clock.advance(ms, () => {
       const pointer = this.pointer
       const steering: Steering = pointer
@@ -111,6 +187,7 @@ export class LocalSession {
       this.inputs.set(player.id, { steering, ...this.actions })
       this.actions.split = this.actions.eject = false
       arena.step(this.inputs)
+      for (const event of arena.events) this.dispatch(event)
     })
     this.follow(ms, width, height)
     this.hudElapsed += ms
@@ -151,6 +228,7 @@ export class LocalSession {
     if (this.world.arena.respawn(this.world.player.id)) {
       this.snapCamera = true
       this.message = ''
+      this.signalSpawn()
     } else this.message = 'No clear spawn location. Try again.'
     this.publish()
   }
@@ -163,6 +241,8 @@ export class LocalSession {
     this.clock = new FixedStepClock()
     this.snapCamera = true
     this.hudElapsed = 0
+    this.notice = ''
+    this.signalSpawn()
     this.notify('Seeded arena reset.')
   }
   setMass(total: number) {

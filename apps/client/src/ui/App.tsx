@@ -1,4 +1,7 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { PresentationSettings } from '../game/preferences'
+import { ArenaAudio } from '../audio/arena-audio'
+import { Settings } from './Settings'
 import { FieldCamera, MAX_ZOOM, MIN_ZOOM } from '../input/camera'
 import { useServerHealth, type ServerHealth } from '../network/useServerHealth'
 import { Diagnostics } from './Diagnostics'
@@ -9,6 +12,18 @@ import { Sandbox } from './Sandbox'
 
 export function App() {
   const [playing, setPlaying] = useState(false)
+  const [settings] = useState(() => new PresentationSettings())
+  const [audio] = useState(() => new ArenaAudio(settings))
+  const [settingsOpen, showSettings] = useState(false)
+  useEffect(() => {
+    const detach = settings.subscribe(audio.apply)
+    document.addEventListener('visibilitychange', audio.visibility)
+    return () => {
+      detach()
+      document.removeEventListener('visibilitychange', audio.visibility)
+      audio.dispose()
+    }
+  }, [settings, audio])
   const health = useServerHealth()
   return (
     <main className="field-app">
@@ -27,21 +42,47 @@ export function App() {
             <span>Server {health.status}</span>
           </div>
           <FullscreenButton />
+          <button
+            className="icon-button settings-trigger"
+            aria-label="Settings"
+            title="Field settings"
+            onClick={() => showSettings(true)}
+          >
+            <Icon name="settings" size={19} />
+          </button>
         </div>
       </header>
       {playing ? (
-        <Sandbox onExit={() => setPlaying(false)} />
+        <Sandbox settings={settings} audio={audio} onExit={() => setPlaying(false)} />
       ) : (
-        <Observation health={health} onPlay={() => setPlaying(true)} />
+        <Observation
+          health={health}
+          settings={settings}
+          onPlay={() => {
+            audio.unlock()
+            setPlaying(true)
+          }}
+        />
+      )}
+      {settingsOpen && (
+        <Settings settings={settings} audio={audio} onClose={() => showSettings(false)} />
       )}
     </main>
   )
 }
 
-function Observation({ health, onPlay }: { health: ServerHealth; onPlay: () => void }) {
+function Observation({
+  health,
+  settings,
+  onPlay,
+}: {
+  health: ServerHealth
+  settings: PresentationSettings
+  onPlay: () => void
+}) {
   const [camera] = useState(() => new FieldCamera())
   const { zoom, x, y } = useSyncExternalStore(camera.subscribe, camera.get)
-  const { host, stats, failed } = useObservation(camera)
+  const { host, stats, failed } = useObservation(camera, settings)
   const ready = stats.width > 0
   return (
     <>

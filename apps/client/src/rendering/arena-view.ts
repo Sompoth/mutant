@@ -1,163 +1,192 @@
 import { arenaConfig } from '@mutant-io/game-config'
-import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
+import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { LocalSession } from '../game/local-session'
-import { drawFieldBackground } from './field'
-import { makeSpecimen, specimenWidth } from './specimens'
+import type { PresentationSettings } from '../game/preferences'
+import { Organism, type Morphology } from './specimens'
+import { openSurface } from './surface'
+import { FieldFeedback } from './feedback'
 
-function drawGrid(
-  graphics: Graphics,
-  left: number,
-  top: number,
-  right: number,
-  bottom: number,
-  step: number,
-  color: number,
-  alpha: number,
-  zoom: number,
-) {
-  for (let x = Math.ceil(left / step) * step; x <= right; x += step)
-    graphics.moveTo(x, top).lineTo(x, bottom)
-  for (let y = Math.ceil(top / step) * step; y <= bottom; y += step)
-    graphics.moveTo(left, y).lineTo(right, y)
-  graphics.stroke({ color, width: 1 / zoom, alpha })
+interface SpecimenView {
+  body: Organism
+  label: Text
+  kind: Morphology
+  frame: number
 }
+const foodColors = [0x75ffe0, 0xb5e8a4, 0x94b8fc]
 
-/** Paint only the visible spatial query. World coordinates and hit radii belong to simulation. */
-export async function mountArena(host: HTMLElement, session: LocalSession, signal: AbortSignal) {
-  const app = new Application()
-  await app.init({
-    width: host.clientWidth,
-    height: host.clientHeight,
-    antialias: true,
-    autoDensity: true,
-    resolution: Math.min(devicePixelRatio || 1, 2),
-    preference: ['webgl', 'canvas'],
-    backgroundColor: 0x080f17,
-  })
-  if (signal.aborted) {
-    app.destroy(true, { children: true })
-    return
+export async function mountArena(
+  host: HTMLElement,
+  session: LocalSession,
+  signal: AbortSignal,
+  settings: PresentationSettings,
+) {
+  const scene = await openSurface(host, signal, settings, 'Playable local specimen arena')
+  if (!scene || signal.aborted) return
+  const { app, art, lights, mesh, atmosphere } = scene
+  const world = new Container(),
+    boundary = new Graphics(),
+    nutrients = new Container(),
+    creatures = new Container(),
+    labels = new Container(),
+    overlay = new Graphics()
+  const fx = new FieldFeedback(lights, settings)
+  world.addChild(boundary, nutrients, fx.node, creatures, labels, overlay)
+  app.stage.addChild(world)
+  boundary
+    .rect(1, 1, arenaConfig.size - 2, arenaConfig.size - 2)
+    .stroke({ width: 5, color: 0x7de4de, alpha: 0.95 })
+  boundary
+    .rect(10, 10, arenaConfig.size - 20, arenaConfig.size - 20)
+    .stroke({ width: 2, color: 0x8d9fe9, alpha: 0.65 })
+  const views = new Map<number, SpecimenView>(),
+    foodSprites: Sprite[] = []
+  function dropView(id: number, v: SpecimenView) {
+    v.body.destroy()
+    v.label.destroy()
+    views.delete(id)
   }
-  app.canvas.setAttribute('aria-label', 'Playable local specimen arena')
-  host.appendChild(app.canvas)
-  const backdrop = new Sprite(),
-    world = new Container(),
-    ground = new Graphics(),
-    overlay = new Graphics(),
-    specimens = new Container()
-  world.addChild(ground, specimens, overlay)
-  app.stage.addChild(backdrop, world)
-  const textures = {
-    protoform: Texture.from(makeSpecimen('protoform')),
-    vesicle: Texture.from(makeSpecimen('vesicle')),
-    phage: Texture.from(makeSpecimen('phage')),
+  function clear() {
+    for (const [id, v] of views) dropView(id, v)
+    fx.clear()
   }
-  const views = new Map<number, { sprite: Sprite; label: Text }>()
-  let width = 0,
-    height = 0
-  function resize() {
-    const w = Math.max(1, host.clientWidth),
-      h = Math.max(1, host.clientHeight),
-      dpr = Math.min(devicePixelRatio || 1, 2)
-    if (w === width && h === height && app.renderer.resolution === dpr) return
-    width = w
-    height = h
-    app.renderer.resize(w, h, dpr)
-    const previous = backdrop.texture
-    backdrop.texture = Texture.from(drawFieldBackground(w, h))
-    if (previous !== Texture.EMPTY) previous.destroy(true)
-  }
-  resize()
-  app.ticker.maxFPS = 60
-  app.ticker.add((ticker) => {
-    resize()
-    session.frame(ticker.elapsedMS, width, height)
-    const { arena, player } = session.world
+  let arena = session.world.arena,
+    frame = 0,
+    seconds = 0,
+    lastTrail = 0
+  const receive = session.onFeedback((event) => {
+    if (arena !== session.world.arena) {
+      clear()
+      arena = session.world.arena
+    }
     const { x, y, zoom } = session.camera
-    const halfW = width / (2 * zoom),
-      halfH = height / (2 * zoom)
-    const left = Math.max(0, x - halfW),
-      top = Math.max(0, y - halfH),
-      right = Math.min(arenaConfig.size, x + halfW),
-      bottom = Math.min(arenaConfig.size, y + halfH)
+    const local = event.owner === session.world.player.id
+    if (
+      !local &&
+      (Math.abs(event.x - x) > scene.size.width / (2 * zoom) + event.radius ||
+        Math.abs(event.y - y) > scene.size.height / (2 * zoom) + event.radius)
+    )
+      return
+    fx.event(event, local)
+    const kick = {
+      split: 0.14,
+      merge: 0.1,
+      consume: 0.065,
+      feed: 0.022,
+      fracture: 0.13,
+      eject: 0.06,
+      spawn: 0.08,
+      death: 0,
+    }
+    views.get(event.cellId)?.body.kick(kick[event.kind])
+  })
+  scene.resources.push(receive, clear)
+  session.signalSpawn()
+  app.ticker.add((ticker) => {
+    scene.resize()
+    const { width, height } = scene.size
+    session.frame(ticker.elapsedMS, width, height)
+    const { x, y, zoom } = session.camera
+    const dt = Math.min(0.1, ticker.elapsedMS / 1000)
+    seconds += dt
+    frame++
+    if (arena !== session.world.arena) {
+      clear()
+      arena = session.world.arena
+    }
+    atmosphere.update(width, height, x, y, seconds, settings)
+    const shake = fx.update(dt, seconds, (id) => arena.entities.get(id))
     world.pivot.set(x, y)
-    world.position.set(width / 2, height / 2)
+    world.position.set(width / 2 + shake.x, height / 2 + shake.y)
     world.scale.set(zoom)
-    ground.clear()
+    const left = x - width / (2 * zoom),
+      top = y - height / (2 * zoom),
+      right = x + width / (2 * zoom),
+      bottom = y + height / (2 * zoom)
     overlay.clear()
-    drawGrid(ground, left, top, right, bottom, 64, 0x56828c, 0.14, zoom)
-    if (session.showBuckets)
-      drawGrid(overlay, left, top, right, bottom, arenaConfig.bucketSize, 0xb793ff, 0.7, zoom)
-    ground
-      .rect(0, 0, arenaConfig.size, arenaConfig.size)
-      .stroke({ color: 0x73dfcf, alpha: 0.75, width: 3 / zoom })
-    const available = new Set(views.keys())
-    const alpha = session.clock.alpha
-    // Include an extra bucket for interpolating shapes moving across the viewport edge.
-    const margin = arenaConfig.bucketSize
-    for (const body of arena.index.query(
+    if (session.showBuckets) {
+      const step = arenaConfig.bucketSize
+      for (
+        let gx = Math.max(0, Math.ceil(left / step) * step);
+        gx <= Math.min(arenaConfig.size, right);
+        gx += step
+      )
+        overlay.moveTo(gx, Math.max(0, top)).lineTo(gx, Math.min(bottom, arenaConfig.size))
+      for (
+        let gy = Math.max(0, Math.ceil(top / step) * step);
+        gy <= Math.min(arenaConfig.size, bottom);
+        gy += step
+      )
+        overlay.moveTo(Math.max(0, left), gy).lineTo(Math.min(right, arenaConfig.size), gy)
+      overlay.stroke({ color: 0xad8cfa, alpha: 0.72, width: 1 / zoom })
+    }
+    const margin = arenaConfig.bucketSize,
+      alpha = session.clock.alpha
+    let foodCount = 0
+    const ownLabel = session.world.player.cells.size === 1 ? 'YOU  ' : ''
+    const trail = seconds - lastTrail > 0.11
+    for (const e of arena.index.query(
       left - margin,
       top - margin,
       right + margin,
       bottom + margin,
     )) {
-      const px = 'previousX' in body ? body.previousX + (body.x - body.previousX) * alpha : body.x
-      const py = 'previousY' in body ? body.previousY + (body.y - body.previousY) * alpha : body.y
-      if (body.kind === 'food' || body.kind === 'pellet') {
-        const color =
-          body.kind === 'pellet' ? 0xe7ce92 : [0x83e6c4, 0x8acfe0, 0xabd692][body.id % 3]!
-        ground.circle(px, py, body.radius * 1.8).fill({ color, alpha: 0.13 })
-        ground.circle(px, py, body.radius).fill({ color, alpha: 0.9 })
-      } else {
-        const own = body.kind === 'cell' && body.owner === player.id
-        const kind = body.kind === 'hazard' ? 'phage' : own ? 'protoform' : 'vesicle'
-        let view = views.get(body.id)
-        if (!view) {
-          const sprite = new Sprite(textures[kind])
+      const px = 'previousX' in e ? e.previousX + (e.x - e.previousX) * alpha : e.x
+      const py = 'previousY' in e ? e.previousY + (e.y - e.previousY) * alpha : e.y
+      if (e.kind === 'food' || e.kind === 'pellet') {
+        let sprite = foodSprites[foodCount++]
+        if (!sprite) {
+          sprite = new Sprite()
           sprite.anchor.set(0.5)
+          nutrients.addChild(sprite)
+          foodSprites.push(sprite)
+        }
+        sprite.visible = true
+        sprite.texture = e.kind === 'food' ? lights.food : lights.pellet
+        sprite.tint = e.kind === 'food' ? foodColors[e.id % foodColors.length]! : 0xffc36b
+        sprite.width = sprite.height = e.radius * (e.kind === 'food' ? 4.7 : 3.4)
+        sprite.position.set(px, py)
+      } else {
+        const own = e.kind === 'cell' && e.owner === session.world.player.id
+        const kind = e.kind === 'hazard' ? 'phage' : own ? 'protoform' : 'vesicle'
+        let view = views.get(e.id)
+        if (view && view.kind !== kind) {
+          dropView(e.id, view)
+          view = undefined
+        }
+        if (!view) {
+          const body = new Organism(kind, art, mesh, e.id)
           const label = new Text({
             text: '',
             style: {
               fontFamily: 'monospace',
               fontSize: 11,
               letterSpacing: 0.7,
-              fill: own ? 0x9affdc : kind === 'phage' ? 0xe6ba73 : 0xc9b3de,
+              fill: own ? 0xaeffe4 : kind === 'phage' ? 0xffc893 : 0xdfc5ff,
+              stroke: { color: 0x0c1023, width: 2 },
             },
           })
           label.anchor.set(0.5, 1)
-          specimens.addChild(sprite, label)
-          view = { sprite, label }
-          views.set(body.id, view)
+          creatures.addChild(body.node)
+          labels.addChild(label)
+          view = { body, label, kind, frame }
+          views.set(e.id, view)
         }
-        available.delete(body.id)
-        view.sprite.texture = textures[kind]
-        view.sprite.position.set(px, py)
-        view.sprite.width = view.sprite.height = specimenWidth(kind, body.radius)
+        view.frame = frame
+        const vx = e.kind === 'cell' ? e.vx + e.impulseX : 0,
+          vy = e.kind === 'cell' ? e.vy + e.impulseY : 0
+        view.body.pose(e.radius, vx, vy, seconds, dt, settings.get().quality, settings.reduced)
+        view.body.node.position.set(px, py)
         view.label.text =
-          body.kind === 'hazard' ? 'HAZARD' : (own ? 'YOU' : 'DUMMY') + '  ' + Math.round(body.mass)
+          e.kind === 'hazard' ? 'HAZARD' : (own ? ownLabel : 'DUMMY  ') + Math.round(e.mass)
         view.label.scale.set(1 / zoom)
-        view.label.position.set(px, py - body.radius - 5 / zoom)
+        view.label.position.set(px, py - e.radius - 8 / zoom)
+        if (own && trail && Math.hypot(vx, vy) > 80) fx.trail(px, py, e.radius)
       }
       if (session.showBounds)
-        overlay
-          .circle(body.x, body.y, body.radius)
-          .stroke({ color: 0x79e6d5, width: 1 / zoom, alpha: 0.85 })
+        overlay.circle(e.x, e.y, e.radius).stroke({ color: 0x91f7df, width: 1 / zoom, alpha: 0.85 })
     }
-    for (const id of available) {
-      const view = views.get(id)!
-      view.sprite.destroy()
-      view.label.destroy()
-      views.delete(id)
-    }
+    if (trail) lastTrail = seconds
+    for (let i = foodCount; i < foodSprites.length; i++) foodSprites[i]!.visible = false
+    for (const [id, view] of views) if (view.frame !== frame) dropView(id, view)
   })
-  signal.addEventListener(
-    'abort',
-    () => {
-      const bg = backdrop.texture
-      app.destroy(true, { children: true })
-      bg.destroy(true)
-      for (const texture of Object.values(textures)) texture.destroy(true)
-    },
-    { once: true },
-  )
 }

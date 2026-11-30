@@ -1,0 +1,534 @@
+/* Presentation for the local field, safe-area HUD and native modal. */
+:root {
+  --mint: #80efd0;
+  --header: calc(60px + env(safe-area-inset-top, 0px));
+  --footer: calc(27px + env(safe-area-inset-bottom, 0px));
+  --field-left: max(var(--gutter), env(safe-area-inset-left, 0px));
+  --field-right: max(var(--gutter), env(safe-area-inset-right, 0px));
+}
+.top-bar {
+  padding: env(safe-area-inset-top, 0px) var(--field-right) 0 var(--field-left);
+  background: #0a0e1bed;
+  border-color: #2a3044;
+}
+.status-bar {
+  padding: 0 var(--field-right) env(safe-area-inset-bottom, 0px) var(--field-left);
+  background: #090e1bf5;
+  border-color: #2a3044;
+}
+.field-title,
+.steering-card,
+.joystick {
+  left: var(--field-left);
+}
+.field-app {
+  user-select: none;
+  isolation: isolate;
+}
+.field-app input,
+.field-app textarea {
+  user-select: text;
+}
+.hud-panel {
+  background: linear-gradient(145deg, #101829ed, #101326e8);
+  border: 1px solid #354252;
+  border-radius: 9px;
+}
+.eyebrow,
+.engine-state {
+  color: #89ebd2;
+}
+.field-title h1 {
+  text-shadow: 0 2px 18px #080d24;
+}
+.field-title .enter-sandbox,
+.death-panel .enter-sandbox {
+  background: linear-gradient(100deg, #97f7cb, #55d9cb);
+  color: #09261f;
+  border: 1px solid #a0f8d7;
+  border-radius: 6px;
+  padding: 11px 21px;
+  font-weight: 600;
+  min-height: 44px;
+}
+.enter-sandbox:hover {
+  filter: brightness(1.08);
+}
+.settings-trigger {
+  width: 36px;
+  height: 36px;
+  border: 1px solid #3b4358;
+  border-radius: 5px;
+}
+.settings-trigger:focus-visible,
+.top-bar button:focus-visible,
+.hud button:focus-visible,
+.hud summary:focus-visible,
+.settings-dialog :focus-visible {
+  outline: 2px solid #94f8db;
+  outline-offset: 2px;
+}
+.top-actions {
+  gap: 12px;
+}
+.arena-title {
+  top: 22px;
+}
+.field-title.arena-title h1 {
+  font-size: clamp(27px, 2.65vw, 42px);
+  margin: 7px 0 10px;
+}
+.arena-vitals {
+  gap: 19px;
+  margin: 0;
+  padding: 7px 12px 8px;
+  border-left: 2px solid #66dbc0;
+  background: linear-gradient(90deg, #0b1824d9, #0a13203b);
+  border-radius: 0 5px 5px 0;
+}
+.arena-vitals dd {
+  font-size: 25px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.arena-vitals dt {
+  font-size: 10px;
+  letter-spacing: 0.3px;
+  margin-bottom: 3px;
+}
+.arena-objective {
+  margin: 6px 0 0;
+  color: #adbdce;
+}
+.arena-sidebar {
+  position: absolute;
+  pointer-events: auto;
+  z-index: 3;
+  right: var(--field-right);
+  top: 19px;
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+}
+.arena-sidebar .sandbox-menu {
+  position: relative;
+  top: auto;
+  right: auto;
+  display: flex;
+  align-items: start;
+  gap: 6px;
+  z-index: 2;
+}
+.exit-field,
+.sandbox-tools summary,
+.leaderboard > button {
+  min-height: 36px;
+}
+.sandbox-tools[open].hud-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 242px;
+  z-index: 4;
+  max-height: calc(100dvh - var(--header) - var(--footer) - 57px);
+  background: #111a2bf7;
+}
+.sandbox-tools summary {
+  white-space: nowrap;
+}
+.tool-body input[type='number'],
+.tool-body button,
+.steering-card select {
+  background: #132034;
+  border-color: #35475a;
+}
+.tool-body button {
+  padding: 7px;
+}
+.leaderboard {
+  min-width: 166px;
+  padding: 0 10px;
+}
+.leaderboard > button {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+}
+.leaderboard > button svg:first-child {
+  color: #bda8e9;
+}
+.leaderboard > button svg:last-child {
+  margin-left: auto;
+}
+.leaderboard > button[aria-expanded='false'] svg:last-child {
+  transform: rotate(180deg);
+}
+.leaderboard li,
+.standing-self {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  gap: 7px;
+  font-size: 11px;
+  line-height: 1.8;
+}
+.leaderboard ol {
+  border-top: 1px solid #334052;
+  padding: 5px 0;
+}
+.leaderboard li b,
+.standing-self b {
+  font-weight: 400;
+  color: #8c9eae;
+}
+.leaderboard li strong,
+.standing-self strong {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.standing-self,
+.leaderboard .self {
+  color: #8defcf;
+}
+.standing-self {
+  border-top: 1px solid #354252;
+  padding: 5px 0;
+}
+.radar {
+  position: absolute;
+  right: var(--field-right);
+  bottom: 20px;
+  width: 106px;
+  padding: 7px;
+  pointer-events: none;
+}
+.radar > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  font-size: 9px;
+  color: #b8cecf;
+  margin-bottom: 5px;
+}
+.radar svg[role='img'] {
+  display: block;
+  width: 100%;
+  border-radius: 3px;
+}
+.arena-actions {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 22px;
+  gap: 7px;
+}
+.game-action {
+  background: linear-gradient(145deg, #172736ee, #121a30ee);
+  height: 47px;
+  min-width: 86px;
+  padding: 0 13px;
+  border-color: #4a6170;
+}
+.game-action svg {
+  color: #8de2d2;
+}
+.game-action kbd,
+.game-action .action-timer {
+  border: 1px solid #445565;
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-size: 10px;
+  color: #adbfcc;
+}
+.ability-slot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  color: #9caac1;
+  font-size: 10px;
+}
+.merge-state {
+  right: auto;
+  left: 0;
+}
+.field-notification {
+  position: absolute;
+  left: 50%;
+  bottom: 97px;
+  transform: translateX(-50%);
+  font-size: 12px;
+  color: #b8ffed;
+  text-shadow: 0 1px 4px #000;
+  white-space: nowrap;
+}
+.field-notification:not(:empty) {
+  padding: 6px 13px;
+  border: 1px solid #466577;
+  border-radius: 20px;
+  background: #0b1529df;
+}
+.steering-card {
+  bottom: 22px;
+}
+.death-panel.hud-panel,
+.settings-dialog {
+  background: linear-gradient(145deg, #172433fa, #141428fa 85%);
+  border: 1px solid #536273;
+  border-radius: 13px;
+  box-shadow: 0 14px 75px #03071299;
+}
+.death-panel.hud-panel {
+  z-index: 5;
+}
+.death-panel dl div {
+  padding: 4px 0;
+  border-bottom: 1px solid #46506955;
+}
+.settings-dialog {
+  color: #eaf2f5;
+  margin: auto;
+  padding: 22px;
+  width: min(365px, calc(100vw - 30px));
+  max-height: calc(100dvh - max(28px, env(safe-area-inset-top)) - env(safe-area-inset-bottom));
+  overflow: auto;
+}
+.settings-dialog::backdrop {
+  background: #0509149e;
+}
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 17px;
+}
+.settings-head h2 {
+  font:
+    600 34px/1 'Barlow Condensed',
+    sans-serif;
+}
+.settings-head button {
+  width: 40px;
+  height: 40px;
+  justify-content: center;
+  border-radius: 5px;
+}
+.settings-dialog fieldset {
+  padding: 11px 0 0;
+  border-top: 1px solid #3b485b;
+}
+.settings-dialog fieldset + fieldset {
+  margin-top: 18px;
+}
+.settings-dialog legend {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1.4px;
+  color: #88dfce;
+  padding-right: 10px;
+}
+.settings-dialog label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  min-height: 43px;
+}
+.settings-dialog select {
+  padding: 6px 8px;
+  border: 1px solid #495b73;
+  border-radius: 5px;
+  background: #111d30;
+  color: #e4edfa;
+}
+.settings-dialog .volume-control {
+  display: grid;
+  grid-template-columns: 1fr minmax(70px, 1fr) 37px;
+}
+.volume-control input {
+  width: 100%;
+  accent-color: #70e6c7;
+}
+.volume-control output {
+  text-align: right;
+  color: #afc1cb;
+}
+@media (max-width: 800px), (pointer: coarse) {
+  :root {
+    --header: calc(53px + env(safe-area-inset-top, 0px));
+    --footer: calc(25px + env(safe-area-inset-bottom, 0px));
+  }
+  .arena-sidebar {
+    top: 12px;
+    gap: 5px;
+  }
+  .arena-title {
+    top: 13px;
+  }
+  .arena-sidebar .sandbox-menu {
+    gap: 4px;
+  }
+  .arena-sidebar .exit-field,
+  .arena-sidebar .sandbox-tools summary {
+    padding: 8px;
+    font-size: 10px;
+    min-height: 40px;
+  }
+  .leaderboard {
+    min-width: 0;
+  }
+  .leaderboard > button {
+    min-height: 40px;
+  }
+  .field-title.arena-title h1 {
+    font-size: 28px;
+    margin: 5px 0 7px;
+  }
+  .arena-vitals {
+    gap: 11px;
+    padding: 5px 6px;
+  }
+  .arena-vitals dd {
+    font-size: 21px;
+  }
+  .arena-vitals dt {
+    font-size: 9px;
+  }
+  .arena-objective {
+    font-size: 10px;
+  }
+  .field-notification {
+    top: auto;
+    bottom: 126px;
+    font-size: 10px;
+  }
+  .radar {
+    width: 80px;
+    right: var(--field-right);
+    bottom: 84px;
+    padding: 4px;
+  }
+  .radar > div {
+    font-size: 8px;
+    margin-bottom: 3px;
+  }
+  .arena-actions {
+    left: auto;
+    transform: none;
+    right: var(--field-right);
+    bottom: 21px;
+  }
+  .ability-slot {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    font-size: 8px;
+    padding: 2px 5px;
+    white-space: nowrap;
+    transform: translateY(-3px);
+  }
+  .merge-state {
+    bottom: 100%;
+    left: auto;
+    right: 0;
+    margin-bottom: 6px;
+  }
+  .merge-state ~ .ability-slot {
+    display: none;
+  }
+  .game-action {
+    position: relative;
+    min-width: 64px;
+    padding: 0 9px;
+    height: 46px;
+    gap: 5px;
+  }
+  .game-action .action-timer {
+    position: absolute;
+    bottom: 2px;
+    border: 0;
+    padding: 0;
+    font-size: 9px;
+    line-height: 1;
+    color: var(--mint);
+  }
+  .top-actions {
+    gap: 7px;
+  }
+  .settings-trigger,
+  .fullscreen {
+    width: 40px;
+    height: 40px;
+  }
+}
+@media (max-width: 510px) {
+  .arena-status .footer-group > i {
+    display: none;
+  }
+  .arena-status .footer-group {
+    gap: 6px;
+    font-size: 9px;
+  }
+  .arena-status .engine-state svg {
+    display: none;
+  }
+  .arena-sidebar {
+    right: 9px;
+  }
+  .arena-title {
+    left: 12px;
+  }
+  .field-title.arena-title h1 {
+    font-size: 25px;
+  }
+  .diagnostics {
+    top: 15px;
+  }
+  .radar {
+    bottom: 92px;
+  }
+}
+@media (max-height: 500px) {
+  :root {
+    --header: calc(43px + env(safe-area-inset-top, 0px));
+    --footer: calc(21px + env(safe-area-inset-bottom, 0px));
+  }
+  .radar {
+    width: 62px;
+    bottom: 71px;
+  }
+  .radar > div,
+  .arena-objective {
+    display: none;
+  }
+  .arena-sidebar {
+    top: 7px;
+  }
+  .leaderboard {
+    max-height: 110px;
+    overflow: auto;
+  }
+  .arena-title {
+    top: 8px;
+  }
+  .field-title.arena-title h1 {
+    font-size: 24px;
+  }
+  .arena-actions,
+  .steering-card,
+  .joystick {
+    bottom: 9px;
+  }
+  .death-panel.hud-panel {
+    padding: 13px 19px;
+  }
+  .death-panel h2 {
+    font-size: 28px;
+    margin: 4px 0;
+  }
+}

@@ -4,8 +4,19 @@ import { attachArenaInput } from '../input/arena-input'
 import { Icon } from './Icons'
 import { Joystick } from './Joystick'
 import { SandboxTools } from './SandboxTools'
+import { Leaderboard, Minimap } from './Survey'
+import type { PresentationSettings } from '../game/preferences'
+import type { ArenaAudio } from '../audio/arena-audio'
 
-export function Sandbox({ onExit }: { onExit: () => void }) {
+export function Sandbox({
+  onExit,
+  settings,
+  audio,
+}: {
+  onExit: () => void
+  settings: PresentationSettings
+  audio: ArenaAudio
+}) {
   const [session] = useState(() => new LocalSession())
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const surface = useRef<HTMLDivElement>(null)
@@ -19,11 +30,14 @@ export function Sandbox({ onExit }: { onExit: () => void }) {
     if (!host) return
     const controller = new AbortController()
     const detach = attachArenaInput(host, session)
+    const detachSound = session.onFeedback((event) => {
+      if (event.owner === session.world.player.id) audio.play(event.kind)
+    })
     host.focus({ preventScroll: true })
     void import('../rendering/arena-view')
       .then(async ({ mountArena }) => {
         if (controller.signal.aborted) return
-        await mountArena(host, session, controller.signal)
+        await mountArena(host, session, controller.signal, settings)
         if (!controller.signal.aborted) setEngine('ready')
       })
       .catch(() => {
@@ -31,9 +45,10 @@ export function Sandbox({ onExit }: { onExit: () => void }) {
       })
     return () => {
       detach()
+      detachSound()
       controller.abort()
     }
-  }, [session])
+  }, [session, settings, audio])
 
   return (
     <>
@@ -49,12 +64,18 @@ export function Sandbox({ onExit }: { onExit: () => void }) {
             <span className="live-indicator" />
             Local sandbox
           </div>
-          <h1>Primordial Basin</h1>
+          <h1>{state.region}</h1>
           <dl className="arena-vitals" aria-label="Player statistics">
             <div>
               <dt>Mass</dt>
               <dd>
                 <output aria-label="Player mass">{state.mass}</output>
+              </dd>
+            </div>
+            <div>
+              <dt>Rank</dt>
+              <dd>
+                <output aria-label="Local rank">{state.rank ? '#' + state.rank : '—'}</output>
               </dd>
             </div>
             <div>
@@ -70,13 +91,24 @@ export function Sandbox({ onExit }: { onExit: () => void }) {
               </dd>
             </div>
           </dl>
-          {state.alive && <p className="arena-objective">Eat food and smaller cells to grow.</p>}
+          <p className="arena-objective">
+            {state.alive
+              ? 'Protoform · ' + (state.cells > 1 ? 'Divided' : 'Single cell')
+              : 'Life ended'}
+          </p>
         </div>
-        <div className="sandbox-menu">
-          <button className="exit-field hud-panel" onClick={onExit}>
-            Exit sandbox
-          </button>
-          {import.meta.env.DEV && <SandboxTools session={session} />}
+        <div className="arena-sidebar">
+          <div className="sandbox-menu">
+            <button className="exit-field hud-panel" onClick={onExit}>
+              Exit sandbox
+            </button>
+            {import.meta.env.DEV && <SandboxTools session={session} />}
+          </div>
+          <Leaderboard state={state} />
+        </div>
+        <Minimap state={state} />
+        <div className="field-notification" role="status">
+          {state.notice}
         </div>
         {engine !== 'ready' && (
           <div className="arena-notice" role="status">
@@ -121,7 +153,13 @@ export function Sandbox({ onExit }: { onExit: () => void }) {
                   surface.current?.focus({ preventScroll: true })
                 }}
               >
-                <kbd>Space</kbd> Split
+                <Icon name="split" size={18} />
+                <span>Split</span>
+                {state.splitCooldown > 0 ? (
+                  <span className="action-timer">{state.splitCooldown.toFixed(1)}s</span>
+                ) : (
+                  <kbd>Space</kbd>
+                )}
               </button>
               <button
                 className="game-action hud-panel"
@@ -131,8 +169,20 @@ export function Sandbox({ onExit }: { onExit: () => void }) {
                   surface.current?.focus({ preventScroll: true })
                 }}
               >
-                <kbd>{state.mode === 'wasd' ? 'E' : 'W'}</kbd> Eject
+                <Icon name="eject" size={18} />
+                <span>Eject</span>
+                {state.ejectCooldown > 0 ? (
+                  <span className="action-timer">{state.ejectCooldown.toFixed(1)}s</span>
+                ) : (
+                  <kbd>{state.mode === 'wasd' ? 'E' : 'W'}</kbd>
+                )}
               </button>
+              <span
+                className="ability-slot hud-panel"
+                title="Species abilities unlock in a later stage"
+              >
+                <Icon name="lock" size={15} /> Ability locked
+              </span>
             </div>
           </>
         ) : (
@@ -178,6 +228,19 @@ export function Sandbox({ onExit }: { onExit: () => void }) {
           </span>
           <i />
           <span>Seed {state.seed}</span>
+          <span className="local-ping" title="Local play runs in this browser">
+            Ping N/A
+          </span>
+          <span className="local-fps">
+            <output
+              aria-label="Frame rate"
+              data-frames={state.renderFrames}
+              data-elapsed-ms={state.renderMs}
+            >
+              {state.fps || '—'}
+            </output>{' '}
+            FPS
+          </span>
         </div>
         <div className="footer-group">
           <Icon name="scope" size={12} />

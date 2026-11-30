@@ -30,6 +30,14 @@ You start at mass 40. Follow the food trail to the right to grow and reach a sma
 
 In development, **Lab tools** can place food, dummies or a hazard ahead of your oldest cell, adjust total mass, show collision circles and spatial buckets, and reset the arena to a chosen seed. Starting another sandbox session also starts a fresh arena. [Stage 1 rules and verification](docs/stage-1.md)
 
+## Display and sound
+
+Open **Settings** in the header in either the observation field or the arena. **High**, **Medium** and **Low** control the pixel ratio and decorative effects. Each preset keeps opponents, hazards, food, physical pellets and the world boundary visible. **Motion** follows the operating system by default. Choose **Reduced** for a steady background, steady membranes and text feedback for actions.
+
+**Ambient music** and **Sound effects** have independent volume sliders. Music starts muted. Playback begins after choosing Play or adjusting a sound control. The browser remembers these preferences locally when storage is available.
+
+During play, rank compares the total mass of living players and practice dummies. The minimap shows the three regions, living opponents, your cell group and the current view. Local ping displays **N/A**. Frame rate measures the running renderer. The observation diagnostics report the separate HTTP health request. [Stage 2 verification](docs/stage-2.md)
+
 ## Root commands
 
 | Command                                 | Purpose                                                                                                                     |
@@ -47,6 +55,8 @@ In development, **Lab tools** can place food, dummies or a hazard ahead of your 
 
 To preview a release build without Docker, run `pnpm build`, then `pnpm --filter @mutant-io/server start` and `pnpm --filter @mutant-io/client preview` in separate terminals. Vite prints the preview URL.
 
+Run `pnpm profile:client` to build and measure local play at the three Stage 2 viewport sizes. It prints the active graphics adapter, renderer FPS and browser frame intervals. The command uses full Chromium from the Playwright browser install. `--low` selects the Low preset. `--software` selects the headless shell used by the browser suite.
+
 ## Workspace
 
 | Path                                         | Owns                                                                               |
@@ -57,7 +67,7 @@ To preview a release build without Docker, run `pnpm build`, then `pnpm --filter
 | [packages/simulation](packages/simulation)   | Seeded arena, fixed-step clock, entity index, movement and interaction rules.      |
 | [packages/game-config](packages/game-config) | Shared timing, physical units, balance values and local practice layout.           |
 | [packages/test-utils](packages/test-utils)   | Fixed-step replay helper used in tests.                                            |
-| [assets](assets)                             | Original game brand artwork, served locally.                                       |
+| [assets](assets)                             | Original brand, organism atlas, habitat artwork and bundled font licenses.         |
 | [tests/browser](tests/browser)               | Desktop and touch gameplay, viewport, HUD and connectivity checks.                 |
 
 The lockfile pins transitive versions. The Vite 6 and Vitest 3 lines support the workspace's Node 20 runtime. Package installation enforces engine and peer compatibility. [Vite 6 Node support](https://vite.dev/blog/announcing-vite6#node-js-support) · [pnpm compatibility](https://pnpm.io/installation#compatibility)

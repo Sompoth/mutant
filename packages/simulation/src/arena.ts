@@ -18,6 +18,7 @@ import {
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 import { moveCell, updateAim } from './movement.js'
 import { SpatialHash } from './spatial-hash.js'
+import type { ArenaEvent, ArenaEventKind } from './events.js'
 
 /** One host owns this world. Only step advances time; rendering reads it between steps. */
 export class Arena {
@@ -27,6 +28,8 @@ export class Arena {
   readonly players = new Map<number, Player>()
   readonly index = new SpatialHash<Entity>()
   readonly pellets = new Set<Pellet>()
+  /** Receipts for the most recent step. Hosts read them before advancing again. */
+  readonly events: ArenaEvent[] = []
   readonly massFlow = { spawned: 0, adjusted: 0, decayed: 0, expired: 0 }
   private nextId = 1
   private randomState: number
@@ -190,6 +193,18 @@ export class Arena {
     } else if (body.kind === 'food') this.foodCount--
     else if (body.kind === 'pellet') this.pellets.delete(body)
   }
+  private record(kind: ArenaEventKind, cell: Cell, from: Point = cell) {
+    this.events.push({
+      kind,
+      owner: cell.owner,
+      cellId: cell.id,
+      x: cell.x,
+      y: cell.y,
+      radius: cell.radius,
+      fromX: from.x,
+      fromY: from.y,
+    })
+  }
   private launchPiece(player: Player, parent: Cell, mass: number, angle: number) {
     const dx = Math.cos(angle),
       dy = Math.sin(angle)
@@ -221,6 +236,7 @@ export class Arena {
       if (player.cells.size >= rules.maxCells) break
       if (cell.mass < rules.minSplitMass) continue
       this.divide(player, cell, 2, angle)
+      this.record('split', cell)
       player.splitAt = this.tick + ticksFor(rules.splitCooldown)
     }
   }
@@ -250,6 +266,7 @@ export class Arena {
         expiresAt: this.tick + ticksFor(rules.ejectLifetime),
       })
       this.pellets.add(pellet)
+      this.record('eject', cell, pellet)
       player.ejectAt = this.tick + ticksFor(rules.ejectCooldown)
     }
   }
@@ -294,6 +311,7 @@ export class Arena {
           a.impulseY += (b.impulseY - a.impulseY) * fraction
           this.remove(b)
           setMass(a, mass)
+          this.record('merge', a, b)
         } else {
           const separation = (radii - distance) * Math.min(1, rules.separationPerSecond * dt)
           const sx = distance ? dx / distance : 1,
@@ -327,6 +345,7 @@ export class Arena {
           pieces > 1
         ) {
           this.divide(player, cell, pieces, this.random() * 2 * Math.PI)
+          this.record('fracture', cell, target)
           target.readyAt = this.tick + ticksFor(rules.hazardCooldown)
         }
         continue
@@ -349,6 +368,9 @@ export class Arena {
         continue
       this.remove(target)
       setMass(cell, cell.mass + target.mass)
+      this.record(target.kind === 'cell' ? 'consume' : 'feed', cell, target)
+      if (target.kind === 'cell' && !this.players.get(target.owner)!.cells.size)
+        this.record('death', target)
       this.index.update(cell)
       if (target.kind === 'cell') player.cellsEaten++
       if (target.kind === 'food') player.foodEaten++
@@ -356,6 +378,7 @@ export class Arena {
     cell.hazardContacts = contacts
   }
   step(inputs?: ReadonlyMap<number, PlayerInput>) {
+    this.events.length = 0
     this.tick++
     const actors: Cell[] = []
     for (const player of this.players.values()) {
