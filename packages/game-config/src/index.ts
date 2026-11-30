@@ -1,3 +1,5 @@
+export * from './evolution.js'
+
 /** The server and local simulation advance at the same fixed tick rate. */
 export const simulationConfig = Object.freeze({ ticksPerSecond: 30 })
 
@@ -6,8 +8,8 @@ export const arenaConfig = Object.freeze({
   size: 12_000,
   bucketSize: 160,
   defaultSeed: 1701,
-  foodTarget: 3200,
-  foodPerTick: 4,
+  foodTarget: 6400,
+  foodPerTick: 8,
   foodMass: 2,
   foodRadius: 4,
   hazardCount: 64,
@@ -49,9 +51,9 @@ export const arenaConfig = Object.freeze({
   hazardMinMass: 64,
   hazardPieces: 4,
   hazardMass: 20,
-  hazardPush: 240,
-  hazardMaxSpeed: 500,
-  hazardDrag: 2.2,
+  hazardPush: 420,
+  hazardMaxSpeed: 680,
+  hazardDrag: 1.2,
   hazardRelocationDistance: 600,
   spawnClearance: 130,
   respawnMinDistance: 2400,
@@ -175,7 +177,7 @@ export type BotDifficulty = keyof typeof botDifficulties
 
 /** Local practice layout and developer tools, independent of the arena rules. */
 export const sandboxConfig = Object.freeze({
-  starterFood: 70,
+  starterFood: 140,
   starterFoodRange: 540,
   preyMass: 18,
   threatMass: 105,

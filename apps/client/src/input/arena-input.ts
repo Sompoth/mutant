@@ -48,6 +48,8 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
       if (movementKey(e.code)) {
         keys.add(e.code)
         move()
+      } else if (e.code === 'KeyQ') {
+        if (!e.repeat) session.activateAbility()
       } else if (
         e.code === 'Space' ||
         e.code === (session.controlMode === 'wasd' ? 'KeyE' : 'KeyW')

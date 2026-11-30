@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { LocalSession } from '../game/local-session'
 import type { GameSession } from '../game/session'
 import { attachArenaInput } from '../input/arena-input'
+import { speciesRules } from '@mutant-io/game-config'
+import { AbilityControl, EvolutionChoice } from './Evolution'
 import { Icon } from './Icons'
 import { Joystick } from './Joystick'
 import { SandboxTools } from './SandboxTools'
@@ -104,9 +106,16 @@ export function Sandbox({
             {state.shieldSeconds > 0
               ? 'Spawn shield · ' + state.shieldSeconds + 's'
               : state.alive
-                ? 'Protoform · ' + (state.cells > 1 ? 'Divided' : 'Single cell')
+                ? (state.species ? speciesRules[state.species].name : 'Protoform') +
+                  ' · ' +
+                  (state.cells > 1 ? 'Divided' : 'Single cell')
                 : 'Life ended'}
           </p>
+          {live && state.distortion && (
+            <p role="status" className="distortion-cue">
+              Nearby distortion
+            </p>
+          )}
         </div>
         <div className="arena-sidebar">
           <div className="sandbox-menu">
@@ -192,6 +201,14 @@ export function Sandbox({
                 </p>
               </div>
               <Joystick session={session} />
+              {state.evolutionAvailable && (
+                <EvolutionChoice
+                  choose={(id) => {
+                    session.evolve(id)
+                    surface.current?.focus({ preventScroll: true })
+                  }}
+                />
+              )}
               <div className="arena-actions">
                 {state.cells > 1 && (
                   <span className="merge-state">
@@ -232,12 +249,13 @@ export function Sandbox({
                     <kbd>{state.mode === 'wasd' ? 'E' : 'W'}</kbd>
                   )}
                 </button>
-                <span
-                  className="ability-slot hud-panel"
-                  title="Species abilities unlock in a later stage"
-                >
-                  <Icon name="lock" size={15} /> Ability locked
-                </span>
+                <AbilityControl
+                  state={state}
+                  activate={() => {
+                    session.activateAbility()
+                    surface.current?.focus({ preventScroll: true })
+                  }}
+                />
               </div>
             </>
           ) : (

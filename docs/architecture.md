@@ -24,6 +24,12 @@ Each room counts reserved human seats for population adjustment, connected human
 
 The simulation records the position of the last cell lost by each owner. A respawn draws from the full arena using its seed, checks death-point distance, hazards, live cells and borders, and preserves the room clock. Each life has its own one-second metabolism clock. Mass loss is charged to the existing simulation mass ledger.
 
+## Species and visibility
+
+The rule registry in `game-config` sets each species' passives, cost, targeting, cooldown, duration and interactions. The server and local arena consume the same evolution and ability intentions. The simulation gives every living owner a single choice based on its peak mass. Ability state, aim and cooldown use absolute simulation ticks. Disconnect cancels an active ability while preserving its cooldown during the reconnect window.
+
+Arena protocol v2 adds selection and activation inputs, visible species and ability intervals, and a subscriber-specific nearby-distortion bit. A phased owner's private frame still carries its cells. Opponents receive removals, and the room filters coordinates from bodies, events, interpolation history and AI diagnostics. The browser builds its minimap from admitted bodies. AI perception shares the room's visibility predicate. The renderer plays the authoritative dash from snapshots. [Evolution rules and verification](stage-5.md)
+
 ## Presentation outcomes
 
 After each fixed step, the local session or server room reads the arena's value-only event list before advancing again. Receipts identify the owner, cell, action and world positions after an action succeeds. They drive the particle pool, membrane recoil, transient HUD messages and synthesized sounds. A denied action emits no receipt. Safe respawn emits a spawn cue only after the new cell exists. Rendering and audio never write back into the simulation.

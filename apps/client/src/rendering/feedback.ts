@@ -17,6 +17,9 @@ interface Particle {
   target: number
 }
 const colors = {
+  evolve: 0xb1ffe6,
+  'ability-start': 0xd7f2ff,
+  'ability-end': 0x8da9c6,
   spawn: 0x7fffe0,
   split: 0x83efff,
   eject: 0xffcc7b,
@@ -80,7 +83,9 @@ export class FieldFeedback {
   }
   event(e: ArenaEvent, local: boolean) {
     if (this.settings.reduced) return
-    const color = colors[e.kind],
+    const color = e.species
+        ? { predator: 0xff875d, titan: 0x91d6ff, phantom: 0xd6aaff }[e.species]
+        : colors[e.kind],
       r = e.radius
     if (e.kind === 'feed' || e.kind === 'merge' || e.kind === 'consume') {
       this.emit(
@@ -95,6 +100,10 @@ export class FieldFeedback {
         false,
         e.cellId,
       )
+    }
+    if (e.kind === 'evolve') {
+      this.emit(e.x, e.y, 0, 0, r * 2.45, -0.55, 0.6, color, true)
+      this.emit(e.x, e.y, 0, 0, r, 1.8, 0.64, color, true)
     }
     if (e.kind === 'feed') return
     if (e.kind === 'eject') {

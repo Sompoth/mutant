@@ -1,5 +1,5 @@
-import { arenaConfig } from '@mutant-io/game-config'
-import { groupCenter, type Arena, type Player } from '@mutant-io/simulation'
+import { arenaConfig, evolutionConfig } from '@mutant-io/game-config'
+import { groupCenter, isPhased, type Arena, type Player } from '@mutant-io/simulation'
 
 export function regionAt(x: number, y: number) {
   if (y < arenaConfig.size / 3) return 'Glass Shoals'
@@ -8,8 +8,17 @@ export function regionAt(x: number, y: number) {
 }
 
 export function surveyArena(arena: Arena, local: Player) {
+  let distortion = false
   const entries = Array.from(arena.players.values())
-    .filter((p) => p.cells.size)
+    .filter((p) => {
+      if (!p.cells.size) return false
+      if (p === local || !isPhased(p, arena.tick)) return true
+      for (const c of p.cells)
+        for (const own of local.cells)
+          if (Math.hypot(c.x - own.x, c.y - own.y) <= evolutionConfig.distortionRadius)
+            distortion = true
+      return false
+    })
     .map((p) => {
       const center = groupCenter(p)
       return {
@@ -24,6 +33,7 @@ export function surveyArena(arena: Arena, local: Player) {
   entries.sort((a, b) => b.mass - a.mass || a.id - b.id)
   const rank = entries.findIndex((entry) => entry.local) + 1
   return {
+    distortion,
     rank,
     population: entries.length,
     leaders: entries.slice(0, 3),

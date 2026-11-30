@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { networkConfig } from '@mutant-io/game-config'
 import { Arena, groupCenter, idleInput, type PlayerInput } from '@mutant-io/simulation'
-import type { ArenaSnapshot, InputFrame } from '@mutant-io/shared'
+import { ARENA_PROTOCOL, type ArenaSnapshot, type InputFrame } from '@mutant-io/shared'
 import { ArenaReplica } from '../../client/src/network/replica.js'
 import { InterestView } from '../src/room-snapshot.js'
 
@@ -20,7 +20,7 @@ it('sends stationary food once, evicts out-of-interest entities and filters even
   const c = [...self.cells][0]!
   c.x = 10000
   arena.index.update(c)
-  view.collect(self, [
+  view.collect(arena, self, [
     { kind: 'split', owner: 999, cellId: 444, x: 0, y: 0, fromX: 0, fromY: 0, radius: 10 },
   ])
   const moved = view.frame(arena, self, 0)
@@ -45,7 +45,7 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
     seenInterpolation = false
   for (let tick = 1; tick <= 90; tick++) {
     const go: PlayerInput = { steering: { mode: 'direction', x: 1, y: 0 } }
-    const frame: InputFrame = { v: 1, seq: tick, ...(tick <= 28 ? go : idleInput) }
+    const frame: InputFrame = { v: ARENA_PROTOCOL, seq: tick, ...(tick <= 28 ? go : idleInput) }
     expect(replica.predict(frame)).toBe(true)
     arena.step(
       new Map([
@@ -80,10 +80,10 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
   expect(replica.apply({ ...snapshot, tick: 2 })).toBe(false)
   // During an interruption prediction memory stays bounded and authoritative outcomes never run locally.
   for (let i = 0; i < networkConfig.maxPredictionHistory; i++)
-    expect(replica.predict({ v: 1, seq: 91 + i, ...idleInput, split: true, eject: true })).toBe(
-      true,
-    )
-  expect(replica.predict({ v: 1, seq: 1000, ...idleInput })).toBe(false)
+    expect(
+      replica.predict({ v: ARENA_PROTOCOL, seq: 91 + i, ...idleInput, split: true, eject: true }),
+    ).toBe(true)
+  expect(replica.predict({ v: ARENA_PROTOCOL, seq: 1000, ...idleInput })).toBe(false)
   expect(replica.world.player.cells.size).toBe(1)
   expect(groupCenter(replica.world.player).mass).toBe(groupCenter(self).mass)
   arena.setPlayerMass(self.id, 80)
@@ -102,7 +102,11 @@ it('accepts server collision corrections without predicting a winner or keeping 
   replica.apply(structuredClone(view.frame(arena, self, 0)))
   const cell = [...self.cells][0]!,
     killer = [...rival.cells][0]!
-  const input: InputFrame = { v: 1, seq: 1, steering: { mode: 'direction', x: 1, y: 0 } }
+  const input: InputFrame = {
+    v: ARENA_PROTOCOL,
+    seq: 1,
+    steering: { mode: 'direction', x: 1, y: 0 },
+  }
   replica.predict(input)
   expect(replica.world.player.cells.size).toBe(1)
   killer.x = cell.x + 8
@@ -112,4 +116,54 @@ it('accepts server collision corrections without predicting a winner or keeping 
   expect(replica.world.arena.entities.has(cell.id)).toBe(false)
   expect(replica.world.player.diedAt).toBe(arena.tick)
   expect(replica.world.arena.entities.get(killer.id)?.mass).toBe(140)
+})
+
+it('removes phased cells and queued receipts, admits one anonymous near cue and restarts interpolation on reveal', () => {
+  const a = new Arena(9, 0),
+    owner = a.addPlayer({ x: 2000, y: 2000 }, 310),
+    near = a.addPlayer({ x: 2180, y: 2000 }, 300),
+    far = a.addPlayer({ x: 2600, y: 2000 }, 300)
+  const view = new InterestView(),
+    distant = new InterestView(),
+    mine = new InterestView(),
+    replica = new ArenaReplica()
+  const cell = [...owner.cells][0]!
+  a.step(new Map([[owner.id, { ...idleInput, evolve: 'phantom' }]]))
+  replica.apply(structuredClone(view.frame(a, near, 0)))
+  expect(replica.world.arena.players.get(owner.id)?.species).toBe('phantom')
+  view.collect(a, near, a.events)
+  a.step(new Map([[owner.id, { ...idleInput, ability: true }]]))
+  for (const [v, p] of [
+    [view, near],
+    [distant, far],
+    [mine, owner],
+  ] as const)
+    v.collect(a, p, a.events)
+  const hidden = view.frame(a, near, 0),
+    outside = distant.frame(a, far, 0),
+    self = mine.frame(a, owner, 0)
+  expect(hidden.distortion).toBe(true)
+  expect(outside.distortion).toBe(false)
+  for (const packet of [hidden, outside, new InterestView().frame(a, near, 0)]) {
+    expect(packet.bodies.some((e) => e.kind === 'cell' && e.owner === owner.id)).toBe(false)
+    expect(packet.forms.some((e) => e.id === owner.id)).toBe(false)
+    expect(packet.events.some((e) => e.owner === owner.id)).toBe(false)
+    expect(packet.guards).not.toContain(owner.id)
+  }
+  expect(hidden.removed).toContain(cell.id)
+  expect(self.bodies.some((e) => e.id === cell.id)).toBe(true)
+  expect(self.self.abilityUntil).toBeGreaterThan(self.tick)
+  replica.apply(structuredClone(hidden))
+  expect(replica.world.arena.players.has(owner.id)).toBe(false)
+  a.step(new Map([[owner.id, { steering: { mode: 'direction', x: 1, y: 0 }, eject: true }]]))
+  const revealed = view.frame(a, near, 0),
+    publicCell = revealed.bodies.find((e) => e.id === cell.id)!
+  expect(
+    publicCell.kind === 'cell' &&
+      publicCell.previousX === publicCell.x &&
+      publicCell.birthX === publicCell.x,
+  ).toBe(true)
+  expect(revealed.distortion).toBe(false)
+  replica.apply(structuredClone(revealed))
+  expect(replica.world.arena.players.get(owner.id)?.species).toBe('phantom')
 })

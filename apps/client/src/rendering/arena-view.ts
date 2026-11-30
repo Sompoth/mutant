@@ -1,4 +1,5 @@
 import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
+import { activeAbility, isPhased } from '@mutant-io/simulation'
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
@@ -90,6 +91,9 @@ export async function mountArena(
       }
     }
     const kick = {
+      evolve: 0.18,
+      'ability-start': 0.09,
+      'ability-end': 0.025,
       split: 0.14,
       merge: 0.1,
       consume: 0.065,
@@ -168,7 +172,10 @@ export async function mountArena(
         sprite.position.set(px, py)
       } else {
         const own = e.kind === 'cell' && e.owner === session.world.player.id
-        const kind = e.kind === 'hazard' ? 'phage' : own ? 'protoform' : 'vesicle'
+        const player = e.kind === 'cell' ? arena.players.get(e.owner) : undefined
+        if (!own && isPhased(player, arena.tick)) continue
+        const kind =
+          e.kind === 'hazard' ? 'phage' : (player?.species ?? (own ? 'protoform' : 'vesicle'))
         let view = views.get(e.id)
         if (view && view.kind !== kind) {
           dropView(e.id, view)
@@ -217,6 +224,28 @@ export async function mountArena(
         } else {
           view.body.node.position.set(px, py)
           view.body.node.scale.set(1)
+        }
+        const effect = activeAbility(player, arena.tick)?.effect
+        view.body.node.alpha = effect === 'phase' ? 0.32 : kind === 'phantom' ? 0.82 : 1
+        if (effect === 'shield') {
+          const r = e.radius + 6 / zoom
+          overlay
+            .regularPoly(px, py, r, 8, Math.PI / 8)
+            .fill({ color: 0x63baff, alpha: 0.13 })
+            .stroke({ color: 0x96dfff, width: 3 / zoom, alpha: 0.96 })
+          overlay
+            .circle(px, py, r + 4 / zoom)
+            .stroke({ color: 0x72bfff, width: 1 / zoom, alpha: 0.78 })
+        } else if (effect === 'dash' && player) {
+          const { x: dx, y: dy } = player.abilityAim
+          const tip = e.radius + 17 / zoom,
+            base = e.radius - 2 / zoom,
+            wing = 12 / zoom
+          overlay
+            .moveTo(px + dx * base - dy * wing, py + dy * base + dx * wing)
+            .lineTo(px + dx * tip, py + dy * tip)
+            .lineTo(px + dx * base + dy * wing, py + dy * base - dx * wing)
+            .stroke({ color: 0xffb389, width: 4 / zoom })
         }
         if (e.kind === 'cell' && session.guards.has(e.owner))
           overlay

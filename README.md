@@ -23,9 +23,13 @@ A dropped connection leaves your cells in play and vulnerable. Keep the tab open
 
 In both modes, every second of a life drains 0.6% of the organism’s current total mass, down to 10. A 40-mass organism with no food reaches about 28 after one minute. Cells above 240 also lose 1.2% of their excess per second. Splitting distributes ordinary metabolism across all your cells.
 
+## Evolution
+
+Reach 300 total living mass to choose a species. The choice stays available if your mass falls. **Predator** can dash in its aim direction for 6 mass. **Titan** can raise a shield that stops both sides from absorbing each other. **Phantom** can vanish for three seconds. Ejecting or splitting reveals it early. Press **Q** or tap the named ability. The control shows the active time and cooldown. Respawning begins a neutral life. [Species rules and playtest](docs/stage-5.md)
+
 ## Play the local sandbox
 
-You start at mass 40. Follow the food trail to the right to grow and reach a small purple dummy. Larger dummies can absorb you. A cell with at least 64 mass can eat an amber hazard. It gains the hazard’s 20 base mass plus any pellets the hazard absorbed, then fractures into available cell slots. A fresh hazard appears elsewhere. Shoot a pellet into a hazard to push it along your aim.
+You start at mass 40. Follow the food trail to the right to grow and reach a small purple dummy. Larger dummies can absorb you. A cell with at least 64 mass can eat an amber hazard. It gains the hazard’s 20 base mass plus any pellets the hazard absorbed, then fractures into available cell slots. A fresh hazard appears elsewhere. A single pellet now pushes an unobstructed hazard about 356 world units. The shared food target is 6,400 nutrients.
 
 | Control             | Action                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -34,6 +38,7 @@ You start at mass 40. Follow the food trail to the right to grow and reach a sma
 | Touch               | Drag the joystick to steer. Lift your finger to brake.                                                                    |
 | Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup. |
 | W or **Eject**      | Tap to eject once, or hold the key to keep firing. In WASD mode, E ejects and W moves up.                                 |
+| Q or ability button | Activate your current species ability.                                                                                    |
 | **Respawn**         | Start another life in the same arena.                                                                                     |
 
 In development, **Lab tools** can place food, dummies or a hazard ahead of your oldest cell, adjust total mass, show collision circles and spatial buckets, and reset the arena to a chosen seed. Starting another sandbox session also starts a fresh arena. [Stage 1 rules and verification](docs/stage-1.md)

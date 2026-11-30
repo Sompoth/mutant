@@ -1,0 +1,175 @@
+import { expect, test } from '@playwright/test'
+import { speciesChoices, speciesRules, evolutionConfig } from '@mutant-io/game-config'
+import { Arena, groupCenter } from '@mutant-io/simulation'
+import { createGameServer } from '../../apps/server/src/server.js'
+import { ArenaPeer } from '../../apps/server/test/peer.js'
+import { openArenaSite } from './arena-site.js'
+
+for (const species of speciesChoices)
+  test('plays ' + species + ' against an independent guest', async ({ page, isMobile }, info) => {
+    test.setTimeout(50000)
+    const world = new Arena(1701, 0)
+    const game = createGameServer({
+      handleSignals: false,
+      arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+    })
+    await game.multiplayer.listen(0, '127.0.0.1')
+    const addr = game.httpServer.address()
+    if (!addr || typeof addr === 'string') throw Error('Missing test listener')
+    const endpoint = '127.0.0.1:' + addr.port
+    const { site, origin } = await openArenaSite('http://' + endpoint)
+    let observer: ArenaPeer | undefined
+    try {
+      await page.goto(origin)
+      await page.getByLabel('Guest name').fill('Player')
+      await page.getByRole('button', { name: 'Play online' }).click()
+      await expect(page.getByLabel('Owned cells')).toHaveText('1')
+      await expect(
+        page.locator('canvas[aria-label="Playable online specimen arena"]'),
+      ).toBeVisible()
+      const room = (await page.getByLabel('Room ID').textContent())!
+      observer = await ArenaPeer.join('ws://' + endpoint, 'Observer', room)
+      const peer = observer
+      await expect.poll(() => peer.frame?.self.id).toBeTruthy()
+      const player = [...world.players.values()].find((p) => p.id !== peer.frame!.self.id)!,
+        rival = world.players.get(peer.frame!.self.id)!
+      const c = [...player.cells][0]!,
+        r = [...rival.cells][0]!
+      // The host arranges a near-threshold encounter. Selection and abilities use normal guest inputs.
+      world.setPlayerMass(player.id, evolutionConfig.unlockMass - 1)
+      world.setPlayerMass(rival.id, 300)
+      r.x = c.x
+      r.y = c.y + 200
+      world.index.update(r)
+      world.addFood(c)
+      world.addFood(c)
+      const choice = page.getByRole('region', { name: 'Choose your evolution' })
+      await expect(choice).toBeVisible()
+      if (species === 'predator') {
+        const field = page.locator('canvas[aria-label="Playable online specimen arena"]')
+        if (isMobile) {
+          const [panel, viewport] = await Promise.all([choice.boundingBox(), field.boundingBox()])
+          expect(panel!.y + panel!.height).toBeLessThan(viewport!.y + viewport!.height / 2 - 16)
+        }
+        const choiceTick = world.tick
+        await page.screenshot({ path: info.outputPath('choose-evolution.png') })
+        await expect.poll(() => world.tick).toBeGreaterThan(choiceTick)
+        expect(
+          await page.evaluate(
+            () =>
+              document.documentElement.scrollWidth === innerWidth &&
+              document.documentElement.scrollHeight === innerHeight,
+          ),
+        ).toBe(true)
+      }
+      const rule = speciesRules[species]
+      await choice.getByRole('button', { name: 'Evolve into ' + rule.name }).click()
+      await expect(choice).toHaveCount(0)
+      const control = page.getByRole('button', { name: 'Use ' + rule.ability.name }),
+        status = page.locator('#ability-status')
+      await expect(status).toHaveText('Ready')
+      await expect
+        .poll(() => peer.frame?.forms.find((f) => f.id === player.id)?.species)
+        .toBe(species)
+      const start = groupCenter(player),
+        peerStart = peer.events.length
+      if (isMobile) await control.tap()
+      else await page.keyboard.press('q')
+      await expect.poll(() => player.abilityReadyAt).toBeGreaterThan(0)
+      if (species === 'phantom') {
+        await expect.poll(() => peer.frame?.distortion && !peer.bodies.has(c.id)).toBe(true)
+        await expect(status).toContainText('Active')
+        await page.screenshot({ path: info.outputPath('phase-owner.png') })
+        await page.getByRole('button', { name: 'Eject mass' }).click()
+        await expect.poll(() => peer.bodies.has(c.id)).toBe(true)
+        expect(
+          peer.events
+            .slice(peerStart)
+            .some((e) => e.kind === 'ability-start' && e.owner === player.id),
+        ).toBe(false)
+      } else {
+        await expect
+          .poll(() =>
+            peer.events
+              .slice(peerStart)
+              .some((e) => e.kind === 'ability-start' && e.owner === player.id),
+          )
+          .toBe(true)
+        if (species === 'predator') {
+          await expect.poll(() => Math.hypot(c.x - start.x, c.y - start.y)).toBeGreaterThan(130)
+          expect(world.massFlow.abilitySpent).toBe(rule.ability.cost)
+        } else {
+          await expect(status).toContainText('Active')
+          await expect
+            .poll(() => peer.frame?.forms.find((f) => f.id === player.id)?.abilityUntil ?? 0)
+            .toBeGreaterThan(world.tick)
+          // A larger opponent overlaps the protected Titan, then separates before expiry.
+          world.setPlayerMass(rival.id, 600)
+          r.x = c.x
+          r.y = c.y
+          world.index.update(r)
+          const first = world.tick
+          await expect.poll(() => world.tick).toBeGreaterThan(first + 2)
+          expect(player.cells.size).toBe(1)
+          r.y = c.y + 220
+          world.index.update(r)
+        }
+        await page.screenshot({ path: info.outputPath(species + '-arena.png') })
+      }
+      await expect(status).toContainText('Cooldown')
+      if (isMobile) await control.tap()
+      else await page.keyboard.press('q')
+      await expect(page.locator('.field-notification')).toHaveText(/cooling down/)
+      expect(await page.pageErrors()).toEqual([])
+    } finally {
+      await observer?.leave()
+      await page.close()
+      await game.multiplayer.gracefullyShutdown(false)
+      await site.close()
+    }
+  })
+
+test('uses the same life choice and ability controls in the offline practice arena', async ({
+  page,
+}) => {
+  await page.route('**/health', (route) => route.fulfill({ status: 503, body: 'Offline' }))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Play sandbox' }).click()
+  await expect(page.locator('canvas[aria-label="Playable local specimen arena"]')).toBeVisible()
+  const tools = page.locator('.sandbox-tools summary'),
+    mass = page.getByRole('spinbutton', { name: 'Player mass' })
+  await tools.click()
+  await mass.fill('300')
+  await mass.press('Enter')
+  const choice = page.getByRole('region', { name: 'Choose your evolution' })
+  await expect(choice).toBeVisible()
+  await tools.click()
+  await choice.getByRole('button', { name: 'Evolve into Titan' }).click()
+  const shield = page.getByRole('button', { name: 'Use Energy Shield' })
+  await expect(shield).toBeVisible()
+  await tools.click()
+  await mass.fill('35')
+  await mass.press('Enter')
+  await mass.press('q')
+  await expect(page.locator('#ability-status')).toHaveText('Ready')
+  await tools.click()
+  await shield.click()
+  await expect(page.locator('#ability-status')).toHaveText(/Active/)
+  await tools.click()
+  await page.getByRole('button', { name: 'Reset arena' }).click()
+  await expect(shield).toHaveCount(0)
+  await expect(choice).toHaveCount(0)
+  await expect(page.locator('.arena-objective')).toHaveText('Protoform · Single cell')
+  await mass.fill('300')
+  await mass.press('Enter')
+  await tools.click()
+  await choice.getByRole('button', { name: 'Evolve into Predator' }).click()
+  await tools.click()
+  await mass.fill('15')
+  await mass.press('Enter')
+  await tools.click()
+  await expect(page.locator('#ability-status')).toHaveText('Needs 16 mass')
+  await page.getByRole('button', { name: 'Use Rapid Dash' }).click()
+  await expect(page.locator('.field-notification')).toHaveText('Needs 16 mass')
+  expect(await page.pageErrors()).toEqual([])
+})

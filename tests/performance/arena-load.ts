@@ -64,7 +64,7 @@ async function measure(count: number, endpoint: string) {
       cycle++
       for (const [i, peer] of peers.entries()) {
         if (peer.frame?.self.diedAt != null) {
-          if ((cycle + i) % 30 === 0) peer.room.send('respawn', 1)
+          if ((cycle + i) % 30 === 0) peer.respawn()
           continue
         }
         // Different headings spread the initial cluster; periodically split, eject and brake.

@@ -1,6 +1,6 @@
-import { arenaConfig as rules } from '@mutant-io/game-config'
+import { arenaConfig as rules, evolutionConfig, speciesRules } from '@mutant-io/game-config'
 import { confine, type Cell, type Player, type Point, type Steering } from './entities.js'
-import { stepSeconds as dt } from './fixed-step.js'
+import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 
 const speedAtUnitMass = rules.speedAtStartMass * rules.startMass ** rules.speedMassExponent
 
@@ -17,8 +17,27 @@ export function aimVector(input: Steering, origin: Point): Point {
   return { x: x / divisor, y: y / divisor }
 }
 
-export function moveCell(cell: Cell, input: Steering, center: Point) {
-  const speed = speedAtUnitMass / cell.mass ** rules.speedMassExponent
+export function moveCell(cell: Cell, input: Steering, center: Point, player?: Player, tick = 0) {
+  const form = player?.species ? speciesRules[player.species] : undefined
+  const speed = ((form?.speed ?? 1) * speedAtUnitMass) / cell.mass ** rules.speedMassExponent
+  if (
+    player &&
+    form?.ability.effect === 'dash' &&
+    tick < player.abilityUntil &&
+    tick >= player.abilityStartedAt + ticksFor(form.ability.windup)
+  ) {
+    const stride = Math.min(
+      evolutionConfig.dashSpeed * dt,
+      cell.radius * evolutionConfig.dashStepRadiusFraction,
+    )
+    cell.x += player.abilityAim.x * stride
+    cell.y += player.abilityAim.y * stride
+    cell.vx = player.abilityAim.x * speed
+    cell.vy = player.abilityAim.y * speed
+    cell.impulseX = cell.impulseY = 0
+    confine(cell)
+    return
+  }
   const aim = aimVector(input, cell)
   let desiredX = aim.x * speed,
     desiredY = aim.y * speed

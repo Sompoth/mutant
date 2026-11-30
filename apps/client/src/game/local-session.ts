@@ -17,6 +17,9 @@ export class LocalSession extends GameSession {
     this.inputs.set(player.id, input)
     arena.step(this.inputs)
     for (const e of arena.events) this.dispatch(e)
+    const failure = arena.actionFailures.get(player.id)
+    if (failure) this.actionNotice(failure)
+    if (player.diedAt === arena.tick) this.stop()
   }
   override respawn() {
     this.stop()

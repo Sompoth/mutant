@@ -9,6 +9,9 @@ export type ArenaEventKind =
   | 'fracture'
   | 'death'
   | 'spawn'
+  | 'evolve'
+  | 'ability-start'
+  | 'ability-end'
 
 /** Value-only receipt for a completed transition. Positions are in world units. */
 export interface ArenaEvent extends Point {
@@ -17,6 +20,7 @@ export interface ArenaEvent extends Point {
   cellId: number
   sourceId?: number
   victimOwner?: number
+  species?: import('@mutant-io/game-config').Species
   radius: number
   fromX: number
   fromY: number

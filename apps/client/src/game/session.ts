@@ -1,5 +1,13 @@
-import { arenaConfig as rules, simulationConfig } from '@mutant-io/game-config'
 import {
+  arenaConfig as rules,
+  simulationConfig,
+  speciesRules,
+  type Species,
+} from '@mutant-io/game-config'
+import {
+  canEvolve,
+  abilityFailure,
+  isPhased,
   type Arena,
   type Player,
   type Entity,
@@ -26,6 +34,7 @@ export interface ConnectionStatus {
   bots: number
   botCellsEaten: number
   supportsBotDiagnostics: boolean
+  distortion: boolean
   decisions: BotObservation[]
 }
 export abstract class GameSession {
@@ -46,6 +55,8 @@ export abstract class GameSession {
   private steering: Steering = { mode: 'idle' }
   private pending: Record<Action, number[]> = { split: [], eject: [] }
   private available = { split: 0, eject: 0 }
+  private nextEvolution: Species | undefined
+  private nextAbility = false
   private inputTick = 0
   private heldEject = false
   private urgent = false
@@ -91,6 +102,17 @@ export abstract class GameSession {
     }
     return {
       ...survey,
+      species: player.species,
+      evolutionAvailable: canEvolve(player),
+      ability: player.species ? speciesRules[player.species].ability : null,
+      abilityUnavailable: player.species
+        ? abilityFailure(player, arena.tick, center.mass)
+        : undefined,
+      abilityActive:
+        Math.max(0, player.abilityUntil - arena.tick) / simulationConfig.ticksPerSecond,
+      abilityCooldown:
+        Math.max(0, player.abilityReadyAt - arena.tick) / simulationConfig.ticksPerSecond,
+      distortion: this.network?.distortion ?? survey.distortion,
       network: this.network ? { ...this.network } : null,
       shieldSeconds: Math.max(
         0,
@@ -146,6 +168,11 @@ export abstract class GameSession {
     }
   }
   protected dispatch(event: ArenaEvent) {
+    if (
+      event.owner !== this.world.player.id &&
+      isPhased(this.world.arena.players.get(event.owner), this.world.arena.tick)
+    )
+      return
     if (event.owner === this.world.player.id) {
       const notices = {
         split: 'Cell divided',
@@ -156,6 +183,9 @@ export abstract class GameSession {
         death: 'Specimen lost',
         eject: 'Mass ejected',
         feed: '',
+        evolve: event.species ? speciesRules[event.species].name + ' evolved' : '',
+        'ability-start': event.species ? speciesRules[event.species].ability.name + ' active' : '',
+        'ability-end': event.species ? speciesRules[event.species].ability.name + ' ended' : '',
       }
       if (notices[event.kind]) {
         this.urgent = true
@@ -199,6 +229,20 @@ export abstract class GameSession {
     if (this.world.player.cells.size && this.pending[action].length < rules.maxBufferedActions)
       this.pending[action].push(this.inputTick + ticksFor(rules.actionBufferSeconds))
   }
+  evolve(species: Species) {
+    if (canEvolve(this.world.player)) this.nextEvolution = species
+  }
+  activateAbility() {
+    const { player, arena } = this.world
+    const reason = abilityFailure(player, arena.tick, groupCenter(player).mass)
+    if (reason) this.actionNotice(reason)
+    else this.nextAbility = true
+  }
+  protected actionNotice(message: string) {
+    this.notice = message
+    this.noticeUntil = this.world.arena.tick + ticksFor(2)
+    this.publish()
+  }
   holdEject(held: boolean) {
     this.heldEject = held
   }
@@ -216,6 +260,8 @@ export abstract class GameSession {
     this.direction(0, 0)
     this.pending.split.length = this.pending.eject.length = 0
     this.heldEject = false
+    this.nextEvolution = undefined
+    this.nextAbility = false
   }
   frame(ms: number, width: number, height: number) {
     const { player } = this.world
@@ -242,9 +288,13 @@ export abstract class GameSession {
       this.inputTick++
       this.advance({
         steering,
+        ...(this.nextEvolution ? { evolve: this.nextEvolution } : {}),
+        ...(this.nextAbility ? { ability: true } : {}),
         split: this.takeAction('split', player.splitAt),
         eject: this.takeAction('eject', player.ejectAt),
       })
+      this.nextEvolution = undefined
+      this.nextAbility = false
     })
     this.present(ms)
     this.follow(ms, width, height)

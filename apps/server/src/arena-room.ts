@@ -189,7 +189,12 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
           for (const seat of this.seats.values())
             if (seat.player.id === e.owner) seat.botCellsEaten++
         }
-      for (const s of this.seats.values()) if (s.ready) s.view.collect(s.player, this.arena.events)
+      for (const s of this.seats.values())
+        if (s.ready) {
+          s.view.collect(this.arena, s.player, this.arena.events)
+          const failure = this.arena.actionFailures.get(s.player.id)
+          if (failure) s.link?.send('notice', failure)
+        }
       options.onTick?.(performance.now() - start, this.arena)
     }
     private spawnCenter() {
@@ -215,7 +220,7 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
         fromY: cell.y,
         radius: cell.radius,
       }
-      for (const peer of this.seats.values()) peer.view.collect(peer.player, [cue])
+      for (const peer of this.seats.values()) peer.view.collect(this.arena, peer.player, [cue])
     }
     override onJoin(client: Client, join: { nickname?: string }) {
       const point = this.arena.findSpawn(this.spawnCenter(), net.nearSpawnRange)
@@ -266,6 +271,11 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
     override async onLeave(client: Client, consented: boolean) {
       const s = this.seats.get(client.sessionId)
       if (!s || s.link !== client) return
+      const firstEvent = this.arena.events.length
+      this.arena.cancelAbility(s.player)
+      const effects = this.arena.events.slice(firstEvent)
+      for (const peer of this.seats.values())
+        if (peer !== s && peer.ready) peer.view.collect(this.arena, peer.player, effects)
       s.link = null
       s.ready = false
       s.debug = false

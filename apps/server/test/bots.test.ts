@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { arenaConfig as rules, botConfig as tuning, botProfiles } from '@mutant-io/game-config'
 import { Arena, groupCenter, ticksFor, type Player, type PlayerInput } from '@mutant-io/simulation'
-import { isInputFrame } from '@mutant-io/shared'
+import { ARENA_PROTOCOL, isInputFrame } from '@mutant-io/shared'
 import { BotBrain } from '../src/bots/brain.js'
 import { BotPopulation } from '../src/bots/population.js'
 
@@ -102,7 +102,7 @@ describe('local AI decisions', () => {
     for (let i = 0; i < 16 && !action.split; i++) action = brain.think(world, p)
     expect(action.split).toBe(true)
     expect(brain.held().split).toBeUndefined()
-    expect(isInputFrame({ v: 1, seq: 1, ...action })).toBe(true)
+    expect(isInputFrame({ v: ARENA_PROTOCOL, seq: 1, ...action })).toBe(true)
     world.step(new Map([[p.id, action]]))
     expect(p.cells.size).toBe(2)
     expect(groupCenter(p).mass).toBe(128)
@@ -143,7 +143,7 @@ describe('local AI decisions', () => {
         brain = new BotBrain('Hunter', difficulty)
       const input = brain.think(world, p),
         aim = target(input)
-      expect(isInputFrame({ v: 1, seq: 1, ...input })).toBe(true)
+      expect(isInputFrame({ v: ARENA_PROTOCOL, seq: 1, ...input })).toBe(true)
       expect(cell(p).mass).toBe(rules.startMass)
       return {
         delay: brain.nextDecision,
@@ -170,7 +170,7 @@ describe('room population budget', () => {
         expect(Math.abs(bots.members.size - before)).toBeLessThanOrEqual(1)
         expect(bots.decisionsThisTick).toBeLessThanOrEqual(tuning.maxDecisionsPerTick)
         for (const input of inputs.values())
-          expect(isInputFrame({ v: 1, seq: 1, ...input })).toBe(true)
+          expect(isInputFrame({ v: ARENA_PROTOCOL, seq: 1, ...input })).toBe(true)
         world.step(inputs)
       }
     }
@@ -241,4 +241,42 @@ describe('room population budget', () => {
       )
     }
   })
+})
+
+it.each([
+  ['Hunter', 'predator'],
+  ['Farmer', 'titan'],
+  ['Survivor', 'titan'],
+  ['Trickster', 'phantom'],
+  ['Opportunist', 'phantom'],
+] as const)(
+  'lets %s choose a species and spend its real ability against a threat',
+  (personality, species) => {
+    const arena = new Arena(33, 0),
+      p = arena.addPlayer(origin, 305)
+    arena.addPlayer({ x: origin.x + 210, y: origin.y }, 700)
+    const brain = new BotBrain(personality, 'normal'),
+      choose = brain.think(arena, p)
+    expect(choose.evolve).toBe(species)
+    arena.step(new Map([[p.id, choose]]))
+    const use = brain.think(arena, p)
+    expect(use.ability).toBe(true)
+    arena.step(new Map([[p.id, use]]))
+    expect(p.abilityUntil).toBeGreaterThan(arena.tick)
+    expect(brain.held().ability).toBeUndefined()
+  },
+)
+
+it('drops a previously observed target on the next decision when it phases', () => {
+  const a = new Arena(44, 0),
+    bot = a.addPlayer(origin, 650),
+    prey = a.addPlayer({ x: origin.x + 180, y: origin.y }, 310)
+  const brain = new BotBrain('Hunter', 'normal')
+  brain.think(a, bot)
+  expect(brain.decision.targetId).toBe(cell(prey).id)
+  a.step(new Map([[prey.id, { steering: { mode: 'idle' }, evolve: 'phantom', ability: true }]]))
+  const hidden = brain.think(a, bot)
+  expect(brain.decision.targetId).not.toBe(cell(prey).id)
+  expect(hidden.split).toBeUndefined()
+  expect(brain.decision.activity).toBe('explore')
 })

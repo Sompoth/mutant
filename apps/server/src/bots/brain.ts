@@ -8,6 +8,10 @@ import {
 } from '@mutant-io/game-config'
 import {
   groupCenter,
+  absorptionRatio,
+  canEvolve,
+  abilityFailure,
+  activeAbility,
   idleInput,
   ticksFor,
   type Arena,
@@ -118,7 +122,7 @@ export class BotBrain {
     const range = tuning.perceptionRadius
     const seen = arena.index
       .query(center.x - range, center.y - range, center.x + range, center.y + range)
-      .filter((e) => visibleTo(e, player.id, center, range) && distance(center, e) <= range)
+      .filter((e) => visibleTo(arena, e, player.id, center, range) && distance(center, e) <= range)
     const hazards = seen.filter((e): e is Hazard => e.kind === 'hazard')
     const rivals = seen.filter(
       (e): e is Cell =>
@@ -126,6 +130,7 @@ export class BotBrain {
         e.owner !== player.id &&
         (arena.players.get(e.owner)?.protectedUntil ?? 0) <= arena.tick,
     )
+    const passive = activeAbility(player, arena.tick)?.blocksDueling
     const remembered = arena.tick <= this.memoryUntil ? this.decision.targetId : undefined
     let prey: Cell | undefined,
       threat: Cell | undefined,
@@ -134,12 +139,14 @@ export class BotBrain {
     for (const other of rivals) {
       const d = distance(center, other)
       if (d < tuning.retirementRange) this.lastEncounter = arena.tick
-      if (other.mass >= smallest * rules.consumeRatio) {
+      const rival = arena.players.get(other.owner)!
+      if (activeAbility(rival, arena.tick)?.blocksDueling) continue
+      if (other.mass >= smallest * absorptionRatio(player)) {
         const reach =
           (other.radius +
             lead.radius +
             tuning.attackReach *
-              (other.mass >= 2 * smallest * rules.consumeRatio
+              (other.mass >= 2 * smallest * absorptionRatio(player)
                 ? tuning.splitThreatReach
                 : tuning.ordinaryThreatReach)) *
           this.profile.caution
@@ -149,7 +156,11 @@ export class BotBrain {
           threat = other
         }
       }
-      if (lead.mass >= other.mass * rules.consumeRatio && canReachPrey(lead, other)) {
+      if (
+        !passive &&
+        lead.mass >= other.mass * absorptionRatio(rival) &&
+        canReachPrey(lead, other)
+      ) {
         const value =
           ((this.profile.pursuit * other.mass) / (d + tuning.preyDistanceBias)) *
           (other.id === remembered ? this.profile.persistence : 1)
@@ -161,7 +172,9 @@ export class BotBrain {
     }
     let choice: Decision
     const tactic =
-      this.profile.hazardTactics && this.hazardTactic(arena, player, lead, threat ?? prey, hazards)
+      !passive &&
+      this.profile.hazardTactics &&
+      this.hazardTactic(arena, player, lead, threat ?? prey, hazards)
     if (tactic && (!threat || threatScore < tuning.breakOffHazardUrgency)) choice = tactic
     else if (threat) choice = towards('flee', fleePoint(center, threat), threat.id)
     else {
@@ -209,6 +222,29 @@ export class BotBrain {
           blocker.id,
         )
       }
+    }
+    if (canEvolve(player)) {
+      choice.input.evolve =
+        this.personality === 'Hunter'
+          ? 'predator'
+          : this.personality === 'Trickster'
+            ? 'phantom'
+            : this.personality === 'Opportunist'
+              ? threat
+                ? 'phantom'
+                : 'predator'
+              : 'titan'
+    } else if (
+      player.species &&
+      !choice.input.split &&
+      !choice.input.eject &&
+      !abilityFailure(player, arena.tick, center.mass)
+    ) {
+      if (
+        choice.activity === 'flee' ||
+        (player.species === 'predator' && choice.activity === 'hunt')
+      )
+        choice.input.ability = true
     }
     this.decision = choice
     this.memoryUntil = arena.tick + ticksFor(tuning.targetMemorySeconds)
@@ -265,14 +301,15 @@ export class BotBrain {
       player.cells.size < rules.maxCells &&
       arena.tick >= player.splitAt &&
       lead.mass >= rules.minSplitMass &&
-      lead.mass / 2 >= prey.mass * rules.consumeRatio * tuning.splitSafety &&
+      lead.mass / 2 >=
+        prey.mass * absorptionRatio(arena.players.get(prey.owner)!) * tuning.splitSafety &&
       d > lead.radius + prey.radius &&
       d < lead.radius + tuning.attackReach &&
       !obstruction(lead, prey, hazards, lead.radius) &&
       !rivals.some(
         (r) =>
           r.id !== prey.id &&
-          r.mass >= (lead.mass / 2) * rules.consumeRatio &&
+          r.mass >= (lead.mass / 2) * absorptionRatio(player) &&
           distance(r, prey) < tuning.attackReach + r.radius,
       ) &&
       arena.random() < this.profile.splitChance * this.skill.split

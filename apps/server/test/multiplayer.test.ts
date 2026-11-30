@@ -64,12 +64,18 @@ describe('authoritative public rooms over real WebSockets', () => {
     const [cell] = world.players.get(id)!.cells
     const food = world.addFood({ x: cell!.x + 80, y: cell!.y })
     await vi.waitFor(() => expect([a, b].every((p) => p.bodies.has(food.id))).toBe(true))
-    a.room.send('input', { v: 1, seq: 9, steering: { mode: 'idle' }, mass: 500, owner: other })
+    a.room.send('input', {
+      v: ARENA_PROTOCOL,
+      seq: 9,
+      steering: { mode: 'idle' },
+      mass: 500,
+      owner: other,
+    })
     const sequence = a.input({ steering: { mode: 'direction', x: 1, y: 0 } })
     await vi.waitFor(() => expect([a, b].every((p) => !p.bodies.has(food.id))).toBe(true))
     expect(a.frame!.ack).toBe(sequence)
     const stop = a.input(idleInput)
-    a.room.send('input', { v: 1, seq: stop, steering: { mode: 'idle' }, split: true })
+    a.room.send('input', { v: ARENA_PROTOCOL, seq: stop, steering: { mode: 'idle' }, split: true })
     await vi.waitFor(() => expect(a.frame!.ack).toBe(stop))
     expect(world.players.get(id)!.cells.size).toBe(1)
     expect(a.frame!.self.foodEaten).toBe(1)
@@ -175,6 +181,95 @@ describe('authoritative public rooms over real WebSockets', () => {
     expect([...world.entities.values()].some((e) => e.kind === 'cell' && e.owner === id)).toBe(
       false,
     )
+  })
+  it('lets a Titan react to a visible incoming dash over a second socket', async () => {
+    const attacker = await join('Dash'),
+      defender = await join('Armor')
+    try {
+      const world = worlds.at(-1)!,
+        predator = world.players.get(attacker.frame!.self.id)!,
+        titan = world.players.get(defender.frame!.self.id)!
+      const source = [...predator.cells][0]!,
+        target = [...titan.cells][0]!
+      target.x = source.x + 180
+      target.y = source.y
+      world.index.update(target)
+      world.setPlayerMass(predator.id, 620)
+      world.setPlayerMass(titan.id, 300)
+      attacker.input({ ...idleInput, evolve: 'predator' })
+      defender.input({ ...idleInput, evolve: 'titan' })
+      await vi.waitFor(() =>
+        expect(defender.frame?.forms.find((f) => f.id === predator.id)?.species).toBe('predator'),
+      )
+      predator.protectedUntil = titan.protectedUntil = 0
+      const start = source.x
+      attacker.input({ ...idleInput, ability: true })
+      await vi.waitFor(
+        () =>
+          expect(
+            defender.events.some((e) => e.kind === 'ability-start' && e.owner === predator.id),
+          ).toBe(true),
+        { interval: 10 },
+      )
+      const tell = defender.frame!.forms.find((f) => f.id === predator.id)!
+      expect(tell.abilityAim).toEqual({ x: 1, y: 0 })
+      defender.input({ ...idleInput, ability: true })
+      await vi.waitFor(() =>
+        expect(attacker.frame?.forms.find((f) => f.id === titan.id)?.abilityUntil).toBeGreaterThan(
+          world.tick,
+        ),
+      )
+      await vi.waitFor(() => expect(source.x - start).toBeGreaterThan(155))
+      expect(titan.cells.size).toBe(1)
+      expect(world.massFlow.abilitySpent).toBe(6)
+    } finally {
+      await attacker.leave()
+      await defender.leave()
+    }
+  })
+  it('cancels phase on a dropped socket, preserves the cooldown on reconnect and filters private failure feedback', async () => {
+    const owner = await join('Phase'),
+      rival = await join('Observer')
+    const world = worlds.at(-1)!,
+      id = owner.frame!.self.id,
+      p = world.players.get(id)!,
+      body = [...p.cells][0]!
+    let restored: ArenaPeer | undefined
+    try {
+      const witness = world.players.get(rival.frame!.self.id)!,
+        w = [...witness.cells][0]!
+      world.setPlayerMass(id, 310)
+      world.setPlayerMass(witness.id, 300)
+      w.x = body.x + 200
+      w.y = body.y
+      world.index.update(w)
+      owner.input({ ...idleInput, evolve: 'phantom' })
+      await vi.waitFor(() =>
+        expect(rival.frame?.forms.some((f) => f.id === id && f.species === 'phantom')).toBe(true),
+      )
+      owner.input({ ...idleInput, ability: true })
+      await vi.waitFor(() =>
+        expect(rival.frame?.distortion && !rival.bodies.has(body.id)).toBe(true),
+      )
+      const cooldown = owner.frame!.self.abilityReadyAt,
+        token = owner.room.reconnectionToken
+      expect(cooldown).toBeGreaterThan(0)
+      expect(owner.bodies.has(body.id)).toBe(true)
+      expect(rival.events.some((e) => e.owner === id && e.kind === 'ability-start')).toBe(false)
+      await owner.interrupt()
+      await vi.waitFor(() => expect(rival.bodies.has(body.id)).toBe(true))
+      restored = await ArenaPeer.reconnect(endpoint, token)
+      await vi.waitFor(() => expect(restored?.frame?.self.species).toBe('phantom'))
+      expect(restored.frame!.self.abilityUntil).toBe(0)
+      expect(restored.frame!.self.abilityReadyAt).toBe(cooldown)
+      restored.input({ ...idleInput, ability: true })
+      await vi.waitFor(() => expect(restored?.notices.at(-1)).toMatch(/cooling down/))
+      expect(rival.notices).toEqual([])
+    } finally {
+      await restored?.leave()
+      await owner.leave()
+      await rival.leave()
+    }
   })
   it('rejects an incompatible join before creating a room or reserving a seat', async () => {
     const created = worlds.length

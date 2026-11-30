@@ -7,6 +7,7 @@ import {
 } from '@mutant-io/game-config'
 import {
   groupCenter,
+  isPhased,
   ticksFor,
   type Arena,
   type Player,
@@ -60,7 +61,7 @@ export class BotPopulation {
     const rows: BotObservation[] = []
     for (const id of visible) {
       const bot = this.members.get(id)
-      if (bot)
+      if (bot && !isPhased(bot.player, this.arena.tick))
         rows.push({
           id,
           personality: bot.brain.personality,

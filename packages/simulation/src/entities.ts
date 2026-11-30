@@ -1,4 +1,4 @@
-import { arenaConfig as rules } from '@mutant-io/game-config'
+import { arenaConfig as rules, type Species } from '@mutant-io/game-config'
 
 export interface Point {
   x: number
@@ -47,10 +47,21 @@ export interface PlayerInput {
   steering: Steering
   split?: boolean
   eject?: boolean
+  evolve?: Species
+  ability?: boolean
 }
 export const idleInput: PlayerInput = { steering: { mode: 'idle' } }
 
-export interface Player {
+export function neutralEvolution() {
+  return {
+    species: null as Species | null,
+    abilityStartedAt: 0,
+    abilityUntil: 0,
+    abilityReadyAt: 0,
+    abilityAim: { x: 1, y: 0 },
+  }
+}
+export interface Player extends ReturnType<typeof neutralEvolution> {
   id: number
   cells: Set<Cell>
   aim: Point

@@ -23,6 +23,8 @@ const inputs = new Map<number, PlayerInput>(),
   lives: number[] = [],
   activity: Record<string, number> = {},
   events: Record<string, number> = {}
+const evolutionAges: number[] = []
+const castsBySpecies: Record<string, number> = {}
 const digest = createHash('sha256')
 const round = (value: number) => Number(value.toFixed(3))
 function percentile(sorted: number[], p: number) {
@@ -47,6 +49,12 @@ for (let i = 0; i < seconds * simulationConfig.ticksPerSecond; i++) {
   maxDecisions = Math.max(maxDecisions, count)
   for (const event of world.events) {
     events[event.kind] = (events[event.kind] ?? 0) + 1
+    if (event.kind === 'evolve')
+      evolutionAges.push(
+        (world.tick - world.players.get(event.owner)!.bornAt) / simulationConfig.ticksPerSecond,
+      )
+    if (event.kind === 'ability-start' && event.species)
+      castsBySpecies[event.species] = (castsBySpecies[event.species] ?? 0) + 1
     if (event.kind === 'death')
       lives.push(
         (world.tick - world.players.get(event.owner)!.bornAt) / simulationConfig.ticksPerSecond,
@@ -75,9 +83,10 @@ for (let i = 0; i < seconds * simulationConfig.ticksPerSecond; i++) {
 const wallSeconds = (performance.now() - start) / 1000
 timings.sort((a, b) => a - b)
 lives.sort((a, b) => a - b)
+evolutionAges.sort((a, b) => a - b)
 const endMass = [...world.entities.values()].reduce((n, e) => n + e.mass, 0)
-const { spawned, adjusted, decayed, expired, departed } = world.massFlow
-const error = endMass - (spawned + adjusted - decayed - expired - departed)
+const { spawned, adjusted, decayed, expired, departed, abilitySpent } = world.massFlow
+const error = endMass - (spawned + adjusted - decayed - expired - departed - abilitySpent)
 if (Math.abs(error) > 1e-5 || maxDecisions > botConfig.maxDecisionsPerTick)
   throw Error('Arena budget exceeded')
 console.log(
@@ -96,6 +105,8 @@ console.log(
       livingAtEnd: population.living,
       livingRangeAfterFill: [minLiving, maxLiving],
       events,
+      castsBySpecies,
+      medianEvolutionSeconds: evolutionAges.length ? round(percentile(evolutionAges, 0.5)) : null,
       completedLives: lives.length,
       medianCompletedLifeSeconds: round(percentile(lives, 0.5)),
       longestCompletedLifeSeconds: round(lives.at(-1) ?? 0),

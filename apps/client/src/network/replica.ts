@@ -3,6 +3,7 @@ import {
   Arena,
   groupCenter,
   moveCell,
+  neutralEvolution,
   separateSiblings,
   type Cell,
   type Entity,
@@ -14,6 +15,7 @@ import type { ArenaSnapshot, InputFrame, OwnerState } from '@mutant-io/shared'
 
 function owner(id: number): Player {
   return {
+    ...neutralEvolution(),
     id,
     cells: new Set(),
     aim: { x: 1, y: 0 },
@@ -52,7 +54,9 @@ export class ArenaReplica {
     for (const cell of player.cells) {
       cell.previousX = cell.x
       cell.previousY = cell.y
-      moveCell(cell, input.steering, center)
+      // Dash displacement arrives in server frames. Never advance the burst from an input edge.
+      if (player.species !== 'predator' || this.latest >= player.abilityUntil)
+        moveCell(cell, input.steering, center, player, tick)
     }
     for (const a of player.cells)
       for (const b of player.cells) {
@@ -132,6 +136,10 @@ export class ArenaReplica {
       samples.push({ tick: frame.tick, x: body.x, y: body.y })
       if (samples.length > net.maxSnapshots) samples.shift()
       this.samples.set(body.id, samples)
+    }
+    for (const state of frame.forms) {
+      const p = arena.players.get(state.id)
+      if (p && p !== self) Object.assign(p, state)
     }
     this.history = this.history.filter((input) => input.seq > frame.ack)
     for (const [i, input] of this.history.entries()) this.move(input, frame.tick + i + 1)

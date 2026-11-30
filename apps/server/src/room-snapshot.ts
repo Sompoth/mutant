@@ -1,6 +1,7 @@
-import { networkConfig as net, arenaConfig } from '@mutant-io/game-config'
+import { networkConfig as net, arenaConfig, evolutionConfig } from '@mutant-io/game-config'
 import {
   groupCenter,
+  isPhased,
   type Arena,
   type ArenaEvent,
   type Entity,
@@ -10,7 +11,19 @@ import {
 import { ARENA_PROTOCOL, type ArenaSnapshot } from '@mutant-io/shared'
 
 /** Only bodies admitted by this server-side predicate may reach a subscriber. */
-export function visibleTo(body: Entity, owner: number, center: Point, extent: number) {
+export function visibleTo(
+  arena: Arena,
+  body: Entity,
+  owner: number,
+  center: Point,
+  extent: number,
+) {
+  if (
+    body.kind === 'cell' &&
+    body.owner !== owner &&
+    isPhased(arena.players.get(body.owner), arena.tick)
+  )
+    return false
   return (
     (body.kind === 'cell' && body.owner === owner) ||
     (Math.abs(body.x - center.x) <= extent + body.radius &&
@@ -24,10 +37,12 @@ export class InterestView {
   private center: Point = { x: 0, y: 0 }
   baseline = true
   readonly events: ArenaEvent[] = []
-  collect(player: Player, events: readonly ArenaEvent[]) {
+  collect(arena: Arena, player: Player, events: readonly ArenaEvent[]) {
     if (!events.length) return
     const { center, extent } = this.area(player)
     for (const event of events) {
+      if (event.owner !== player.id && isPhased(arena.players.get(event.owner), arena.tick))
+        continue
       if (this.events.length >= net.maxEventsPerFrame) break
       if (
         event.owner === player.id ||
@@ -56,20 +71,49 @@ export class InterestView {
   frame(arena: Arena, player: Player, ack: number): ArenaSnapshot {
     const { center, extent } = this.area(player)
     const nearby = new Map<number, Entity>()
+    let distortion = false
     for (const body of arena.index.query(
       center.x - extent,
       center.y - extent,
       center.x + extent,
       center.y + extent,
-    ))
-      if (visibleTo(body, player.id, center, extent)) nearby.set(body.id, body)
+    )) {
+      if (visibleTo(arena, body, player.id, center, extent)) nearby.set(body.id, body)
+      else if (
+        !distortion &&
+        body.kind === 'cell' &&
+        isPhased(arena.players.get(body.owner), arena.tick)
+      ) {
+        for (const own of player.cells)
+          if (Math.hypot(body.x - own.x, body.y - own.y) <= evolutionConfig.distortionRadius) {
+            distortion = true
+            break
+          }
+      }
+    }
     for (const c of player.cells) nearby.set(c.id, c)
     const bodies: Entity[] = [],
       guards = new Set<number>()
     this.visibleOwners.clear()
     for (const body of nearby.values()) {
       if (body.kind === 'cell') this.visibleOwners.add(body.owner)
-      if (this.baseline || body.kind !== 'food' || !this.known.has(body.id)) bodies.push(body)
+      if (this.baseline || body.kind !== 'food' || !this.known.has(body.id)) {
+        if (
+          body.kind === 'cell' &&
+          body.owner !== player.id &&
+          (arena.players.get(body.owner)?.species === 'phantom' ||
+            this.baseline ||
+            !this.known.has(body.id))
+        )
+          bodies.push({
+            ...body,
+            previousX: body.x,
+            previousY: body.y,
+            birthX: body.x,
+            birthY: body.y,
+          })
+        else bodies.push(body)
+      }
       if (body.kind === 'cell' && (arena.players.get(body.owner)?.protectedUntil ?? 0) > arena.tick)
         guards.add(body.owner)
     }
@@ -77,6 +121,32 @@ export class InterestView {
     this.known = new Set(nearby.keys())
     const { cells: _cells, ...self } = player
     void _cells
+    const forms: ArenaSnapshot['forms'] = []
+    for (const id of this.visibleOwners) {
+      const p = arena.players.get(id)
+      if (p?.species && id !== player.id)
+        forms.push({
+          id,
+          species: p.species,
+          abilityStartedAt: p.abilityStartedAt,
+          abilityUntil: p.abilityUntil,
+          ...(p.species === 'predator' && p.abilityUntil > arena.tick
+            ? { abilityAim: p.abilityAim }
+            : {}),
+        })
+    }
+    const events: ArenaEvent[] = []
+    for (const event of this.events.splice(0)) {
+      if (event.owner !== player.id) {
+        if (isPhased(arena.players.get(event.owner), arena.tick)) continue
+        if (event.kind === 'ability-end' && event.species === 'phantom') {
+          const body = nearby.get(event.cellId)
+          if (body) events.push({ ...event, x: body.x, y: body.y, fromX: body.x, fromY: body.y })
+          continue
+        }
+      }
+      events.push(event)
+    }
     const frame = {
       v: ARENA_PROTOCOL,
       tick: arena.tick,
@@ -86,7 +156,9 @@ export class InterestView {
       self,
       bodies,
       removed,
-      events: this.events.splice(0),
+      forms,
+      distortion,
+      events,
       guards: [...guards],
     }
     this.baseline = false

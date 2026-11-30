@@ -1,6 +1,6 @@
 import { simulationConfig } from '@mutant-io/game-config'
 
-export { groupCenter, idleInput, radiusForMass } from './entities.js'
+export { groupCenter, idleInput, radiusForMass, neutralEvolution } from './entities.js'
 export type {
   Cell,
   Disc,
@@ -14,6 +14,7 @@ export type {
   Steering,
 } from './entities.js'
 export * from './arena.js'
+export * from './evolution.js'
 export type { ArenaEvent, ArenaEventKind } from './events.js'
 export * from './fixed-step.js'
 export * from './sandbox.js'

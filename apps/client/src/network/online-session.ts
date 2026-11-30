@@ -33,6 +33,7 @@ export class OnlineSession extends GameSession {
     this.standings = { connected: 0, rows: [] }
     this.network = {
       roomId: '',
+      distortion: false,
       state: 'joining',
       ping: null,
       detail: 'Joining a public arena…',
@@ -71,6 +72,10 @@ export class OnlineSession extends GameSession {
     this.pingNonce = 0
     room.onMessage('frame', (frame: ArenaSnapshot) => {
       if (this.room !== room || frame.v !== ARENA_PROTOCOL || !this.replica.apply(frame)) return
+      this.network!.distortion = frame.distortion
+      this.network!.decisions = this.network!.decisions.filter((row) =>
+        this.world.arena.players.has(row.id),
+      )
       this.guards.clear()
       for (const id of frame.guards) this.guards.add(id)
       this.network!.botCellsEaten = frame.botCellsEaten ?? 0
@@ -95,7 +100,8 @@ export class OnlineSession extends GameSession {
     })
     if (import.meta.env.DEV)
       room.onMessage('bot-debug', (rows: BotObservation[]) => {
-        if (this.room === room && this.debugOpen) this.network!.decisions = rows
+        if (this.room === room && this.debugOpen)
+          this.network!.decisions = rows.filter((row) => this.world.arena.players.has(row.id))
       })
     room.onMessage('standings', (data: RoomStandings) => {
       if (this.room !== room) return
@@ -104,7 +110,10 @@ export class OnlineSession extends GameSession {
       this.network!.bots = data.bots ?? 0
     })
     room.onMessage('notice', (message: string) => {
-      if (this.room === room) this.notify(message)
+      if (this.room === room) {
+        this.message = message
+        this.actionNotice(message)
+      }
     })
     room.onMessage('pong', (nonce: number) => {
       if (this.room === room && nonce === this.pingNonce)
@@ -117,6 +126,7 @@ export class OnlineSession extends GameSession {
       if (this.room !== room || generation !== this.generation) return
       this.room = undefined
       this.stop()
+      this.network!.distortion = false
       this.network!.state = 'reconnecting'
       this.debugOpen = false
       this.network!.decisions = []

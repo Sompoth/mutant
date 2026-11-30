@@ -1,7 +1,13 @@
-import { arenaConfig, type BotDifficulty, type BotPersonality } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  isSpecies,
+  type Species,
+  type BotDifficulty,
+  type BotPersonality,
+} from '@mutant-io/game-config'
 import type { ArenaEvent, Entity, Player, PlayerInput, Steering } from '@mutant-io/simulation'
 
-export const ARENA_PROTOCOL = 1
+export const ARENA_PROTOCOL = 2
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -43,6 +49,14 @@ export interface ArenaSnapshot {
   bodies: Entity[]
   removed: number[]
   events: ArenaEvent[]
+  forms: {
+    id: number
+    species: Species
+    abilityStartedAt: number
+    abilityUntil: number
+    abilityAim?: { x: number; y: number }
+  }[]
+  distortion: boolean
   guards: number[]
 }
 export interface RoomStandings {
@@ -80,12 +94,14 @@ function steering(value: unknown): value is Steering {
 export function isInputFrame(value: unknown): value is InputFrame {
   return (
     record(value) &&
-    keys(value, ['v', 'seq', 'steering', 'split', 'eject']) &&
+    keys(value, ['v', 'seq', 'steering', 'split', 'eject', 'evolve', 'ability']) &&
     value.v === ARENA_PROTOCOL &&
     typeof value.seq === 'number' &&
     Number.isSafeInteger(value.seq) &&
     value.seq > 0 &&
     steering(value.steering) &&
+    (value.evolve === undefined || isSpecies(value.evolve)) &&
+    (value.ability === undefined || typeof value.ability === 'boolean') &&
     (value.split === undefined || typeof value.split === 'boolean') &&
     (value.eject === undefined || typeof value.eject === 'boolean')
   )

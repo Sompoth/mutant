@@ -9,6 +9,12 @@ type Note = readonly [
   wave: OscillatorType,
 ]
 const cues: Record<ArenaEventKind, readonly Note[]> = {
+  evolve: [
+    [247, 494, 0.23, 0, 'triangle'],
+    [370, 740, 0.3, 0.12, 'sine'],
+  ],
+  'ability-start': [[250, 680, 0.17, 0, 'triangle']],
+  'ability-end': [[480, 260, 0.16, 0, 'sine']],
   feed: [[560, 920, 0.08, 0, 'sine']],
   consume: [
     [190, 580, 0.22, 0, 'sine'],

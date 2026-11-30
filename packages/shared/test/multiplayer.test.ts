@@ -18,6 +18,9 @@ describe('public input boundary', () => {
     ).toBe(true)
   })
   it.each([
+    { ...idle, ability: 'yes' },
+    { ...idle, evolve: 'hybrid' },
+    { ...idle, abilityUntil: 100 },
     null,
     [],
     { ...idle, v: 0 },
@@ -36,7 +39,7 @@ describe('public input boundary', () => {
   it('normalizes guest labels independently of identity', () => {
     expect(guestName('  Ａlpha!   β_2 ', 3)).toBe('Alpha β_2')
     expect(guestName('✨', 3)).toBe('Guest 3')
-    expect(validJoin({ v: 1, nickname: 'a'.repeat(65) })).toBe(false)
-    expect(validJoin({ v: 1, sessionId: 'someone else' })).toBe(false)
+    expect(validJoin({ v: ARENA_PROTOCOL, nickname: 'a'.repeat(65) })).toBe(false)
+    expect(validJoin({ v: ARENA_PROTOCOL, sessionId: 'someone else' })).toBe(false)
   })
 })

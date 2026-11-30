@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { Duplex } from 'node:stream'
-import { createServer, type ViteDevServer } from 'vite'
+import type { ViteDevServer } from 'vite'
+import { openArenaSite } from './arena-site.js'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { Arena, groupCenter } from '@mutant-io/simulation'
 import { arenaConfig } from '@mutant-io/game-config'
@@ -29,25 +30,9 @@ test('two guests share food, movement, division, recombination, consumption, res
     const address = game.httpServer.address()
     if (!address || typeof address === 'string') throw new Error('Missing arena listener')
     const target = 'http://127.0.0.1:' + address.port
-    site = await createServer({
-      root: 'apps/client',
-      configFile: 'apps/client/vite.config.ts',
-      logLevel: 'error',
-      server: {
-        host: '127.0.0.1',
-        port: 15174,
-        strictPort: false,
-        hmr: false,
-        proxy: {
-          '/health': target,
-          '/arena-net': { target, ws: true, rewrite: (path) => path.replace(/^\/arena-net/, '') },
-        },
-      },
-    })
-    await site.listen()
-    const web = site.httpServer!.address()
-    if (!web || typeof web === 'string') throw new Error('Missing browser listener')
-    const origin = 'http://127.0.0.1:' + web.port
+    const host = await openArenaSite(target)
+    site = host.site
+    const origin = host.origin
     async function enter(tab: Page, name: string) {
       await tab.goto(origin)
       await tab.getByLabel('Guest name').fill(name)

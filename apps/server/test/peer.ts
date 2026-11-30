@@ -11,6 +11,7 @@ import { type ArenaEvent, type Entity, type PlayerInput } from '@mutant-io/simul
 export class ArenaPeer {
   readonly bodies = new Map<number, Entity>()
   readonly events: ArenaEvent[] = []
+  readonly notices: string[] = []
   frame: ArenaSnapshot | undefined
   standings: RoomStandings = { connected: 0, rows: [] }
   frames = 0
@@ -28,6 +29,7 @@ export class ArenaPeer {
       this.frames++
       this.frame = frame
     })
+    room.onMessage('notice', (message: string) => this.notices.push(message))
     room.onMessage('standings', (value: RoomStandings) => {
       this.standings = value
     })
@@ -48,6 +50,9 @@ export class ArenaPeer {
   input(input: PlayerInput) {
     this.room.send('input', { v: ARENA_PROTOCOL, seq: ++this.seq, ...input })
     return this.seq
+  }
+  respawn() {
+    this.room.send('respawn', ARENA_PROTOCOL)
   }
   interrupt() {
     const closed = new Promise<void>((resolve) => this.room.onLeave.once(() => resolve()))

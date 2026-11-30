@@ -29,8 +29,8 @@ function firstCell(player: Player) {
 function checkMass(arena: Arena) {
   let mass = 0
   for (const entity of arena.entities.values()) mass += entity.mass
-  const { spawned, adjusted, decayed, expired, departed } = arena.massFlow
-  expect(mass).toBeCloseTo(spawned + adjusted - decayed - expired - departed, 8)
+  const { spawned, adjusted, decayed, expired, departed, abilitySpent } = arena.massFlow
+  expect(mass).toBeCloseTo(spawned + adjusted - decayed - expired - departed - abilitySpent, 8)
 }
 
 describe('movement, mass and bounds', () => {
@@ -369,6 +369,11 @@ describe('actions and life cycle', () => {
     expect(hazard.y).toBe(origin.y)
     expect(hazard.mass).toBe(rules.hazardMass + rules.ejectMass)
     expect(behind.x).toBe(origin.x + 390)
+    run(arena, ticksFor(8))
+    const travel = hazard.x - (origin.x + 300)
+    expect(travel).toBeGreaterThan(320)
+    expect(travel).toBeLessThan(390)
+    expect(hazard.vx).toBe(0)
     const eater = arena.addPlayer(hazard, rules.hazardMinMass)
     arena.step()
     expect(groupCenter(eater).mass).toBe(rules.hazardMinMass + rules.hazardMass + rules.ejectMass)

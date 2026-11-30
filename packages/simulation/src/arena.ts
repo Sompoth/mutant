@@ -1,8 +1,14 @@
-import { arenaConfig as rules, simulationConfig } from '@mutant-io/game-config'
+import {
+  arenaConfig as rules,
+  simulationConfig,
+  speciesRules,
+  isSpecies,
+} from '@mutant-io/game-config'
 import {
   confine,
   groupCenter,
   idleInput,
+  neutralEvolution,
   largestFittingMass,
   radiusForMass,
   setMass,
@@ -17,6 +23,7 @@ import {
 } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 import { moveCell, updateAim, separateSiblings } from './movement.js'
+import { canEvolve, activeAbility, isPhased, absorptionRatio, abilityFailure } from './evolution.js'
 import { SpatialHash } from './spatial-hash.js'
 import type { ArenaEvent, ArenaEventKind } from './events.js'
 
@@ -33,7 +40,15 @@ export class Arena {
   private deathPoints = new Map<number, Point>()
   /** Receipts for the most recent step. Hosts read them before advancing again. */
   readonly events: ArenaEvent[] = []
-  readonly massFlow = { spawned: 0, adjusted: 0, decayed: 0, expired: 0, departed: 0 }
+  readonly actionFailures = new Map<number, string>()
+  readonly massFlow = {
+    abilitySpent: 0,
+    spawned: 0,
+    adjusted: 0,
+    decayed: 0,
+    expired: 0,
+    departed: 0,
+  }
   private nextId = 1
   private randomState: number
 
@@ -122,6 +137,7 @@ export class Arena {
   addPlayer(position: Point, mass: number = rules.startMass): Player {
     if (radiusForMass(mass) > rules.size / 2) throw new RangeError('Spawn mass exceeds arena size')
     const player: Player = {
+      ...neutralEvolution(),
       id: this.nextId++,
       cells: new Set(),
       aim: { x: 1, y: 0 },
@@ -195,6 +211,7 @@ export class Arena {
       this.deathPoints.delete(id)
       this.newCell(player, point, rules.startMass)
       Object.assign(player, {
+        ...neutralEvolution(),
         bornAt: this.tick,
         diedAt: null,
         protectedUntil: 0,
@@ -236,6 +253,7 @@ export class Arena {
       const owner = this.players.get(body.owner)!
       owner.cells.delete(body)
       if (!owner.cells.size) {
+        Object.assign(owner, neutralEvolution())
         owner.diedAt = this.tick
         this.deathPoints.set(owner.id, { x: body.x, y: body.y })
       }
@@ -246,6 +264,10 @@ export class Arena {
   private record(kind: ArenaEventKind, cell: Cell, from: Point = cell) {
     this.events.push({
       kind,
+      ...((kind === 'evolve' || kind === 'ability-start' || kind === 'ability-end') &&
+      this.players.get(cell.owner)?.species
+        ? { species: this.players.get(cell.owner)!.species! }
+        : {}),
       owner: cell.owner,
       cellId: cell.id,
       x: cell.x,
@@ -259,7 +281,54 @@ export class Arena {
       fromY: from.y,
     })
   }
-  private launchPiece(player: Player, parent: Cell, mass: number, angle: number) {
+  cancelAbility(player: Player) {
+    if (!player.abilityUntil) return
+    player.abilityUntil = 0
+    const first = player.cells.values().next().value
+    if (first) this.record('ability-end', first)
+  }
+  private evolutionInput(player: Player, input: PlayerInput, mass: number) {
+    const first = player.cells.values().next().value!
+    if (player.abilityUntil && this.tick >= player.abilityUntil) this.cancelAbility(player)
+    const aggressive = input.split || input.eject
+    if (aggressive && activeAbility(player, this.tick)?.cancelsOnAggression)
+      this.cancelAbility(player)
+    if (input.evolve !== undefined) {
+      if (canEvolve(player) && isSpecies(input.evolve)) {
+        player.species = input.evolve
+        this.record('evolve', first)
+      } else
+        this.actionFailures.set(
+          player.id,
+          player.species ? 'Evolution is fixed for this life.' : 'Evolution is unavailable.',
+        )
+    }
+    if (!input.ability) return
+    const failure = abilityFailure(player, this.tick, mass)
+    if (failure) {
+      this.actionFailures.set(player.id, failure)
+      return
+    }
+    const ability = speciesRules[player.species!].ability
+    if (aggressive && ability.cancelsOnAggression) {
+      this.actionFailures.set(player.id, 'Release split and eject to phase.')
+      return
+    }
+    if (ability.cost) {
+      for (const cell of player.cells) {
+        setMass(cell, cell.mass * (1 - ability.cost / mass))
+        this.index.update(cell)
+      }
+      this.massFlow.abilitySpent += ability.cost
+    }
+    player.protectedUntil = 0
+    player.abilityAim = { ...player.aim }
+    player.abilityStartedAt = this.tick
+    player.abilityUntil = this.tick + ticksFor(ability.duration)
+    player.abilityReadyAt = this.tick + ticksFor(ability.cooldown)
+    this.record('ability-start', first)
+  }
+  private launchPiece(player: Player, parent: Cell, mass: number, angle: number, impulse: number) {
     const dx = Math.cos(angle),
       dy = Math.sin(angle)
     const child = this.newCell(
@@ -271,19 +340,30 @@ export class Arena {
     child.birthY = parent.y
     child.vx = parent.vx
     child.vy = parent.vy
-    child.impulseX = dx * rules.splitImpulse
-    child.impulseY = dy * rules.splitImpulse
+    child.impulseX = dx * impulse
+    child.impulseY = dy * impulse
     child.mergeAt = parent.mergeAt
     return child
   }
-  private divide(player: Player, cell: Cell, count: number, angle: number) {
+  private divide(player: Player, cell: Cell, count: number, angle: number, voluntary = false) {
     const mass = cell.mass / count
     cell.mergeAt =
-      this.tick + ticksFor(rules.mergeBase + Math.sqrt(cell.mass) * rules.mergePerSqrtMass)
+      this.tick +
+      ticksFor(
+        (rules.mergeBase + Math.sqrt(cell.mass) * rules.mergePerSqrtMass) *
+          (player.species ? speciesRules[player.species].mergeTime : 1),
+      )
     setMass(cell, mass)
     this.index.update(cell)
     for (let i = 0; i < count - 1; i++)
-      this.launchPiece(player, cell, mass, angle + (i * 2 * Math.PI) / (count - 1))
+      this.launchPiece(
+        player,
+        cell,
+        mass,
+        angle + (i * 2 * Math.PI) / (count - 1),
+        rules.splitImpulse *
+          (voluntary && player.species ? speciesRules[player.species].splitImpulse : 1),
+      )
   }
   private split(player: Player) {
     if (this.tick < player.splitAt) return
@@ -291,7 +371,7 @@ export class Arena {
     for (const cell of [...player.cells]) {
       if (player.cells.size >= rules.maxCells) break
       if (cell.mass < rules.minSplitMass) continue
-      this.divide(player, cell, 2, angle)
+      this.divide(player, cell, 2, angle, true)
       this.record('split', cell)
       player.splitAt = this.tick + ticksFor(rules.splitCooldown)
     }
@@ -368,8 +448,8 @@ export class Arena {
     if (!first) return false
     const speed = Math.hypot(p.vx, p.vy)
     if (speed > 0) {
-      first.vx += (p.vx / speed) * Math.min(speed, rules.hazardPush)
-      first.vy += (p.vy / speed) * Math.min(speed, rules.hazardPush)
+      first.vx += (p.vx / speed) * rules.hazardPush
+      first.vy += (p.vy / speed) * rules.hazardPush
       const scale = Math.max(1, Math.hypot(first.vx, first.vy) / rules.hazardMaxSpeed)
       first.vx /= scale
       first.vy /= scale
@@ -448,6 +528,7 @@ export class Arena {
   }
   private interact(cell: Cell) {
     const player = this.players.get(cell.owner)!
+    if (isPhased(player, this.tick)) return
     const r = cell.radius
     const protectedPlayer = player.protectedUntil > this.tick
     const nearby = this.index.query(cell.x - r, cell.y - r, cell.x + r, cell.y + r)
@@ -475,7 +556,9 @@ export class Arena {
         (target.owner === cell.owner ||
           protectedPlayer ||
           this.players.get(target.owner)!.protectedUntil > this.tick ||
-          cell.mass < target.mass * rules.consumeRatio)
+          activeAbility(player, this.tick)?.blocksDueling ||
+          activeAbility(this.players.get(target.owner), this.tick)?.blocksDueling ||
+          cell.mass < target.mass * absorptionRatio(this.players.get(target.owner)!))
       )
         continue
       if (
@@ -500,6 +583,7 @@ export class Arena {
     }
   }
   step(inputs?: ReadonlyMap<number, PlayerInput>) {
+    this.actionFailures.clear()
     this.events.length = 0
     this.tick++
     const actors: Cell[] = []
@@ -508,15 +592,20 @@ export class Arena {
       const input = inputs?.get(player.id) ?? idleInput
       const center = groupCenter(player)
       updateAim(player, input.steering, center)
+      this.evolutionInput(player, input, center.mass)
       if (input.split || input.eject) player.protectedUntil = 0
       if (input.split) this.split(player)
       if (input.eject) this.eject(player)
       for (const cell of player.cells) {
         cell.previousX = cell.x
         cell.previousY = cell.y
-        moveCell(cell, input.steering, center)
+        moveCell(cell, input.steering, center, player, this.tick)
         if (cell.mass > rules.decayAboveMass) {
-          const loss = (cell.mass - rules.decayAboveMass) * rules.decayPerSecond * dt
+          const loss =
+            (cell.mass - rules.decayAboveMass) *
+            rules.decayPerSecond *
+            dt *
+            (player.species ? speciesRules[player.species].excessDecay : 1)
           setMass(cell, cell.mass - loss)
           this.massFlow.decayed += loss
         }

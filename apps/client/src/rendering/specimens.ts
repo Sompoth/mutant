@@ -1,8 +1,12 @@
+import type { Species } from '@mutant-io/game-config'
 import { Container, MeshPlane, Rectangle, Sprite, Texture } from 'pixi.js'
 import { graphicsPresets, type Quality } from '../game/preferences'
 
-export type Morphology = 'protoform' | 'vesicle' | 'phage'
+export type Morphology = 'protoform' | 'vesicle' | 'phage' | Species
 const anatomy = {
+  predator: { slot: 0, centerX: 292, centerY: 248, radius: 210, eyeX: 0.88 },
+  titan: { slot: 1, centerX: 255, centerY: 252, radius: 203, eyeX: 0.5 },
+  phantom: { slot: 2, centerX: 294, centerY: 253, radius: 212, eyeX: 0.85 },
   protoform: { slot: 0, centerX: 313, centerY: 248, radius: 181, eyeX: 0.87 },
   vesicle: { slot: 1, centerX: 292, centerY: 252, radius: 178, eyeX: 0.82 },
   phage: { slot: 2, centerX: 255, centerY: 248, radius: 222, eyeX: 0 },
@@ -12,25 +16,32 @@ function loadImage(url: string) {
   bitmap.src = url
   return bitmap.decode().then(() => bitmap)
 }
-let images: Promise<[HTMLImageElement, HTMLImageElement]> | undefined
+let images: Promise<[HTMLImageElement, HTMLImageElement, HTMLImageElement]> | undefined
 
 /** HTML image data is reusable. Each mounted renderer owns its GPU resources. */
 export async function loadFieldArt() {
   images ??= Promise.all([
     loadImage('/biome/specimens.webp'),
     loadImage('/biome/primordial-basin.webp'),
+    loadImage('/biome/evolutions.webp'),
   ]).catch((error) => {
     images = undefined
     throw error
   })
-  const [sheet, background] = await images
+  const [sheet, background, evolvedSheet] = await images
   const atlas = Texture.from(sheet, true),
     plate = Texture.from(background, true)
-  atlas.source.autoGenerateMipmaps = true
-  atlas.source.mipmapFilter = 'linear'
-  const frame = (slot: number) =>
-    new Texture({ source: atlas.source, frame: new Rectangle(slot * 512, 0, 512, 512) })
+  const evolved = Texture.from(evolvedSheet, true)
+  for (const texture of [atlas, evolved]) {
+    texture.source.autoGenerateMipmaps = true
+    texture.source.mipmapFilter = 'linear'
+  }
+  const frame = (slot: number, texture = atlas) =>
+    new Texture({ source: texture.source, frame: new Rectangle(slot * 512, 0, 512, 512) })
   const textures = {
+    predator: frame(anatomy.predator.slot, evolved),
+    titan: frame(anatomy.titan.slot, evolved),
+    phantom: frame(anatomy.phantom.slot, evolved),
     protoform: frame(anatomy.protoform.slot),
     vesicle: frame(anatomy.vesicle.slot),
     phage: frame(anatomy.phage.slot),
@@ -41,6 +52,7 @@ export async function loadFieldArt() {
     dispose() {
       Object.values(textures).forEach((t) => t.destroy())
       atlas.destroy(true)
+      evolved.destroy(true)
       plate.destroy(true)
     },
   }
@@ -98,7 +110,8 @@ export class Organism {
       const diff = Math.atan2(vy, vx) - this.angle
       this.angle += Math.atan2(Math.sin(diff), Math.cos(diff)) * (reduced ? 1 : blend)
     }
-    const phase = seconds * 2.4 + this.seed * 1.17
+    const frequency = this.kind === 'phantom' ? 3.6 : this.kind === 'titan' ? 1.5 : 2.4
+    const phase = seconds * frequency + this.seed * 1.17
     this.pulse *= Math.exp(-dt * 9)
     const stretch = reduced ? 0 : Math.min(speed / 320, 1) * 0.055 + this.pulse
     const breath = reduced ? 1 : 1 + 0.012 * Math.sin(phase)
@@ -119,7 +132,16 @@ export class Organism {
           y = base[i + 1]!,
           u = x / 512,
           v = y / 512
-        const fin = this.kind === 'phage' ? 1 : 1 + 2 * Math.max(0, 0.5 - u)
+        const fin =
+          this.kind === 'titan'
+            ? 0.35
+            : this.kind === 'predator'
+              ? 1 + 6 * Math.abs(v - 0.5)
+              : this.kind === 'phantom'
+                ? 1 + 4 * (1 - u)
+                : this.kind === 'phage'
+                  ? 1
+                  : 1 + 2 * Math.max(0, 0.5 - u)
         positions[i] = x + Math.sin(phase + v * 6 + u * 2) * 2.9 * fin
         const lens =
           this.kind === 'phage'
