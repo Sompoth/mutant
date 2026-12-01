@@ -1,4 +1,5 @@
 import type { DirectoryView, Launch } from '@mutant-io/shared'
+import { trackPlaytest } from './playtest'
 export type ArenaEntry =
   | { kind: 'quick' }
   | { kind: 'public'; id: string }
@@ -32,6 +33,7 @@ export function loadDirectory(signal: AbortSignal) {
   return request<DirectoryView>('rooms', signal)
 }
 export async function prepareEntry(launch: Launch, signal: AbortSignal): Promise<ArenaEntry> {
+  if (launch.kind === 'quick') trackPlaytest('quick_play')
   if (launch.kind === 'create') {
     const { ticket } = await request<{ ticket: string }>('rooms', signal, launch.settings)
     return { kind: 'create', ticket }

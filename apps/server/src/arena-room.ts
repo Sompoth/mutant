@@ -5,7 +5,8 @@ import type { Appearance } from '@mutant-io/game-config'
 import type { SaveStatus } from '@mutant-io/shared'
 import { randomInt } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
-import { Room, type Client } from '@colyseus/core'
+import { Room, ServerError, type Client } from '@colyseus/core'
+import type { Operations } from './operations.js'
 import {
   arenaConfig,
   botConfig,
@@ -44,6 +45,8 @@ import { BotPopulation, shieldSpawn } from './bots/population.js'
 
 export interface ArenaRoomOptions {
   capacity?: number
+  maxRooms?: number
+  operations?: Operations
   populationTarget?: number
   botDifficulty?: BotDifficulty
   botDiagnostics?: boolean
@@ -91,6 +94,11 @@ export function arenaRoom(
 ): new () => Room {
   const eventTools = options.eventTools === true && process.env.NODE_ENV !== 'production'
   const botDiagnostics = options.botDiagnostics === true && process.env.NODE_ENV !== 'production'
+  const ops = options.operations
+  function refused(reason: string) {
+    if (ops) ops.rejected(reason)
+    return false
+  }
   return class PublicArena extends Room {
     private arena!: Arena
     private bots!: BotPopulation
@@ -104,16 +112,20 @@ export function arenaRoom(
     private privateRules?: ReturnType<LobbyDirectory['claimCreation']>
     private hostId: string | undefined
     static override async onAuth(_token: string, options: unknown) {
-      if (!privateArena) return validJoin(options)
-      if (!options || typeof options !== 'object' || !('ticket' in options)) return false
+      if (!privateArena) return validJoin(options) || refused('join_options')
+      if (!options || typeof options !== 'object' || !('ticket' in options))
+        return refused('invite')
       const { ticket, ...join } = options
-      return validJoin(join) && lobby.hasTicket(ticket)
+      return (validJoin(join) && lobby.hasTicket(ticket)) || refused('invite')
     }
     override async onCreate(join: { ticket?: string }) {
+      if (options.maxRooms !== undefined && lobby.roomCount >= options.maxRooms) {
+        refused('room_limit')
+        throw new ServerError(503, 'All arenas are busy. Try again shortly.')
+      }
       if (privateArena) {
         this.privateRules = lobby.claimCreation(join?.ticket, this.roomId)
         if (!this.privateRules) throw new Error('Private room creation requires a valid grant.')
-        await this.setPrivate(true)
       }
       this.arena = options.createWorld?.() ?? publicWorld(undefined, this.privateRules?.frequency)
       this.maxClients = this.privateRules?.capacity ?? options.capacity ?? net.capacity
@@ -138,6 +150,8 @@ export function arenaRoom(
         }),
         this.privateRules,
       )
+      // Register the allocation before the first await so concurrent creations share one room limit.
+      if (privateArena) await this.setPrivate(true)
       this.unsubscribe = progression?.subscribe((account, appearance) => {
         for (const s of this.seats.values())
           if (s.admission?.account === account) {
@@ -235,7 +249,7 @@ export function arenaRoom(
       )
       const period = 1000 / (options.snapshotHz ?? net.snapshotHz)
       this.clock.setInterval(() => {
-        const start = options.onSnapshotBatch ? performance.now() : 0
+        const start = options.onSnapshotBatch || ops ? performance.now() : 0
         const cellRows: CellRowCache = new WeakMap()
         for (const s of this.seats.values()) if (s.ready && s.link) this.sendFrame(s, cellRows)
         this.standingsElapsed += period
@@ -243,7 +257,11 @@ export function arenaRoom(
           this.standingsElapsed = 0
           this.publishStandings()
         }
-        options.onSnapshotBatch?.(performance.now() - start)
+        if (ops || options.onSnapshotBatch) {
+          const duration = performance.now() - start
+          ops?.snapshots.record(duration)
+          options.onSnapshotBatch?.(duration)
+        }
       }, period)
     }
     private sendFrame(seat: Seat, cellRows?: CellRowCache) {
@@ -341,7 +359,9 @@ export function arenaRoom(
           if (failure) s.link?.send('notice', failure)
         }
       }
-      options.onTick?.(performance.now() - start, this.arena)
+      const duration = performance.now() - start
+      ops?.ticks.record(duration)
+      options.onTick?.(duration, this.arena)
     }
     private beginLife(s: Seat) {
       if (!s.admission || privateArena) return
@@ -387,7 +407,10 @@ export function arenaRoom(
       join: { nickname?: string; ticket?: string; credential?: string },
     ) {
       const admission = join.credential ? await progression?.repo.admit(join.credential) : undefined
-      if (join.credential && !admission) throw new Error('Invalid guest credential.')
+      if (join.credential && !admission) {
+        refused('guest_ticket')
+        throw new Error('Invalid guest credential.')
+      }
       const grant = privateArena ? lobby.admit(join.ticket, this.roomId) : undefined
       if (privateArena && !grant) throw new Error('Invalid or expired room admission.')
       const point = this.arena.findSpawn(this.spawnCenter(), net.nearSpawnRange)
@@ -415,6 +438,7 @@ export function arenaRoom(
       }
       if (grant?.host) this.hostId = client.sessionId
       this.seats.set(client.sessionId, s)
+      if (ops) ops.counts.joins++
       if (admission) this.looks.set(player.id, admission.appearance)
       this.beginLife(s)
       this.protect(s)
@@ -456,18 +480,20 @@ export function arenaRoom(
       s.steering = idleInput.steering
       s.inputs.length = 0
       if (!consented) {
+        if (ops) ops.counts.reconnectWindows++
         try {
           const next = await this.allowReconnection(
             client,
             options.graceSeconds ?? net.graceSeconds,
           )
+          if (ops) ops.counts.reconnected++
           s.link = next
           s.view = new InterestView(options.graceSeconds)
           s.ack = s.received
           s.tokens = net.maxInputRate
           return
         } catch {
-          /* Grace expired or the room shut down. */
+          if (ops) ops.counts.expired++
         }
       }
       this.finishLife(s)

@@ -9,6 +9,7 @@ export class ReceiptOutbox {
   private running: Promise<void> | undefined
   private stopped = false
   private recovered = false
+  onRetry?: () => void
   constructor(
     private repo: ProgressRepository,
     private directory: string,
@@ -34,7 +35,9 @@ export class ReceiptOutbox {
   flush(): Promise<void> {
     return (this.running ??= this.drain()
       .catch(() => {
-        console.warn('Progression storage unavailable. Completed lives remain queued for retry.')
+        if (this.onRetry) this.onRetry()
+        else
+          console.warn('Progression storage unavailable. Completed lives remain queued for retry.')
       })
       .finally(() => {
         this.running = undefined

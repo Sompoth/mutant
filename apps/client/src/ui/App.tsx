@@ -11,12 +11,14 @@ import { useObservation } from './useObservation'
 import { Lobby } from './Lobby'
 import type { ArenaEntry } from '../network/lobby'
 import { Sandbox } from './Sandbox'
+import { observePlaytest, trackPlaytest } from '../network/playtest'
 
 const OnlineArena = lazy(() => import('./OnlineArena'))
 export function App() {
   const [playing, setPlaying] = useState<'local' | 'tutorial' | ArenaEntry | null>(null)
   const [settings] = useState(() => new PresentationSettings())
   const prefs = useSyncExternalStore(settings.subscribe, settings.get)
+  useEffect(() => observePlaytest(prefs.sharePlaytest), [prefs.sharePlaytest])
   const [audio] = useState(() => new ArenaAudio(settings))
   const [settingsOpen, showSettings] = useState(false)
   useEffect(() => {
@@ -70,6 +72,7 @@ export function App() {
             settings={settings}
             audio={audio}
             onExit={() => {
+              trackPlaytest('return_lobby')
               const url = new URL(location.href)
               url.searchParams.delete('room')
               history.replaceState(null, '', url)

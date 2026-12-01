@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { trackPlaytest } from '../network/playtest'
 import {
   achievements,
   cosmeticSlots,
@@ -58,6 +59,7 @@ export function Collection() {
   }
   useEffect(() => {
     alive.current = true
+    trackPlaytest('shop_visit')
     void update(readProfile)
     return () => {
       alive.current = false

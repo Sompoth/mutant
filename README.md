@@ -123,6 +123,10 @@ To preview a release build without Docker, run `pnpm build`, then `pnpm --filter
 
 Run `pnpm profile:client` to build and measure local play at the three Stage 2 viewport sizes. It prints the active graphics adapter, renderer FPS and browser frame intervals. The command uses full Chromium from the Playwright browser install. `--low` selects the Low preset. `--software` selects the headless shell used by the browser suite.
 
+## Public playtest deployment
+
+The production stack serves the client and secure WebSockets through Caddy, with PostgreSQL and the game server on private Docker networks. Build the Linux images on the workstation with `.\deploy\build-release.ps1`. The runbook covers the Hetzner CPX21 configuration, migrations, health and readiness, first-party measurements, backups, recovery and rollback. [Deployment runbook](docs/deployment.md) · [POC release report](POC_RELEASE_REPORT.md)
+
 ## Workspace
 
 | Path                                         | Owns                                                                                          |

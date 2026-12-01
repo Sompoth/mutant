@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { PostgresProgress } from './progression/postgres.js'
 import { connectDatabase } from './progression/schema.js'
 import { ProgressionService } from './progression/service.js'
-import { HEALTH_PATH } from '@mutant-io/shared'
+import { Operations } from './operations.js'
 import { readServerConfig, readArenaOptions } from './config.js'
 import { createGameServer } from './server.js'
 
@@ -26,10 +26,15 @@ const progression = new ProgressionService(
   resolve(process.env.RECEIPT_DIR || '.receipts'),
   process.env.COOKIE_SECURE === 'true',
 )
-// The arena remains playable if PostgreSQL is restarting. The next account request retries migrations.
-void repository.ready().catch(() => console.warn('Progress storage unavailable at startup.'))
+const operations = new Operations(sql, () => repository.ready())
+progression.outbox.onRetry = () => {
+  if (++operations.counts.receiptRetries === 1 || operations.counts.receiptRetries % 20 === 0)
+    operations.log('receipt_retry', { attempts: operations.counts.receiptRetries })
+}
+void repository.ready().catch(() => operations.log('storage_unavailable'))
 const { multiplayer } = createGameServer({
   handleSignals: true,
+  operations,
   progression,
   arena: readArenaOptions(
     process.env,
@@ -37,13 +42,13 @@ const { multiplayer } = createGameServer({
   ),
 })
 multiplayer.onShutdown(async () => {
+  operations.log('shutdown')
   await progression.outbox.close()
   await sql.end()
 })
 try {
   await multiplayer.listen(port, host)
-  const address = host.includes(':') ? `[${host}]` : host
-  console.info(`MUTANT.IO server listening at http://${address}:${port}${HEALTH_PATH}`)
+  operations.log('listening', { port })
 } catch (error) {
   await multiplayer.gracefullyShutdown(false)
   throw error

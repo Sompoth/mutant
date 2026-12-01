@@ -21,6 +21,9 @@ export function readArenaOptions(
     throw new Error('BOT_DIFFICULTY must be easy, normal or hard.')
   return {
     capacity: setting('ROOM_CAPACITY', networkConfig.capacity, 100),
+    ...(env.MAX_ACTIVE_ROOMS !== undefined
+      ? { maxRooms: setting('MAX_ACTIVE_ROOMS', 2, 128) }
+      : {}),
     populationTarget: setting('ROOM_POPULATION_TARGET', botConfig.targetPopulation, 100, 0),
     botDifficulty: difficulty as BotDifficulty,
     eventTools: development && env.NODE_ENV !== 'production',

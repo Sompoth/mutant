@@ -1,0 +1,77 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+				headers delete
+				resp_headers delete
+			}
+		}
+	}
+}
+
+http://:2018 {
+	bind 127.0.0.1
+	respond /edge-health 200
+}
+
+(issuer) {
+	tls {
+		issuer {$CERT_ISSUER:acme}
+	}
+}
+
+http://{$WWW_DOMAIN} {
+	redir {$PUBLIC_ORIGIN}{uri} permanent
+}
+
+{$WWW_DOMAIN} {
+	import issuer
+	redir {$PUBLIC_ORIGIN}{uri} permanent
+}
+
+{$PUBLIC_DOMAIN} {
+	import issuer
+	encode zstd gzip
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		Strict-Transport-Security "max-age=31536000"
+	}
+	@private path /ops /ops/* /arena-net/ops /arena-net/ops/*
+	handle @private {
+		respond 404
+	}
+	handle_path /arena-net/* {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy server:2567 {
+			header_up X-Mutant-Client-IP {http.request.remote.host}
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 10s
+			}
+		}
+	}
+	@probes path /health /ready
+	handle @probes {
+		reverse_proxy server:2567
+	}
+	handle {
+		root * /srv
+		@fingerprinted path /assets/*
+		header @fingerprinted Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+}

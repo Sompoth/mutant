@@ -6,7 +6,14 @@ import { LocalSession } from './local-session'
 
 describe('client presentation', () => {
   it('accepts valid preferences and recovers from corrupt or old storage', () => {
-    const guest = { nickname: '', controls: 'pointer', contrast: false, muteSignals: false }
+    const guest = {
+      nickname: '',
+      controls: 'pointer',
+      contrast: false,
+      muteSignals: false,
+      sharePlaytest: false,
+    }
+    expect(parsePreferences({ sharePlaytest: true }).sharePlaytest).toBe(true)
     expect(parsePreferences(null)).toEqual({
       ...guest,
       quality: 'high',

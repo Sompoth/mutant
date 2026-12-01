@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { createHash, X509Certificate } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { connect } from 'node:tls'
+import { chromium, expect, type Page } from '@playwright/test'
+import { arenaConfig, sandboxConfig } from '@mutant-io/game-config'
+
+const origin = new URL(process.env.PLAYTEST_BASE_URL || 'https://localhost:18443')
+assert.equal(origin.protocol, 'https:')
+const output = join('.tools', 'stage10', origin.hostname)
+await mkdir(output, { recursive: true })
+const args: string[] = []
+// Trust the single rehearsal leaf only after Node validates its hostname and the supplied test CA.
+if (origin.hostname === 'localhost') {
+  const leaf = await new Promise<Buffer>((resolve, reject) => {
+    const socket = connect(
+      { host: origin.hostname, port: Number(origin.port), servername: origin.hostname },
+      () => {
+        const cert = socket.getPeerCertificate()
+        socket.end()
+        resolve(cert.raw)
+      },
+    )
+    socket.once('error', reject)
+  })
+  const key = new X509Certificate(leaf).publicKey.export({ type: 'spki', format: 'der' })
+  args.push(
+    '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(key).digest('base64'),
+  )
+}
+const browser = await chromium.launch({ args })
+const desktop = await browser.newContext({ viewport: { width: 1366, height: 768 } })
+const mobile = await browser.newContext({
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+  deviceScaleFactor: 2,
+})
+const a = await desktop.newPage(),
+  b = await mobile.newPage()
+const errors: string[] = [],
+  sockets: string[] = []
+for (const page of [a, b]) {
+  page.on('pageerror', (err) => errors.push(err.name + ': ' + err.message))
+  page.on('websocket', (ws) => sockets.push(new URL(ws.url()).protocol))
+}
+async function shot(page: Page, name: string) {
+  assert.equal(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth === innerWidth &&
+        document.documentElement.scrollHeight === innerHeight,
+    ),
+    true,
+  )
+  await page.screenshot({ path: join(output, name + '.png') })
+}
+try {
+  for (const [page, label] of [
+    [a, 'desktop'],
+    [b, 'mobile'],
+  ] as const) {
+    await page.goto(origin.origin + '/?playtest=internal')
+    await expect(page.getByText('Engine ready', { exact: true })).toBeVisible()
+    await shot(page, label + '-lobby')
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByLabel('Share anonymous playtest activity').check()
+    await page.getByRole('button', { name: 'Close settings' }).click()
+  }
+  await a.getByLabel('Guest name').fill('Release host')
+  await a.getByRole('button', { name: 'Create private room' }).click()
+  await a.getByLabel('AI opponents').uncheck()
+  await a.getByLabel('Human capacity').fill('2')
+  await a.getByLabel('Password (optional)').fill('field-check')
+  await a.getByRole('button', { name: 'Create arena' }).click()
+  await a.getByRole('button', { name: 'Room & invite' }).click()
+  const invite = await a.getByLabel('Invitation link').inputValue()
+  assert.equal(new URL(invite).origin, origin.origin)
+  await a.getByRole('button', { name: 'Close dialog' }).click()
+  await b.goto(invite)
+  const joinDialog = b.getByRole('dialog', { name: 'Join room' })
+  await joinDialog.getByLabel('Guest name').fill('Release guest')
+  await joinDialog.getByLabel('Room password').fill('incorrect')
+  await joinDialog.getByRole('button', { name: 'Join arena' }).click()
+  await expect(joinDialog.getByRole('alert')).toContainText('Incorrect room password')
+  await joinDialog.getByLabel('Room password').fill('field-check')
+  await joinDialog.getByRole('button', { name: 'Join arena' }).click()
+  await expect(a.getByLabel('Connected players')).toHaveText('2')
+  await expect(b.getByLabel('Connected players')).toHaveText('2')
+  await expect(b.getByLabel('Room ID')).toHaveText((await a.getByLabel('Room ID').textContent())!)
+  for (const [page, label] of [
+    [a, 'desktop'],
+    [b, 'mobile'],
+  ] as const) {
+    await expect(page.getByLabel('Playable online specimen arena')).toBeVisible()
+    await expect(page.getByText('AI diagnostics', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('Event tools', { exact: true })).toHaveCount(0)
+    await shot(page, label + '-online')
+  }
+  await a.getByRole('button', { name: 'Split cell' }).click()
+  await expect(a.getByLabel('Owned cells')).toHaveText('2')
+  for (const page of [a, b]) await page.getByRole('button', { name: 'Leave arena' }).click()
+  for (const [page, label] of [
+    [a, 'desktop'],
+    [b, 'mobile'],
+  ] as const) {
+    await page.getByRole('button', { name: 'Play sandbox' }).click()
+    await expect(page.getByLabel('Playable local specimen arena')).toBeVisible()
+    await expect(page.getByText('Lab tools', { exact: true })).toHaveCount(0)
+    // Align with the seeded starting predator using the normal HUD coordinates on either viewport.
+    const targetY = arenaConfig.size / 2 + sandboxConfig.threatOffsetY
+    const worldY = page.getByLabel('World Y')
+    for (let i = 0; i < 12; i++) {
+      const error = targetY - Number(await worldY.textContent())
+      if (Math.abs(error) < 12) break
+      const key = error > 0 ? 'ArrowDown' : 'ArrowUp'
+      await page.keyboard.down(key)
+      await page.waitForTimeout(Math.max(35, Math.min(180, Math.abs(error) * 3)))
+      await page.keyboard.up(key)
+      await page.waitForTimeout(650)
+    }
+    expect(Math.abs(targetY - Number(await worldY.textContent()))).toBeLessThan(18)
+    await page.keyboard.down('ArrowLeft')
+    const death = page.getByRole('dialog', { name: 'Specimen absorbed' })
+    try {
+      await expect(death).toBeVisible({ timeout: 9000 })
+    } finally {
+      await page.keyboard.up('ArrowLeft')
+    }
+    await shot(page, label + '-death')
+    await death.getByRole('button', { name: 'Play again' }).click()
+    await expect(page.getByLabel('Owned cells')).toHaveText('1')
+  }
+  assert.ok(sockets.length >= 2 && sockets.every((s) => s === 'wss:'))
+  assert.deepEqual(errors, [])
+  console.info(
+    JSON.stringify({
+      origin: origin.origin,
+      chromium: browser.version(),
+      independentBrowserContexts: 2,
+      secureSockets: sockets.length,
+      privateInvite: true,
+      wrongPasswordRejected: true,
+      split: true,
+      deathAndRespawn: true,
+      screenshots: output,
+      pageErrors: errors.length,
+    }),
+  )
+} finally {
+  await browser.close()
+}

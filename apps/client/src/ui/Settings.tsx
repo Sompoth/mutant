@@ -3,6 +3,7 @@ import type { ArenaAudio } from '../audio/arena-audio'
 import type { MotionMode, PresentationSettings, Quality } from '../game/preferences'
 import { counterToolIds, counterTools } from '@mutant-io/game-config'
 import { Icon } from './Icons'
+import { privacySignal } from '../network/playtest'
 
 export function Settings({
   settings,
@@ -112,6 +113,19 @@ export function Settings({
           </p>
         ))}
       </details>
+      <fieldset>
+        <legend>Playtest privacy</legend>
+        <label>
+          Share anonymous playtest activity
+          <input
+            type="checkbox"
+            checked={prefs.sharePlaytest && !privacySignal()}
+            disabled={privacySignal()}
+            onChange={(e) => settings.set({ sharePlaytest: e.target.checked })}
+          />
+        </label>
+        {privacySignal() && <p>Your browser privacy signal is active.</p>}
+      </fieldset>
       <fieldset>
         <legend>Sound</legend>
         {(['music', 'effects'] as const).map((key) => (

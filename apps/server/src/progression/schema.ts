@@ -1,12 +1,13 @@
+import { readFileSync } from 'node:fs'
 import postgres, { type Sql } from 'postgres'
 import { cosmeticCatalog } from '@mutant-io/game-config'
 
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
-export function connectDatabase(
-  url = process.env.DATABASE_URL || localDatabase,
-  schema = 'public',
-) {
-  return postgres(url, {
+export function connectDatabase(url?: string, schema = 'public') {
+  const connection = new URL(url || process.env.DATABASE_URL || localDatabase)
+  if (!url && process.env.DATABASE_PASSWORD_FILE)
+    connection.password = readFileSync(process.env.DATABASE_PASSWORD_FILE, 'utf8').trim()
+  return postgres(connection.href, {
     max: 6,
     connect_timeout: 3,
     idle_timeout: 20,
@@ -68,13 +69,24 @@ export async function migrate(sql: Sql) {
   await sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(64926081)`
     await tx`create table if not exists schema_versions (version integer primary key, applied_at timestamptz not null default now())`
-    if ((await tx`select 1 from schema_versions where version=1`).length) return
-    await tx.unsafe(initial)
-    for (const item of cosmeticCatalog) {
-      await tx`insert into cosmetic_catalog(id,slot,rarity,price,currency) values
+    const versions = await tx<{ version: number }[]>`select version from schema_versions`
+    if (!versions.some((row) => row.version === 1)) {
+      await tx.unsafe(initial)
+      for (const item of cosmeticCatalog) {
+        await tx`insert into cosmetic_catalog(id,slot,rarity,price,currency) values
         (${item.id},${item.slot},${item.rarity},${item.price},'coins')`
+      }
+      await tx`insert into schema_versions(version) values (1)`
     }
-    await tx`insert into schema_versions(version) values (1)`
+    if (!versions.some((row) => row.version === 2)) {
+      await tx`create table playtest_visits (
+        id uuid primary key, day date not null default (now() at time zone 'UTC')::date,
+        cohort text not null check (cohort in ('public','internal')),
+        seen integer not null, seconds integer not null
+      )`
+      await tx`create index playtest_day on playtest_visits(day)`
+      await tx`insert into schema_versions(version) values (2)`
+    }
   })
 }
 export async function reconcile(sql: Sql) {

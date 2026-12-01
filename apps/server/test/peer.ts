@@ -8,6 +8,7 @@ import {
   ARENA_ROOM,
   type ArenaSnapshot,
   type RoomStandings,
+  type PrivateRoomInfo,
 } from '@mutant-io/shared'
 import { type ArenaEvent, type Entity, type PlayerInput } from '@mutant-io/simulation'
 
@@ -23,7 +24,11 @@ export class ArenaPeer {
   frames = 0
   private readonly visibleOwners = new Set<number>()
   private seq = 0
-  private constructor(readonly room: Room) {
+  privateInfo: PrivateRoomInfo | undefined
+  constructor(readonly room: Room) {
+    room.onMessage('room-info', (value: PrivateRoomInfo) => {
+      this.privateInfo = value
+    })
     room.onMessage('frame', (wire: ArenaWireFrame) => {
       if (wire.v !== ARENA_PROTOCOL) return
       const frame = decodeArenaFrame(wire)

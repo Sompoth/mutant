@@ -1,4 +1,5 @@
 import type { GuestProfile } from '@mutant-io/shared'
+import { trackPlaytest } from './playtest'
 
 export class GuestError extends Error {
   constructor(
@@ -48,6 +49,9 @@ export async function arenaCredential() {
   await session()
   return (await request<{ ticket: string }>('ticket', {})).ticket
 }
-export const accountAction = (action: string, data: Record<string, string> = {}) =>
-  request<GuestProfile>(action, data)
+export async function accountAction(action: string, data: Record<string, string> = {}) {
+  const result = await request<GuestProfile>(action, data)
+  if (action === 'buy') trackPlaytest('coin_purchase')
+  return result
+}
 export const logoutGuest = () => request('logout', {})

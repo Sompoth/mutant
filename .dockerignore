@@ -12,3 +12,7 @@ docs
 **/.env.*
 **/.pnpm-store
 **/*.log
+**/secrets
+**/backups
+**/*.dump
+**/*.tar.gz

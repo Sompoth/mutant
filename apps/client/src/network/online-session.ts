@@ -17,11 +17,13 @@ import { GameSession } from '../game/session'
 import type { ArenaEntry } from './lobby'
 import { arenaCredential } from './account'
 import { ArenaReplica } from './replica'
+import { trackPlaytest } from './playtest'
 
 export class OnlineSession extends GameSession {
   private room: Room | undefined
   private generation = 0
   private connecting = false
+  private observedDeath = false
   private debugOpen = false
   private graceSeconds: number = net.graceSeconds
   private pingAt = 0
@@ -86,11 +88,13 @@ export class OnlineSession extends GameSession {
       if (this.generation === generation) {
         const message = error instanceof Error ? error.message : ''
         this.lost(
-          /full|locked/i.test(message)
-            ? 'This room is full. Choose another room.'
-            : /expired|not found|not defined|auth failed/i.test(message)
-              ? 'Room or admission expired. Reopen the invitation or choose a room.'
-              : 'The arena could not be reached. Check your connection and retry.',
+          /arenas are busy/i.test(message)
+            ? 'All arenas are busy. Try again shortly.'
+            : /full|locked/i.test(message)
+              ? 'This room is full. Choose another room.'
+              : /expired|not found|not defined|auth failed/i.test(message)
+                ? 'Room or admission expired. Reopen the invitation or choose a room.'
+                : 'The arena could not be reached. Check your connection and retry.',
         )
       }
     } finally {
@@ -124,6 +128,16 @@ export class OnlineSession extends GameSession {
       if (wire.v !== ARENA_PROTOCOL) return
       const frame = decodeArenaFrame(wire)
       if (this.room !== room || !this.replica.apply(frame)) return
+      if (frame.baseline) trackPlaytest('join')
+      if (frame.self.foodEaten) trackPlaytest('first_food')
+      if (frame.self.species) trackPlaytest('first_evolution')
+      if (frame.self.diedAt !== null) {
+        this.observedDeath = true
+        trackPlaytest('death')
+      } else if (this.observedDeath) {
+        this.observedDeath = false
+        trackPlaytest('respawn')
+      }
       this.network!.signals = (this.network!.signals ?? []).filter(
         (s) =>
           s.until > frame.tick &&
@@ -158,7 +172,10 @@ export class OnlineSession extends GameSession {
       if (frame.self.diedAt !== null && this.getSnapshot().alive) this.stop()
       this.network!.state = 'live'
       this.network!.detail = ''
-      for (const e of frame.events) this.dispatch(e)
+      for (const e of frame.events) {
+        if (e.owner === frame.self.id && e.kind === 'split') trackPlaytest('first_split')
+        this.dispatch(e)
+      }
       if (frame.baseline || this.getSnapshot().alive !== (frame.self.diedAt === null))
         this.publish()
     })

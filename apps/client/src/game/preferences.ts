@@ -5,6 +5,7 @@ export interface Preferences {
   controls: 'pointer' | 'wasd'
   contrast: boolean
   muteSignals: boolean
+  sharePlaytest: boolean
   quality: Quality
   motion: MotionMode
   music: number
@@ -20,6 +21,7 @@ const defaults: Preferences = {
   controls: 'pointer',
   contrast: false,
   muteSignals: false,
+  sharePlaytest: false,
 }
 export const graphicsPresets = {
   low: { dpr: 1, motes: 0, particles: 12, trails: false, deform: false },
@@ -39,6 +41,7 @@ export function parsePreferences(raw: unknown): Preferences {
     controls: value.controls === 'wasd' ? 'wasd' : 'pointer',
     contrast: value.contrast === true,
     muteSignals: value.muteSignals === true,
+    sharePlaytest: value.sharePlaytest === true,
     quality:
       value.quality === 'low' || value.quality === 'medium' || value.quality === 'high'
         ? value.quality

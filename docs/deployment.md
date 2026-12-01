@@ -1,0 +1,103 @@
+# Deploy the public playtest
+
+The production stack runs one Node process, PostgreSQL 16 and Caddy on `mutant-poc-01`. Caddy serves the built client and proxies `/arena-net/*` over the private game network. The browser obtains its WebSocket URL from the page origin. Public traffic enters on TCP 80 and 443. PostgreSQL and Node have no published ports. Caddy and PostgreSQL have separate networks. The existing local development Compose file continues to serve local development.
+
+## Build and transfer a release
+
+From the Windows checkout, run the following after the release source is committed. The build script exports tracked files at the chosen commit, builds Linux AMD64 images, embeds the revision as an OCI label and writes a checksummed bundle under `.tools/releases/<commit>`. Build on the workstation to preserve VM memory.
+
+```powershell
+.\deploy\build-release.ps1 -Revision HEAD
+$revision = git rev-parse HEAD
+$bundle = Join-Path (Get-Location) ".tools/releases/$revision"
+```
+
+After the owner approves public deployment, transfer the complete release. A directory named for the source commit lets previously loaded images and their matching Compose definitions coexist.
+
+```powershell
+ssh mutant-server "mkdir -p /opt/mutant-io/releases"
+scp -r "$bundle" mutant-server:/opt/mutant-io/releases/
+```
+
+## First activation
+
+Connect as `deploy` and substitute the tested 40-character revision for `REVISION`. The environment file specifies the canonical origin, its secondary hostname, port bindings, issuer, region, room limits and path to the database password. Set `CERT_ISSUER=acme` for public issuance. Node runs in production mode with secure cookies. Guest sessions use randomly generated keys stored as digests in PostgreSQL. The private-room password key lasts for the game process lifetime. WebSocket clients use `wss://playmutant.io/arena-net`. Access to operational metrics is through the SSH account. The server emits JSON operational events and Docker rotates logs at three 8 MiB files per service.
+
+```sh
+cd /opt/mutant-io
+umask 077
+install -d -m 700 secrets
+test -s secrets/db-password || (set -C && openssl rand -hex 32 > secrets/db-password)
+chmod 444 secrets/db-password
+test -f production.env || cp "releases/$REVISION/production.env.example" production.env
+sh "releases/$REVISION/activate.sh"
+```
+
+The enclosing secrets directory is private to `deploy`. The read-only secret file is mounted in the two containers that use it. The activation script verifies checksums and image labels, waits for PostgreSQL, runs migrations under the database advisory lock, and starts the healthy application. A failed check stops activation. It records `current-release` only after the stack is healthy. Migrations 1–2 are additive. A new release using a destructive migration needs a tested recovery plan before activation.
+
+Caddy automatically obtains and renews certificates for both names. The certificate and Caddy configuration volumes persist across image replacements. The WWW redirect preserves the path and query. Caddy bounds header reads to 10 seconds and backend dialing to 3 seconds. The 10-second backend response-header timeout applies to the upgrade handshake. Established WebSocket streams have no fixed lifetime. The HTTP keep-alive idle timeout is two minutes. [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https) · [WebSocket proxy behavior](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
+
+## Operate and verify
+
+For subsequent commands on the VM, select the active release.
+
+```sh
+cd /opt/mutant-io
+export RELEASE=$(cat current-release)
+compose() { docker compose -p mutant-io --env-file /opt/mutant-io/production.env -f "/opt/mutant-io/releases/$RELEASE/compose.production.yaml" "$@"; }
+compose ps
+compose logs --tail=50 server edge
+compose exec -T server node -e "fetch('http://127.0.0.1:2567/ops/metrics').then(r=>r.json()).then(console.log)"
+compose exec -T server node apps/server/dist/progression/admin.js reconcile
+docker stats --no-stream $(compose ps -q)
+```
+
+`/health` reports a running HTTP listener. `/ready` checks access to the migrated database and returns 503 during a storage outage. Game rooms can continue while storage recovers. Account writes return a retry message. Uncommitted life receipts queue in a named volume. An application restart ends in-memory matches and private invitations. A guest can reconnect to a dropped socket during the grace period while the same server process is running.
+
+From a separate workstation, use the committed verification commands with the production URL. They create QA guests. The room workload creates a private room and closes every participant at the end. Coordinate the workload and any service restarts before inviting players.
+
+```powershell
+$env:PLAYTEST_BASE_URL = 'https://playmutant.io'
+pnpm exec tsx tests/deployment/online.ts
+pnpm exec tsx tests/deployment/browser.ts
+pnpm exec tsx tests/deployment/room-check.ts 25
+pnpm exec tsx tests/deployment/room-check.ts --events
+```
+
+The Linux host has 3 vCPUs and 3,814 MiB usable RAM. Container memory ceilings are 1,408 MiB for the game, 640 MiB for PostgreSQL and 256 MiB for Caddy. Node has a 768 MiB old-space limit. PostgreSQL uses 96 MiB shared buffers, 2 MiB per work operation and 32 connections. Per-room capacity and the participant target start at 25. Two active rooms share one simulation process. Monitor snapshot and tick times, memory and disconnects during the external playtest before raising these numbers.
+
+## First-party measurement
+
+Players can enable anonymous playtest activity in Settings. Do Not Track and Global Privacy Control take precedence. The browser submits only a random visit ID, cohort, observed-event flags and visible seconds. It omits account credentials. One visit begins at consent or page load and ends on navigation or withdrawal. Reports update each minute of visible time, on a new event, and on visibility changes. Retries union event flags and retain the greatest duration. The server reports a rolling 30-day window and prunes older rows on subsequent intake.
+
+The event denominators are consenting visits within the same cohort. Count `landing` for enrollment, `quick_play` for clicking Quick Play, `join` for a confirmed online baseline, and `first_food`, `first_split` and `first_evolution` for confirmed owner state or events. `death`, `respawn` and `return_lobby` cover online play. `shop_visit` opens the cosmetic collection, and `coin_purchase` requires a confirmed purchase. `returning` means this browser recorded an opted-in online join on an earlier visit. A visit contributes at most once per event. Divide joins by Quick Play visits only for a cohort restricted to the Quick Play journey, since joins also include invitations. Respawn visits divided by death visits measure the replay funnel. Visible seconds divided by visits give average observed visit duration.
+
+The endpoint reports internal and public cohorts separately. Browser automation and links with `?playtest=internal` select the internal cohort. Server bots produce operational load and zero visit events. Headless SDK guests affect operational connection counts. Browser-reported analytics are directional and never award progression. Multi-device identity, revenue and day-specific retention require separate evidence.
+
+## Backups, recovery and rollback
+
+Before replacing a live version, arrange a quiet period. Run `sh "/opt/mutant-io/releases/$RELEASE/backup.sh"`. It stops the game gracefully, writes a custom PostgreSQL dump and pending receipt archive to a private timestamped directory, checks the dump catalog, records checksums, and starts the game again. Copy the backup and password to independent protected storage. Keep the Caddy data volume across routine releases. Treat any off-host copy of its private keys as secrets.
+
+To rehearse recovery, verify `sha256sum -c SHA256SUMS` in the backup directory, restore to a **new** database, and run the ledger comparison before switching anything. A failed restore leaves the live database available.
+
+```sh
+compose exec -T db createdb -U mutant mutant_recovered
+compose exec -T db pg_restore --exit-on-error --no-owner -U mutant -d mutant_recovered < progression.dump
+compose run --rm --no-deps -T -e DATABASE_URL=postgresql://mutant@db:5432/mutant_recovered server node apps/server/dist/progression/admin.js reconcile
+```
+
+For an approved cutover, stop the game. Set `PROGRESSION_DATABASE=mutant_recovered` and `RECEIPTS_VOLUME=mutant-io_receipts_recovered` in `production.env`, using a fresh name for each recovery. From the backup directory, load the matching outbox and start the server.
+
+```sh
+compose stop -t 45 server
+# Set the two recovery variables in production.env before the next command.
+compose run --rm --no-deps -T --entrypoint tar server -xf - -C /app/.receipts < receipts.tar
+compose up -d --wait server edge
+compose exec -T server node apps/server/dist/progression/admin.js reconcile
+```
+
+Retain the displaced database and receipt volume until the restored guest profile and equipment pass verification. The outbox replays committed receipts idempotently.
+
+For an image rollback with compatible schema, run the previous revision's `activate.sh`, then verify readiness and join/reconnect again. A database downgrade needs the matching backup and the recovery procedure. For initial launch, `compose stop edge` withdraws public service while preserving durable data.
+
+If certificate issuance is pending, compare A and AAAA responses at authoritative and recursive resolvers, inspect Caddy's issuance logs and check the existing TCP 80/443 policy. SSH requires an already trusted host key. The application deployment does not manage DNS or the host firewall.

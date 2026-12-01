@@ -17,7 +17,10 @@ export function configuredOrigin(raw: string | undefined) {
 }
 export class ArenaServer extends Server {
   publicOrigin?: string | undefined
+  onReconnectRequest?: () => void
   protected override async handleMatchMakeRequest(req: IncomingMessage, res: ServerResponse) {
+    if (req.method === 'POST' && req.url?.startsWith('/matchmake/reconnect/'))
+      this.onReconnectRequest?.()
     if (!browserOriginAllowed(req.headers, this.publicOrigin)) {
       res.writeHead(403).end()
       return

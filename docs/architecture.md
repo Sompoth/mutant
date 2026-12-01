@@ -72,6 +72,10 @@ docker compose up --build
 
 Open `http://127.0.0.1:8080/` and `http://127.0.0.1:8080/health`. Set `WEB_PORT` to change the published port. Run `docker compose down` to stop the stack. Public hosting will need its own domain and TLS termination.
 
+## Production operations
+
+Caddy serves the compiled frontend, terminates HTTPS and forwards the same-origin game API and WebSocket upgrade to the private Node service. Only Node joins both Docker networks. PostgreSQL owns durable progression and opt-in anonymous playtest aggregates. The server checks database readiness separately from HTTP liveness. Operator metrics are available on server loopback through SSH. Room capacity and the total active-room limit bound allocations on the 4 GB host. [Deployment and measurements](deployment.md)
+
 ## Simulation and durable storage
 
 Local play supplies tick inputs directly to the simulation. Multiplayer rooms translate validated messages into the same input types and publish authoritative outcomes. Balance settings live in `packages/game-config`.

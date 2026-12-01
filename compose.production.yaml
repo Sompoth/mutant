@@ -1,0 +1,112 @@
+name: mutant-io
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: '8m'
+      max-file: '3'
+
+services:
+  db:
+    <<: *runtime
+    image: postgres:16-alpine@sha256:e013e867e712fec275706a6c51c966f0bb0c93cfa8f51000f85a15f9865a28cb
+    command: [postgres, -c, shared_buffers=96MB, -c, work_mem=2MB, -c, max_connections=32]
+    mem_limit: 640m
+    shm_size: 128m
+    environment:
+      POSTGRES_USER: mutant
+      POSTGRES_DB: mutant
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [progression:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, mutant, -d, mutant]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    stop_grace_period: 45s
+
+  server:
+    <<: *runtime
+    image: mutant-io-server:${RELEASE:?Set the immutable release tag}
+    init: true
+    mem_limit: 1408m
+    pids_limit: 160
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=768
+      DATABASE_URL: postgresql://mutant@db:5432/${PROGRESSION_DATABASE:-mutant}
+      DATABASE_PASSWORD_FILE: /run/secrets/db_password
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the HTTPS origin}
+      COOKIE_SECURE: 'true'
+      ARENA_REGION: ${ARENA_REGION:-US East}
+      ROOM_CAPACITY: ${ROOM_CAPACITY:-25}
+      ROOM_POPULATION_TARGET: ${ROOM_POPULATION_TARGET:-25}
+      MAX_ACTIVE_ROOMS: ${MAX_ACTIVE_ROOMS:-2}
+      TRUST_GAME_PROXY: 'true'
+      SNAPSHOT_HZ: '20'
+    secrets: [db_password]
+    volumes: [receipts:/app/.receipts]
+    networks: [game, data]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:2567/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    stop_grace_period: 45s
+
+  edge:
+    <<: *runtime
+    image: mutant-io-edge:${RELEASE:?Set the immutable release tag}
+    mem_limit: 256m
+    pids_limit: 96
+    security_opt: [no-new-privileges:true]
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set the primary hostname}
+      WWW_DOMAIN: ${WWW_DOMAIN:?Set the secondary hostname}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the HTTPS origin}
+      CERT_ISSUER: ${CERT_ISSUER:-acme}
+      GOMEMLIMIT: 160MiB
+    ports:
+      - '${HTTP_BIND:-80}:80/tcp'
+      - '${HTTPS_BIND:-443}:443/tcp'
+    volumes: [certificates:/data, caddy_config:/config]
+    networks: [game]
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:2018/edge-health]
+      interval: 15s
+      start_period: 5s
+      start_interval: 2s
+      timeout: 5s
+      retries: 3
+
+networks:
+  game: {}
+  data:
+    internal: true
+secrets:
+  db_password:
+    file: ${DB_PASSWORD_PATH:?Set an absolute path to the database password file}
+volumes:
+  progression:
+  receipts:
+    name: ${RECEIPTS_VOLUME:-${COMPOSE_PROJECT_NAME}_receipts}
+  certificates:
+  caddy_config:

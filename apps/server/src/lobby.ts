@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { isIP } from 'node:net'
 import {
   lobbyLimits,
   validCode,
@@ -41,7 +42,18 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   }
 }
 export class LobbyDirectory {
+  constructor(
+    private capacity?: number,
+    private trustedProxy = false,
+  ) {}
   private rooms = new Map<string, Listing>()
+  get roomCount() {
+    return this.rooms.size
+  }
+  occupancy() {
+    const { humans, bots } = this.list()
+    return { rooms: this.rooms.size, connectedHumans: humans, livingBots: bots }
+  }
   private grants = new Map<string, Grant>()
   private attempts = new Map<string, { count: number; until: number }>()
   private key = randomBytes(32)
@@ -139,11 +151,21 @@ export class LobbyDirectory {
       let data: unknown
       if (path === '/lobby/rooms' && req.method === 'GET') data = this.list()
       else if (req.method === 'POST') {
-        this.limit(req.socket.remoteAddress ?? 'local')
+        const remote = req.headers['x-mutant-client-ip']
+        this.limit(
+          this.trustedProxy && typeof remote === 'string' && isIP(remote)
+            ? remote
+            : (req.socket.remoteAddress ?? 'local'),
+        )
         const body = await readBody(req)
         if (path === '/lobby/rooms') {
           if (!validPrivateSettings(body))
             throw new LobbyError(400, 'Check the room name, capacity and settings.')
+          if (this.capacity && body.capacity > this.capacity)
+            throw new LobbyError(
+              400,
+              'This host supports at most ' + this.capacity + ' guests per room.',
+            )
           data = this.prepare(body)
         } else {
           const code = path?.split('/')[3] ?? ''
