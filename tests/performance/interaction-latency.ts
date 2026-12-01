@@ -5,10 +5,12 @@
  * The probe uses only APIs present before and after interaction prediction, so the same script
  * can profile an older build for comparison.
  *
- *   pnpm profile:interactions [rtt ...] [--netem]
+ *   pnpm profile:interactions [rtt ...] [--netem] [--baseline]
  */
 import assert from 'node:assert/strict'
+import { arenaConfig } from '@mutant-io/game-config'
 import { mkdir, writeFile } from 'node:fs/promises'
+import type { Socket } from 'node:net'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, expect, type Page } from '@playwright/test'
 import { Arena, type Cell, type Entity, type Player } from '@mutant-io/simulation'
@@ -26,6 +28,9 @@ interface Frame {
   food: number
   ownPellets: number
   previewPellets: number
+  pelletTravel?: number
+  pushed?: number
+  rawPush?: number
   abilityActive: boolean
   confirmed: number | null
   watchTouch: boolean | null
@@ -35,6 +40,15 @@ interface Probe {
   frames: Frame[]
   events: { t: number; kind: string }[]
   watch: { id: number; kind: 'food' | 'hazard'; x: number; y: number; radius: number } | null
+  trajectory?: {
+    owner: number
+    x: number
+    y: number
+    dx: number
+    dy: number
+    skip: number[]
+    hazard?: number
+  }
   marks: Record<string, number>
 }
 interface BrowserSession {
@@ -46,6 +60,7 @@ interface BrowserSession {
   displayCells(): Iterable<Cell>
   previewCells(): readonly Entity[]
   visualBody?(e: Entity): Entity
+  hiddenPellet?(id: number): boolean
   positionOf(e: Entity, alpha: number): { x: number; y: number }
   replica?: { interactions?: { stats: { confirmed: number } } }
 }
@@ -99,7 +114,29 @@ async function installProbe(tab: Page) {
             : d <= c.radius + watch.radius
         })
       }
+      const trace = probe.trajectory
+      const trajectory: Pick<Frame, 'pelletTravel' | 'pushed' | 'rawPush'> = {}
+      if (trace) {
+        const pellet = [...this.previewCells(), ...arena.pellets].find(
+          (e) =>
+            e.kind === 'pellet' &&
+            e.owner === trace.owner &&
+            !trace.skip.includes(e.id) &&
+            !this.hiddenPellet?.(e.id),
+        )
+        if (pellet) {
+          const p = this.positionOf(pellet, this.clock.alpha)
+          trajectory.pelletTravel = (p.x - trace.x) * trace.dx + (p.y - trace.y) * trace.dy
+        }
+        const hazard = trace.hazard === undefined ? undefined : arena.entities.get(trace.hazard)
+        if (hazard) {
+          const p = this.positionOf(hazard, this.clock.alpha)
+          trajectory.pushed = (p.x - trace.x) * trace.dx + (p.y - trace.y) * trace.dy
+          trajectory.rawPush = (hazard.x - trace.x) * trace.dx + (hazard.y - trace.y) * trace.dy
+        }
+      }
       probe.frames.push({
+        ...trajectory,
         t: performance.now(),
         drawn: [...this.displayCells()].length,
         cells: player.cells.size,
@@ -119,6 +156,7 @@ const after = (frames: Frame[], t: number, test: (f: Frame) => boolean) =>
   frames.find((f) => f.t >= t && test(f))?.t
 
 const kernel = process.argv.includes('--netem')
+const baseline = process.argv.includes('--baseline')
 const matrix = process.argv
   .slice(2)
   .filter((arg) => !arg.startsWith('--'))
@@ -143,6 +181,11 @@ try {
       handleSignals: false,
       arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
     })
+    const connections = new Set<Socket>()
+    game.httpServer.on('connection', (socket) => {
+      connections.add(socket)
+      socket.once('close', () => connections.delete(socket))
+    })
     await game.multiplayer.listen(0, '127.0.0.1')
     const address = game.httpServer.address()
     assert(address && typeof address !== 'string')
@@ -154,7 +197,11 @@ try {
     try {
       const [a, b] = (await Promise.all(contexts.map((c) => c.newPage()))) as [Page, Page]
       const errors: string[] = []
-      for (const page of [a, b]) page.on('pageerror', (e) => errors.push(e.message))
+      for (const page of [a, b])
+        page.on('pageerror', (e) => {
+          if (!errors.includes(e.message)) console.error(e.stack)
+          errors.push(e.message)
+        })
       for (const [i, page] of [a, b].entries()) {
         await page.goto(origin)
         await installProbe(page)
@@ -196,7 +243,12 @@ try {
       await watch({ id: food.id, kind: 'food', x: food.x, y: food.y, radius: food.radius })
       await mark('food')
       await a.keyboard.down('ArrowRight')
-      await expect.poll(() => owner.foodEaten, { timeout: 8000 }).toBe(1)
+      await expect
+        .poll(() => owner.foodEaten, {
+          message: 'Host collects food on the approach',
+          timeout: 8000,
+        })
+        .toBe(1)
       await a.keyboard.up('ArrowRight')
       await settle()
       let p = await probe()
@@ -236,10 +288,31 @@ try {
       world.setPlayerMass(owner.id, 180)
       await settle()
 
+      const traceBoth = async (x: number, y: number, hazard?: number) => {
+        const t: Probe['trajectory'] = {
+          owner: owner.id,
+          x,
+          y,
+          dx: owner.aim.x,
+          dy: owner.aim.y,
+          skip: [...world.pellets].map((body) => body.id),
+          ...(hazard === undefined ? {} : { hazard }),
+        }
+        await Promise.all(
+          [a, b].map((page) =>
+            page.evaluate((trace) => {
+              window.interactionProbe.trajectory = trace
+            }, t),
+          ),
+        )
+      }
       // Ejection: key press → projectile drawn, and → host pellet arrives.
+      await traceBoth(lead().x, lead().y)
       await mark('eject')
       await a.keyboard.press('KeyW')
-      await expect.poll(() => world.pellets.size, { timeout: 8000 }).toBe(1)
+      await expect
+        .poll(() => world.pellets.size, { message: 'Host accepts free ejection', timeout: 8000 })
+        .toBe(1)
       await settle()
       p = await probe()
       const ejectShown = after(
@@ -278,6 +351,67 @@ try {
           : after(p.frames, p.marks.tool!, (f) => (f.confirmed ?? 0) > toolConfirmedBefore)
       assert(toolShown && toolHost, 'tool timings')
 
+      const maxReverse = (frames: Frame[]) => {
+        const travel = frames.flatMap((f) => (f.pelletTravel === undefined ? [] : [f.pelletTravel]))
+        assert(travel.length > 5, 'free pellet rendered through its flight')
+        return Math.max(0, ...travel.slice(1).map((v, i) => travel[i]! - v))
+      }
+      const ownerReverse = maxReverse(p.frames)
+      const observerReverse = maxReverse((await b.evaluate(() => window.interactionProbe)).frames)
+      if (!baseline) assert(ownerReverse < 1, 'free local pellet reversed by ' + ownerReverse)
+      place(lead(), 3500, 3800)
+      place([...other.cells][0]!, 3500, 4350)
+      const target = world.addHazard({
+        x: lead().x + owner.aim.x * 185,
+        y: lead().y + owner.aim.y * 185,
+      })
+      const start = { x: target.x, y: target.y },
+        aim = { ...owner.aim }
+      await settle()
+      await traceBoth(start.x, start.y, target.id)
+      await expect
+        .poll(async () =>
+          Promise.all(
+            [a, b].map((page) =>
+              page.evaluate(() => window.interactionProbe.frames.at(-1)?.rawPush),
+            ),
+          ),
+        )
+        .toEqual([0, 0])
+      await mark('push')
+      await a.keyboard.press('KeyW')
+      await expect
+        .poll(() => target.mass, { timeout: 8000 })
+        .toBe(arenaConfig.hazardMass + arenaConfig.ejectMass)
+      await expect.poll(() => Math.hypot(target.vx, target.vy), { timeout: 10000 }).toBe(0)
+      const distance = (target.x - start.x) * aim.x + (target.y - start.y) * aim.y
+      await expect
+        .poll(
+          async () => {
+            const positions = await Promise.all(
+              [a, b].map((page) =>
+                page.evaluate(() => window.interactionProbe.frames.at(-1)?.pushed),
+              ),
+            )
+            return Math.max(...positions.map((value) => Math.abs((value ?? 0) - distance)))
+          },
+          { timeout: 5000 },
+        )
+        .toBeLessThan(1)
+      const pushed = await probe()
+      const pushFrames = pushed.frames.filter(
+        (f) => f.t >= pushed.marks.push! && f.pushed !== undefined,
+      )
+      const pushShown = pushFrames.find((f) => f.pushed! > 1),
+        pushHost = pushFrames.find((f) => f.rawPush! > 1)
+      assert(pushShown && pushHost, 'local and authoritative hazard motion')
+      const pushLead = pushHost.t - pushShown.t
+      if (!baseline && rtt >= 250)
+        assert(pushLead > 0, 'local push must precede host position at high RTT')
+      const lastPellet = pushFrames
+        .filter((f) => f.t <= pushShown.t && f.pelletTravel !== undefined)
+        .at(-1)
+      assert(lastPellet, 'pellet approaches hazard on screen')
       const duplicates = {
         feed: p.events.filter((e) => e.kind === 'feed').length,
         fracture: p.events.filter((e) => e.kind === 'fracture').length,
@@ -293,6 +427,11 @@ try {
         foodHostMs: round(foodHost - foodTouch),
         hazardShownMs: round(hazardShown - hazardTouch),
         hazardHostMs: round(hazardHost - hazardTouch),
+        ownerReverseUnits: round(ownerReverse),
+        observerReverseUnits: round(observerReverse),
+        hazardPushLeadMs: round(pushLead),
+        lastPelletToPushMs: round(pushShown.t - lastPellet.t),
+        finalPushUnits: round(distance),
         ejectShownMs: round(ejectShown - p.marks.eject!),
         ejectHostMs: round(ejectHost - p.marks.eject!),
         abilityShownMs: round(abilityShown - p.marks.ability!),
@@ -306,13 +445,14 @@ try {
       console.info(JSON.stringify(row))
     } catch (error) {
       rows.push({ build: label, targetRtt: rtt, error: String(error).slice(0, 320) })
-      console.error('Profile failed', rtt, String(error).slice(0, 320))
+      console.error('Profile failed', rtt, error instanceof Error ? error.stack : error)
       process.exitCode = 1
     } finally {
       await link.setRtt(0)
       await Promise.all(contexts.map((c) => c.close()))
       await site.close()
       await link.close()
+      for (const socket of connections) socket.destroy()
       await game.multiplayer.gracefullyShutdown(false)
     }
   }

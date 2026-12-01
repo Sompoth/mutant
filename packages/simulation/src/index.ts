@@ -22,6 +22,7 @@ export type {
   Steering,
 } from './entities.js'
 export * from './arena.js'
+export * from './ejection.js'
 export * from './absorption.js'
 export * from './evolution.js'
 export { counterToolFailure, toolOrigin, traceDisruptor } from './counter-tools.js'

@@ -372,6 +372,12 @@ export class OnlineSession extends GameSession {
   override previewCells() {
     return this.replica.previewCells()
   }
+  override bodiesIn(left: number, top: number, right: number, bottom: number) {
+    return this.replica.bodiesIn(left, top, right, bottom)
+  }
+  override hiddenPellet(id: number) {
+    return this.replica.hiddenPellet(id)
+  }
   override visualBody(e: Entity) {
     return this.replica.visualBody(e)
   }

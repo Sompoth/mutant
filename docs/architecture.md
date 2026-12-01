@@ -50,6 +50,8 @@ After each fixed step, the local session or server room reads the arena's value-
 
 The PixiJS observation and arena scenes share locally served textures. Each scene owns its GPU resources and releases them on exit. The client culls by camera bounds, reuses nutrient sprites and caps particle counts by preset. Preferences use browser-local storage. Audio starts through a user gesture and separates the effects and music gain controls. [Display and sound settings](../README.md#display-and-sound)
 
+The firing browser advances its ejected pellets and any hazards they push on the shared 30 Hz clock. Each eject receipt supplies the launch tick. The browser can match a projectile to its server ID even if it hit a hazard before the first snapshot. It replays each newer sample to the same flight age, then smooths small position differences. Mass, pickups, hazard replacement and damage still come from the host. Other players see the room's interpolated stream. [Ejection and impact verification](../INTERACTION_PREDICTION_REPORT.md#ejected-pellet-travel-and-hazard-pushes)
+
 ## Transport
 
 The development browser calls `GET /health` on the Vite origin. The dev proxy forwards it to the Node process, normally `127.0.0.1:2567`. HTTP and WebSocket transport share the server listener. Successful health checks use a shared versioned contract.

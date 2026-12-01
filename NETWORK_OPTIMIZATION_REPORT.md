@@ -2,6 +2,8 @@
 
 December 1, 2026. The comparison uses the game from production release `03814ab` (commit `622d735` adds its deployment report) and the protocol 8 candidate. The production host is the existing Hetzner CPX21 in US East.
 
+The follow-up measured ejected pellet travel and hazard impacts with two browsers under packet loss. [Projectile prediction results](INTERACTION_PREDICTION_REPORT.md#ejected-pellet-travel-and-hazard-pushes)
+
 ## Production baseline
 
 The operator measured ICMP RTT of 333–379 ms, averaging 354 ms, with one lost reply in 30. At the time of that measurement the server used 4.94% CPU and 79.3 MiB RAM, the host had 3.0 GiB available, CPU idle was 91–99%, and steal and I/O wait were both zero. These measurements give little reason to attribute the observed delay to VPS capacity.

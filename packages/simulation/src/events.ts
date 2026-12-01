@@ -20,6 +20,8 @@ export interface ArenaEvent extends Point {
   owner: number
   cellId: number
   sourceId?: number
+  /** Launch tick, including shots absorbed before their first snapshot. */
+  ejectedAt?: number
   victimOwner?: number
   disrupted?: 'shield' | 'spikes'
   tool?: import('@mutant-io/game-config').CounterTool

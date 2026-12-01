@@ -36,6 +36,8 @@ export interface Pellet extends Moving {
   kind: 'pellet'
   mass: number
   owner: number
+  /** Inward speed accumulated while inside an active black hole. */
+  pullSpeed?: number
   edibleByOwnerAt: number
   expiresAt: number
 }

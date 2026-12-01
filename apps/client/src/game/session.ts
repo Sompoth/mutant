@@ -386,6 +386,13 @@ export abstract class GameSession {
   previewCells(): readonly Entity[] {
     return []
   }
+  bodiesIn(left: number, top: number, right: number, bottom: number) {
+    return this.world.arena.index.query(left, top, right, bottom)
+  }
+  hiddenPellet(id: number) {
+    void id
+    return false
+  }
   visualBody(e: Entity): Entity {
     return e
   }

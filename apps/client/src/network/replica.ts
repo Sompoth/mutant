@@ -10,12 +10,13 @@ import {
   Arena,
   abilityFailure,
   absorptionVerdict,
-  confine,
+  launchPellet,
   counterToolFailure,
   groupCenter,
   hazardPieces,
-  moveWithinWalls,
   neutralEvolution,
+  stepPellet,
+  stepHazard,
   radiusForMass,
   ticksFor,
   toolOrigin,
@@ -26,7 +27,6 @@ import {
   type Steering,
   type Cell,
   type Entity,
-  type Pellet,
   type Player,
   type Point,
 } from '@mutant-io/simulation'
@@ -37,6 +37,7 @@ import {
   type InputFrame,
   type OwnerState,
 } from '@mutant-io/shared'
+import { EjectionPrediction } from './ejection-prediction.js'
 import { moveGroup, SplitPreview } from './owner-prediction.js'
 import { SnapshotClock } from './snapshot-clock.js'
 import {
@@ -82,7 +83,7 @@ export class ArenaReplica {
   private samples = new Map<number, Sample[]>()
   private offsets = new Map<number, Point>()
   private remoteOffsets = new Map<number, Point>()
-  private handoffs = new Map<number, Point>()
+  private readonly ejections = new EjectionPrediction(this.world.arena)
   readonly clock = new SnapshotClock()
   readonly interactions = new InteractionRegistry()
   correction = 0
@@ -119,14 +120,19 @@ export class ArenaReplica {
   private previewChildren() {
     return this.preview ? [...this.preview.player.cells].filter((c) => c.id < 0) : []
   }
-  private projectiles() {
-    const out: Pellet[] = []
-    for (const p of this.interactions.values()) if (p.projectile) out.push(p.projectile)
-    return out
+  bodiesIn(left: number, top: number, right: number, bottom: number) {
+    const bodies = this.world.arena.index.query(left, top, right, bottom)
+    const displaced = this.ejections.displacedIn(left, top, right, bottom)
+    if (!displaced.length) return bodies
+    for (const body of displaced) if (!this.interactions.claimed(body.id)) bodies.push(body)
+    return bodies.sort((a, b) => a.id - b.id)
+  }
+  hiddenPellet(id: number) {
+    return this.ejections.hidden(id)
   }
   /** Draw-only bodies: predicted descendants and ejected projectiles. */
   previewCells(): Entity[] {
-    return [...this.previewChildren(), ...this.projectiles()]
+    return [...this.previewChildren(), ...this.ejections.previews()]
   }
   /** Predicted pose and provisional radius. Provisional mass never reaches the HUD or physics. */
   visualBody(e: Entity): Entity {
@@ -209,7 +215,10 @@ export class ArenaReplica {
   private track(entry: Omit<PendingInteraction, 'id' | 'createdAt'>) {
     const added = this.interactions.add(entry, this.now())
     if (!added) return undefined
-    if (added.evicted) this.restore(added.evicted)
+    if (added.evicted) {
+      this.restore(added.evicted)
+      if (added.evicted.projectile) this.ejections.reconcile(this.latest)
+    }
     return added.stored
   }
   private emit(
@@ -285,27 +294,14 @@ export class ArenaReplica {
     for (const cell of group.cells) {
       const mass = cell.mass - this.interactions.spentBy(cell.id)
       if (mass < arenaConfig.ejectMass + arenaConfig.ejectMinRemaining) continue
-      const radius = radiusForMass(arenaConfig.ejectMass)
-      const distance =
-        radiusForMass(mass - arenaConfig.ejectMass) + radius + arenaConfig.ejectClearance
-      const x = cell.x + group.aim.x * distance,
-        y = cell.y + group.aim.y * distance
-      const projectile: Pellet = {
-        kind: 'pellet',
-        id: projectileBase - ++this.projectileCount,
-        owner: player.id,
-        x,
-        y,
-        previousX: x,
-        previousY: y,
-        mass: arenaConfig.ejectMass,
-        radius,
-        vx: group.aim.x * arenaConfig.ejectImpulse,
-        vy: group.aim.y * arenaConfig.ejectImpulse,
-        edibleByOwnerAt: tick + ticksFor(arenaConfig.ejectOwnerGrace),
-        expiresAt: tick + ticksFor(arenaConfig.ejectLifetime),
-      }
-      confine(projectile)
+      const projectile = launchPellet(
+        projectileBase - ++this.projectileCount,
+        player.id,
+        tick,
+        cell,
+        radiusForMass(mass - arenaConfig.ejectMass),
+        group.aim,
+      )
       const p = this.track({
         kind: 'eject',
         seq: input.seq,
@@ -317,6 +313,7 @@ export class ArenaReplica {
       })
       if (!p) continue
       ejected = p
+      this.ejections.launch(projectile)
       this.emit('eject', cell, projectile)
     }
     if (ejected) this.overlayAll(ejected)
@@ -364,9 +361,10 @@ export class ArenaReplica {
       const cell = this.preview ? this.preview.byId.get(id) : own.get(id)
       if (!cell || !group.cells.has(cell)) continue
       const r = cell.radius + arenaConfig.hazardRadius
-      for (const target of arena.index.query(cell.x - r, cell.y - r, cell.x + r, cell.y + r)) {
+      for (const target of this.bodiesIn(cell.x - r, cell.y - r, cell.x + r, cell.y + r)) {
         if (this.interactions.claimed(target.id)) continue
         if (target.kind === 'food' || target.kind === 'pellet') {
+          if (target.kind === 'pellet' && this.hiddenPellet(target.id)) continue
           const at = target.kind === 'pellet' ? this.position(target, 1) : target
           if (absorptionVerdict(view, cell, target, at).reason) continue
           const p = this.track({
@@ -382,7 +380,9 @@ export class ArenaReplica {
           arena.index.remove(target)
           this.emit('feed', cell, { id: target.id, x: at.x, y: at.y })
         } else if (target.kind === 'hazard') {
-          const pieces = hazardPieces(group, cell, target, tick)
+          const at = this.ejections.position(target)
+          const hazard = at ? { ...target, ...at } : target
+          const pieces = hazardPieces(group, cell, hazard, tick)
           if (!pieces) continue
           const p = this.track({
             kind: 'fracture',
@@ -390,14 +390,14 @@ export class ArenaReplica {
             tick,
             cellId: cell.id,
             target: target.id,
-            body: { ...target },
+            body: { ...hazard },
             mass: 0,
             deadline: grace,
           })
           if (!p) continue
           arena.index.remove(target)
           this.fracture(p, tick)
-          this.emit(pieces > 1 ? 'fracture' : 'feed', cell, target)
+          this.emit(pieces > 1 ? 'fracture' : 'feed', cell, hazard)
         }
       }
     }
@@ -409,6 +409,7 @@ export class ArenaReplica {
   }
   /** Undo the presentation of a prediction the host did not confirm. */
   private restore(p: PendingInteraction) {
+    if (p.projectile) this.ejections.cancel(p.projectile.id)
     if (p.target === undefined) return
     const body = this.world.arena.entities.get(p.target)
     if (body) this.world.arena.index.update(body)
@@ -430,11 +431,15 @@ export class ArenaReplica {
         this.interactions.oldest('eject', (q) => q.seq <= ack && q.cellId === e.cellId) ??
         this.interactions.oldest('eject', (q) => q.seq <= ack)
       if (!settle(p)) return false
-      const body = e.sourceId === undefined ? undefined : this.world.arena.entities.get(e.sourceId)
-      if (body && p!.projectile) {
-        const at = this.position(body, 1)
-        this.handoffs.set(body.id, { x: p!.projectile.x - at.x, y: p!.projectile.y - at.y })
-      }
+      if (p?.projectile && e.sourceId !== undefined) {
+        const body = this.world.arena.entities.get(e.sourceId)
+        const birth =
+          e.ejectedAt ??
+          (body?.kind === 'pellet'
+            ? body.expiresAt - ticksFor(arenaConfig.ejectLifetime)
+            : this.latest)
+        this.ejections.confirm(p.projectile.id, e.sourceId, birth)
+      } else if (p?.projectile) this.ejections.cancel(p.projectile.id)
       return true
     }
     if (e.kind === 'ability-start')
@@ -464,8 +469,10 @@ export class ArenaReplica {
       this.dispatchable.push(e)
     }
     for (const p of [...this.interactions.values()]) if (frame.ack >= p.deadline) this.reject(p)
-    if (this.world.player.diedAt !== null)
+    if (this.world.player.diedAt !== null) {
+      this.ejections.clear()
       for (const p of this.interactions.clear()) this.restore(p)
+    }
   }
 
   private drop(id: number) {
@@ -476,7 +483,6 @@ export class ArenaReplica {
     arena.entities.delete(id)
     this.samples.delete(id)
     this.remoteOffsets.delete(id)
-    this.handoffs.delete(id)
     this.offsets.delete(id)
     this.authoritative.delete(id)
     if (body.kind === 'cell') {
@@ -484,7 +490,10 @@ export class ArenaReplica {
       p?.cells.delete(body)
       if (p && !p.cells.size && p.id !== this.world.player.id) arena.players.delete(p.id)
     }
-    if (body.kind === 'pellet') arena.pellets.delete(body)
+    if (body.kind === 'pellet') {
+      arena.pellets.delete(body)
+      arena.worldEvents.forget(id)
+    }
     if (body.kind === 'hazard') arena.hazards.delete(body)
     if (body.kind === 'food' && body.eventId === undefined) arena.foodCount--
   }
@@ -548,7 +557,7 @@ export class ArenaReplica {
       arena.players.clear()
       this.history = []
       this.offsets.clear()
-      this.handoffs.clear()
+      this.ejections.clear()
       this.interactions.clear()
       this.predicted = []
       previous.clear()
@@ -568,6 +577,8 @@ export class ArenaReplica {
       const source = arena.entities.get(data.id)
       const remoteBefore = this.latePosition(source)
       const body: Entity = source ? Object.assign(source, data) : { ...data }
+      if (body.kind === 'pellet' && data.kind === 'pellet' && data.pullSpeed === undefined)
+        delete body.pullSpeed
       if (!source) {
         arena.entities.set(body.id, body)
         if (body.kind === 'cell') {
@@ -603,6 +614,7 @@ export class ArenaReplica {
       if (p && p !== self) Object.assign(p, state)
     }
     this.reconcile(frame)
+    this.ejections.reconcile(frame.tick)
     // A stale frame may still carry a claimed body; keep it hidden until settlement.
     for (const p of this.interactions.values()) {
       const body = p.target === undefined ? undefined : arena.entities.get(p.target)
@@ -666,26 +678,19 @@ export class ArenaReplica {
         offset.y *= decay
         if (Math.abs(offset.x) + Math.abs(offset.y) < 0.05) offsets.delete(id)
       }
-    const blend = Math.exp(-ms / net.projectileHandoffMs)
-    for (const [id, offset] of this.handoffs) {
-      offset.x *= blend
-      offset.y *= blend
-      if (Math.abs(offset.x) + Math.abs(offset.y) < 0.05) this.handoffs.delete(id)
-    }
-    const seconds = Math.min(0.25, ms / 1000),
-      drag = Math.exp(-arenaConfig.ejectDrag * seconds)
-    for (const pellet of this.projectiles()) {
-      pellet.previousX = pellet.x
-      pellet.previousY = pellet.y
-      const bounce = moveWithinWalls(pellet, pellet.vx * seconds, pellet.vy * seconds)
-      pellet.vx *= drag * bounce.x
-      pellet.vy *= drag * bounce.y
-    }
+    this.ejections.present(ms)
     const expired = this.now() - net.interactionTimeoutSeconds * 1000
-    for (const p of [...this.interactions.values()]) if (p.createdAt < expired) this.reject(p)
+    for (const p of [...this.interactions.values()])
+      if (p.createdAt < expired) {
+        this.reject(p)
+        if (p.projectile) this.ejections.reconcile(this.latest)
+      }
   }
   position(body: Entity, alpha: number): Point {
-    if (body.kind === 'pellet' && body.id <= projectileBase) return body
+    if (body.kind === 'pellet' || body.kind === 'hazard') {
+      const at = this.ejections.position(body)
+      if (at) return at
+    }
     if (body.kind === 'cell' && body.owner === this.world.player.id) {
       this.lastAlpha = alpha
       const c: Cell = this.preview?.byId.get(body.id) ?? body,
@@ -702,12 +707,8 @@ export class ArenaReplica {
       }
     }
     const base = this.remotePosition(body),
-      offset = this.remoteOffsets.get(body.id),
-      handoff = this.handoffs.get(body.id)
-    return {
-      x: base.x + (offset?.x ?? 0) + (handoff?.x ?? 0),
-      y: base.y + (offset?.y ?? 0) + (handoff?.y ?? 0),
-    }
+      offset = this.remoteOffsets.get(body.id)
+    return { x: base.x + (offset?.x ?? 0), y: base.y + (offset?.y ?? 0) }
   }
   private remotePosition(body: Entity): Point {
     const list = this.samples.get(body.id)
@@ -722,6 +723,28 @@ export class ArenaReplica {
       a = b
     }
     if (body.kind === 'food' && this.latest > a.tick) return a
+    const ahead = Math.min(
+      (net.extrapolationMs * simulationConfig.ticksPerSecond) / 1000,
+      Math.max(0, this.clock.displayTick - a.tick),
+    )
+    if (body.kind === 'pellet' || body.kind === 'hazard') {
+      if (
+        !ahead ||
+        (!body.vx && !body.vy && !(body.kind === 'pellet' && this.world.arena.worldEvents.pulling))
+      )
+        return a
+      const pose = { ...body },
+        turns: Point[] = []
+      for (let step = 0; step < Math.ceil(ahead); step++) {
+        if (pose.kind === 'hazard') stepHazard(pose)
+        else stepPellet(pose, turns, this.world.arena.worldEvents)
+      }
+      const t = ahead - (Math.ceil(ahead) - 1)
+      return {
+        x: pose.previousX + (pose.x - pose.previousX) * t,
+        y: pose.previousY + (pose.y - pose.previousY) * t,
+      }
+    }
     const prev = list.at(-2)
     if (
       !prev ||
@@ -732,12 +755,7 @@ export class ArenaReplica {
         (!('impulseX' in body) || (!body.impulseX && !body.impulseY)))
     )
       return a
-    const t =
-      Math.min(
-        (net.extrapolationMs * simulationConfig.ticksPerSecond) / 1000,
-        Math.max(0, this.clock.displayTick - a.tick),
-      ) /
-      (a.tick - prev.tick)
+    const t = ahead / (a.tick - prev.tick)
     const clamp = (v: number) => Math.max(body.radius, Math.min(arenaConfig.size - body.radius, v))
     return { x: clamp(a.x + (a.x - prev.x) * t), y: clamp(a.y + (a.y - prev.y) * t) }
   }

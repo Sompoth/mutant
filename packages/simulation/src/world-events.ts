@@ -14,6 +14,7 @@ import {
   type Food,
   type Player,
   type Point,
+  type Pellet,
 } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 import { movementSpeed } from './movement.js'
@@ -273,7 +274,7 @@ export class WorldEvents {
   get pulling() {
     return this.state.kind === 'black-hole' && eventRunning(this.state)
   }
-  private pull(body: Disc, maxSpeed: number) {
+  private pull(body: Disc, maxSpeed: number, previousSpeed = this.speeds.get(body.id) ?? 0) {
     const center = this.state.center!,
       hole = rules['black-hole']
     const dx = center.x - body.x,
@@ -285,7 +286,7 @@ export class WorldEvents {
     }
     const speed = Math.min(
       maxSpeed,
-      (this.speeds.get(body.id) ?? 0) + hole.acceleration * (1 - distance / hole.radius) * dt,
+      previousSpeed + hole.acceleration * (1 - distance / hole.radius) * dt,
     )
     const fraction = Math.min(1, (speed * dt) / distance)
     moveWithinWalls(body, dx * fraction, dy * fraction)
@@ -321,8 +322,12 @@ export class WorldEvents {
       arena.massFlow.decayed += loss
     }
   }
-  pullPellet(body: Disc) {
-    if (this.pulling) this.pull(body, rules['black-hole'].maxPullSpeed)
+  pullPellet(body: Pellet) {
+    if (!this.pulling) return
+    this.pull(body, rules['black-hole'].maxPullSpeed, body.pullSpeed ?? 0)
+    const speed = this.speeds.get(body.id)
+    if (speed === undefined) delete body.pullSpeed
+    else body.pullSpeed = speed
   }
   moveFood(arena: Arena) {
     if (!this.pulling) return

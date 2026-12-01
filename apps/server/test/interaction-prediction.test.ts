@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arenaConfig } from '@mutant-io/game-config'
+import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
 import {
   Arena,
   groupCenter,
@@ -18,14 +18,21 @@ const right: PlayerInput = { steering: { mode: 'direction', x: 1, y: 0 } }
  * A host and one predicting client joined by an ordered link that delivers each frame `lag`
  * ticks after it is produced. `host` overrides the input the host receives to model divergence.
  */
-function link(arena: Arena, self: Player, lag = 6) {
+function link(
+  arena: Arena,
+  self: Player,
+  lag = 6,
+  fps: number = simulationConfig.ticksPerSecond,
+  snapshotEvery = 1,
+) {
   const view = new InterestView(),
     replica = new ArenaReplica()
   replica.apply(structuredClone(view.frame(arena, self, 0)))
   const queue: { due: number; frame: ArenaSnapshot }[] = []
   const predicted: ArenaEvent[] = []
   const delivered: ArenaEvent[] = []
-  let seq = 0
+  let seq = 0,
+    nextRender = 1 / fps
   return {
     replica,
     predicted,
@@ -36,12 +43,16 @@ function link(arena: Arena, self: Player, lag = 6) {
       predicted.push(...replica.takePredicted())
       arena.step(new Map([[self.id, { ...host }]]))
       view.collect(arena, self, arena.events)
-      queue.push({ due: arena.tick + lag, frame: structuredClone(view.frame(arena, self, seq)) })
+      if (seq % snapshotEvery === 0)
+        queue.push({ due: arena.tick + lag, frame: structuredClone(view.frame(arena, self, seq)) })
       while (queue.length && queue[0]!.due <= arena.tick) {
         replica.apply(queue.shift()!.frame)
         delivered.push(...replica.dispatchable)
       }
-      replica.present(1000 / 30)
+      while (nextRender <= seq / simulationConfig.ticksPerSecond + 1e-9) {
+        replica.present(1000 / fps)
+        nextRender += 1 / fps
+      }
     },
     drain(ticks = lag + 2) {
       for (let i = 0; i < ticks; i++) this.step()
@@ -119,6 +130,167 @@ describe('predicted ejection', () => {
     expect(c.replica.world.arena.pellets.size).toBe(1)
     expect(ownMass(c.replica)).toBeCloseTo(groupCenter(c.replica.world.player).mass, 8)
     expect(c.replica.interactions.stats).toMatchObject({ confirmed: 1, rejected: 0 })
+  })
+
+  it.each([6, 11, 15])(
+    'keeps a free shot on its flight through a %i-tick acknowledgement delay',
+    (lag) => {
+      const arena = new Arena(4, 0)
+      const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
+      const c = link(arena, self, lag)
+      let previous = 0
+      for (let tick = 0; tick < 165; tick++) {
+        c.step(tick === 0 ? { ...idleInput, eject: true } : idleInput)
+        const pellet =
+          c.replica.previewCells().find((e) => e.kind === 'pellet') ??
+          [...c.replica.world.arena.pellets][0]!
+        const shown = c.replica.position(pellet, 1).x
+        const host = [...arena.pellets][0]!
+        expect(shown).toBeGreaterThanOrEqual(previous - 0.001)
+        expect(shown).toBeCloseTo(host.x, 4)
+        previous = shown
+      }
+    },
+  )
+
+  it('shows a hazard push on contact before the host update arrives', () => {
+    const arena = new Arena(4, 0)
+    const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
+    const hazard = arena.addHazard({ x: 2150, y: 2000 })
+    const c = link(arena, self, 11)
+    for (let tick = 0; tick < 9; tick++)
+      c.step(tick === 0 ? { ...idleInput, eject: true } : idleInput)
+    const raw = c.replica.world.arena.entities.get(hazard.id)!
+    expect(raw.x).toBe(2150)
+    expect(raw.mass).toBe(arenaConfig.hazardMass)
+    expect(c.replica.bodiesIn(hazard.x, hazard.y, hazard.x, hazard.y)).toContain(raw)
+    expect(c.replica.position(raw, 1).x).toBeCloseTo(hazard.x, 4)
+    expect(c.replica.previewCells().filter((p) => p.kind === 'pellet')).toHaveLength(0)
+    for (let tick = 0; tick < 180; tick++) {
+      c.step()
+      expect(c.replica.position(raw, 1).x).toBeCloseTo(hazard.x, 4)
+    }
+    expect(raw.mass).toBe(arenaConfig.hazardMass + arenaConfig.ejectMass)
+  })
+
+  it.each([15, 60, 144])('reaches the same resting spot at %i render frames per second', (fps) => {
+    const arena = new Arena(4, 0)
+    const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
+    const c = link(arena, self, 15, fps, 2)
+    let previous = 0
+    for (let i = 0; i < 210; i++) {
+      c.step(i === 0 ? { ...idleInput, eject: true } : idleInput)
+      const pellet =
+        c.replica.previewCells().find((e) => e.kind === 'pellet') ??
+        [...c.replica.world.arena.pellets][0]!
+      const x = c.replica.position(pellet, 1).x
+      expect(x).toBeGreaterThanOrEqual(previous - 0.001)
+      previous = x
+    }
+    expect(previous).toBeCloseTo([...arena.pellets][0]!.x, 3)
+  })
+
+  it('keeps a real wall ricochet and transfers the reflected impulse', () => {
+    const arena = new Arena(4, 0),
+      y = 2000
+    const self = arena.addPlayer({ x: arenaConfig.size - 90, y }, 50)
+    const target = arena.addHazard({ x: arenaConfig.size - 200, y })
+    const c = link(arena, self, 11, 60, 2)
+    let peak = 0,
+      reflected = false
+    for (let i = 0; i < 75; i++) {
+      c.step(i === 0 ? { ...idleInput, eject: true } : idleInput)
+      const pellet =
+        c.replica.previewCells().find((e) => e.kind === 'pellet') ??
+        [...c.replica.world.arena.pellets][0]
+      if (pellet && !c.replica.hiddenPellet(pellet.id)) {
+        const x = c.replica.position(pellet, 1).x
+        if (x < peak - 1) reflected = true
+        peak = Math.max(peak, x)
+      }
+    }
+    expect(reflected).toBe(true)
+    expect(target.vx).toBeLessThan(0)
+    expect(c.replica.position(c.replica.world.arena.entities.get(target.id)!, 1).x).toBeCloseTo(
+      target.x,
+      4,
+    )
+  })
+
+  it('preserves the accumulated black-hole pull through delayed snapshot replay', () => {
+    const arena = new Arena(4, 0)
+    const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
+    arena.worldEvents.state = {
+      ...arena.worldEvents.state,
+      kind: 'black-hole',
+      phase: 'active',
+      center: { x: 2250, y: 2240 },
+      until: 9999,
+      activeUntil: 9999,
+    }
+    const c = link(arena, self, 11, 60, 2)
+    for (let i = 0; i < 50; i++) {
+      c.step(i === 0 ? { ...idleInput, eject: true } : idleInput)
+      const host = [...arena.pellets][0]!
+      const pellet =
+        c.replica.previewCells().find((e) => e.kind === 'pellet') ??
+        [...c.replica.world.arena.pellets][0]!
+      const at = c.replica.position(pellet, 1)
+      expect(at.x).toBeCloseTo(host.x, 4)
+      expect(at.y).toBeCloseTo(host.y, 4)
+    }
+    expect([...arena.pellets][0]!.y).toBeGreaterThan(2000)
+  })
+
+  it('withdraws a provisional push on rejection and retains the original hazard mass', () => {
+    const arena = new Arena(4, 0)
+    const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
+    const target = arena.addHazard({ x: 2130, y: 2000 })
+    const c = link(arena, self, 11)
+    self.ejectAt = 1000
+    c.step({ ...idleInput, eject: true })
+    c.drain(5)
+    const raw = c.replica.world.arena.entities.get(target.id)!
+    expect(c.replica.position(raw, 1).x).toBeGreaterThan(raw.x)
+    c.drain(12)
+    expect(c.replica.position(raw, 1).x).toEqual(target.x)
+    expect(target.mass).toEqual(arenaConfig.hazardMass)
+    expect(c.replica.previewCells()).toHaveLength(0)
+  })
+
+  it('replays successive hits once, including a launch absorbed before its first snapshot', () => {
+    const arena = new Arena(4, 0)
+    const self = arena.addPlayer({ x: 2000, y: 2000 }, 150)
+    const target = arena.addHazard({ x: 2115, y: 2000 })
+    const c = link(arena, self, 11, 60, 3)
+    let hiddenWhileInFlight = false
+    for (let i = 0; i < 160; i++) {
+      c.step(i === 0 || i === 9 ? { ...idleInput, eject: true } : idleInput)
+      const raw = c.replica.world.arena.entities.get(target.id)!
+      expect(c.replica.position(raw, 1).x).toBeCloseTo(target.x, 4)
+      for (const pellet of c.replica.world.arena.pellets) {
+        if (!arena.entities.has(pellet.id) && c.replica.hiddenPellet(pellet.id))
+          hiddenWhileInFlight = true
+      }
+    }
+    expect(target.mass).toBe(arenaConfig.hazardMass + 2 * arenaConfig.ejectMass)
+    expect(hiddenWhileInFlight).toBe(true)
+  })
+
+  it('corrects an apparent impact when another cell intercepted the pellet on the host', () => {
+    const arena = new Arena(4, 0)
+    const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
+    const target = arena.addHazard({ x: 2180, y: 2000 })
+    const c = link(arena, self, 15)
+    arena.addPlayer({ x: 2110, y: 2000 }, 40)
+    c.step({ ...idleInput, eject: true })
+    c.drain(8)
+    const raw = c.replica.world.arena.entities.get(target.id)!
+    expect(c.replica.position(raw, 1).x).toBeGreaterThan(target.x)
+    c.drain(15)
+    expect(c.replica.position(raw, 1).x).toBeCloseTo(target.x, 4)
+    expect(raw.mass).toBe(arenaConfig.hazardMass)
+    expect(c.replica.world.arena.pellets.size).toBe(0)
   })
 
   it('withdraws a projectile the host refused and keeps held ejection on its cooldown', () => {

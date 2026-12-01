@@ -106,8 +106,6 @@ export const networkConfig = Object.freeze({
   interactionGraceSeconds: 0.3,
   /** Wall-clock limit for an unconfirmed prediction during a stalled stream, in seconds. */
   interactionTimeoutSeconds: 3,
-  /** Time constant for blending a predicted projectile into its authoritative pellet, in ms. */
-  projectileHandoffMs: 300,
 })
 
 /** Server-controlled opponents choose ordinary player inputs at these intervals. */

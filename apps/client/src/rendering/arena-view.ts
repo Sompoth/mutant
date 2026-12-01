@@ -191,9 +191,10 @@ export async function mountArena(
     let foodCount = 0
     const ownLabel = session.world.player.cells.size === 1 ? 'YOU  ' : ''
     const trail = seconds - lastTrail > 0.11
-    const visible = arena.index.query(left - margin, top - margin, right + margin, bottom + margin)
+    const visible = session.bodiesIn(left - margin, top - margin, right + margin, bottom + margin)
     visible.push(...session.previewCells())
     for (const raw of visible) {
+      if (raw.kind === 'pellet' && session.hiddenPellet(raw.id)) continue
       const e = session.visualBody(raw)
       const { x: px, y: py } = session.positionOf(e, alpha)
       if (e.kind === 'food' || e.kind === 'pellet') {
