@@ -9,6 +9,9 @@
     "pnpm": "10.30.3"
   },
   "scripts": {
+    "db:up": "docker compose up -d --wait db",
+    "db:migrate": "pnpm --filter @mutant-io/game-config build && pnpm --filter @mutant-io/server exec tsx src/progression/admin.ts migrate",
+    "db:reconcile": "pnpm --filter @mutant-io/game-config build && pnpm --filter @mutant-io/server exec tsx src/progression/admin.ts reconcile",
     "build:packages": "pnpm --filter \"./packages/**\" -r build",
     "dev": "pnpm build:packages && pnpm --parallel -r dev",
     "build": "pnpm -r build",
@@ -26,15 +29,16 @@
   "devDependencies": {
     "@eslint/js": "9.39.1",
     "@mutant-io/game-config": "workspace:*",
+    "@mutant-io/shared": "workspace:*",
     "@mutant-io/simulation": "workspace:*",
     "@playwright/test": "1.65.1",
     "@types/node": "20.19.24",
+    "colyseus.js": "0.16.22",
     "eslint": "9.39.1",
     "eslint-plugin-react-hooks": "5.2.0",
     "globals": "16.5.0",
     "prettier": "3.6.2",
     "tsx": "4.20.6",
-    "colyseus.js": "0.16.22",
     "typescript": "5.9.3",
     "typescript-eslint": "8.46.4",
     "vite": "6.4.6",

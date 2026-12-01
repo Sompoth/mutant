@@ -1,0 +1,257 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import type { Sql, TransactionSql } from 'postgres'
+import {
+  achievements,
+  cosmeticCatalog,
+  cosmeticsById,
+  dailyMissions,
+  progressionRules as rules,
+  type Appearance,
+  type MissionId,
+} from '@mutant-io/game-config'
+import type { GuestProfile, LifeStats } from '@mutant-io/shared'
+import { AccountError, type LifeReceipt, type ProgressRepository } from './contracts.js'
+import { migrate } from './schema.js'
+
+const digest = (secret: string) => createHash('sha256').update(secret).digest('hex')
+const token = () => randomBytes(32).toString('hex')
+const utcDay = (time: Date) => time.toISOString().slice(0, 10)
+const expired = () => new AccountError(401, 'Guest session expired. Start a new guest to continue.')
+async function lock(tx: TransactionSql, account: string) {
+  const [owner] = await tx`select coins, crystals from profiles where id=${account} for update`
+  if (!owner) throw expired()
+  return owner
+}
+async function changeBalance(
+  tx: TransactionSql,
+  account: string,
+  currency: 'coins' | 'crystals',
+  amount: number,
+  reason: string,
+  source: string,
+) {
+  if (!amount) return
+  const added =
+    await tx`insert into currency_ledger(account,currency,amount,reason,source_event,idempotency_key)
+    values (${account},${currency},${amount},${reason},${source},${reason + '/' + source})
+    on conflict (account,idempotency_key) do nothing returning entry`
+  if (added.length)
+    await tx`update profiles set ${tx(currency)}=${tx(currency)}+${amount} where id=${account}`
+}
+async function appearance(tx: TransactionSql, account: string): Promise<Appearance> {
+  const rows = await tx`select slot,item from equipment where account=${account}`
+  return Object.fromEntries(rows.map((row) => [row.slot, row.item]))
+}
+async function daily(
+  tx: TransactionSql,
+  account: string,
+  day: string,
+): Promise<Record<MissionId, number>> {
+  const [r] =
+    await tx`select coalesce(sum(humans),0)::int as hunt, coalesce(sum(seconds),0)::int as survive,
+    coalesce(sum(events),0)::int as event, coalesce(max(peak),0)::int as grow,
+    (select count(distinct s)::int from life_receipts, unnest(species) s where account=${account} and day=${day}) as adapt
+    from life_receipts where account=${account} and day=${day}`
+  return { hunt: r!.hunt, survive: r!.survive, event: r!.event, grow: r!.grow, adapt: r!.adapt }
+}
+export class PostgresProgress implements ProgressRepository {
+  private migration: Promise<void> | undefined
+  constructor(
+    readonly sql: Sql,
+    readonly developmentGrants = false,
+    private now = () => new Date(),
+  ) {}
+  ready() {
+    return (this.migration ??= migrate(this.sql).catch((error: unknown) => {
+      this.migration = undefined
+      throw error
+    }))
+  }
+  private transact<T>(body: (tx: TransactionSql) => Promise<T>) {
+    return this.ready().then(() => this.sql.begin(body))
+  }
+  async session(secret?: string) {
+    const expires = new Date(this.now().getTime() + rules.sessionDays * 86400000)
+    if (secret) {
+      const rows = await this.transact(
+        (tx) => tx`update guest_sessions set expires_at=${expires}
+        where digest=${digest(secret)} and expires_at>${this.now()} returning account`,
+      )
+      if (!rows.length) throw expired()
+      return secret
+    }
+    const id = randomUUID(),
+      issued = token()
+    await this.transact(async (tx) => {
+      await tx`insert into profiles(id) values(${id})`
+      await tx`insert into inventory(account,item) values(${id},${rules.starter})`
+      await tx`insert into guest_sessions(digest,account,expires_at) values(${digest(issued)},${id},${expires})`
+    })
+    return issued
+  }
+  async authenticate(secret: string | undefined) {
+    if (!secret || !/^[0-9a-f]{64}$/.test(secret)) throw expired()
+    await this.ready()
+    const [row] = await this
+      .sql`select account from guest_sessions where digest=${digest(secret)} and expires_at>${this.now()}`
+    if (!row) throw expired()
+    return String(row.account)
+  }
+  async logout(secret: string) {
+    await this.ready()
+    const [revoked] = await this
+      .sql`delete from guest_sessions where digest=${digest(secret)} returning account`
+    return revoked ? String(revoked.account) : undefined
+  }
+  async ticket(account: string, secret: string) {
+    const issued = token(),
+      now = this.now()
+    await this.transact(async (tx) => {
+      await tx`delete from arena_tickets where expires_at<=${now}`
+      const inserted = await tx`insert into arena_tickets(digest,session_digest,expires_at)
+        select ${digest(issued)},digest,${new Date(now.getTime() + rules.admissionSeconds * 1000)} from guest_sessions
+        where digest=${digest(secret)} and account=${account} and expires_at>${now} returning digest`
+      if (!inserted.length) throw expired()
+    })
+    return issued
+  }
+  async admit(ticket: string) {
+    return this.transact(async (tx) => {
+      const [row] = await tx`delete from arena_tickets t using guest_sessions s
+        where t.digest=${digest(ticket)} and t.session_digest=s.digest and t.expires_at>${this.now()} and s.expires_at>${this.now()}
+        returning s.account`
+      if (!row) throw new AccountError(401, 'Arena credential expired. Please rejoin.')
+      const account = String(row.account)
+      return { account, appearance: await appearance(tx, account) }
+    })
+  }
+  async profile(account: string): Promise<GuestProfile> {
+    await this.ready()
+    return this.sql.begin('isolation level repeatable read read only', async (tx) => {
+      const [p] = await tx`select coins,crystals from profiles where id=${account}`
+      if (!p) throw expired()
+      const [s] = await tx`select count(*)::int as lives, coalesce(sum(seconds),0)::int as seconds,
+        coalesce(sum(food),0)::int as food, coalesce(sum(humans),0)::int as humans,
+        coalesce(sum(bots),0)::int as bots, coalesce(sum(events),0)::int as events,
+        coalesce(max(peak),0)::int as peak, coalesce(max(seconds),0)::int as "bestSeconds", min(rank) as "bestRank",
+        (coalesce(sum(xp),0)+(select coalesce(sum(xp),0) from mission_claims where account=${account}))::int as xp
+        from life_receipts where account=${account}`
+      const { xp, ...stats } = s as LifeStats & { xp: number }
+      const day = utcDay(this.now())
+      const progress = await daily(tx, account, day)
+      const claims =
+        await tx`select mission from mission_claims where account=${account} and day=${day}`
+      const inventory = await tx`select item from inventory where account=${account} order by item`
+      const listings =
+        await tx`select id, price, rarity from cosmetic_catalog where currency='coins'`
+      const catalog = cosmeticCatalog.flatMap((design) => {
+        const item = listings.find((row) => row.id === design.id)
+        return item ? [{ ...design, price: item.price, rarity: item.rarity }] : []
+      })
+      return {
+        catalog,
+        day,
+        xp,
+        level: 1 + Math.floor(xp / rules.xpPerLevel),
+        stats,
+        coins: p.coins,
+        crystals: p.crystals,
+        owned: inventory.map((i) => String(i.item)),
+        equipped: await appearance(tx, account),
+        achievements: achievements.filter((a) => stats[a.metric] >= a.target).map((a) => a.id),
+        missions: dailyMissions.map((m) => ({
+          id: m.id,
+          progress: Math.min(m.target, progress[m.id]),
+          claimed: claims.some((c) => c.mission === m.id),
+        })),
+        developmentGrants: this.developmentGrants,
+      }
+    })
+  }
+  async record(life: LifeReceipt) {
+    const day = utcDay(life.endedAt),
+      r = rules.xp
+    await this.transact(async (tx) => {
+      await lock(tx, life.account)
+      const [used] =
+        await tx`select coalesce(sum(xp),0)::int as xp, coalesce(sum(coins),0)::int as coins
+        from life_receipts where account=${life.account} and day=${day}`
+      const species = [...new Set(life.species)]
+      const active = life.food > 0 || life.humans + life.bots + life.events + species.length > 0
+      const earned = active
+        ? Math.floor(life.seconds / r.survivalInterval) +
+          Math.floor(life.food / r.foodInterval) +
+          life.humans * r.human +
+          life.bots * r.bot +
+          species.length * r.species +
+          life.events * r.event
+        : 0
+      const xp = Math.max(0, Math.min(earned, rules.dailyGameplayXp - used!.xp))
+      const coins = Math.max(
+        0,
+        Math.min(Math.floor(earned / rules.xpPerCoin), rules.dailyGameplayCoins - used!.coins),
+      )
+      const saved =
+        await tx`insert into life_receipts(id,account,ended_at,day,seconds,food,humans,bots,peak,rank,events,species,xp,coins)
+        values(${life.id},${life.account},${life.endedAt},${day},${life.seconds},${life.food},${life.humans},${life.bots},${life.peak},${life.rank},${life.events},${species}::text[],${xp},${coins})
+        on conflict(id) do nothing returning id`
+      if (saved.length)
+        await changeBalance(tx, life.account, 'coins', coins, 'public-life', life.id)
+    })
+  }
+  async buy(account: string, id: string) {
+    if (!cosmeticsById.has(id)) throw new AccountError(400, 'Unknown cosmetic.')
+    await this.transact(async (tx) => {
+      const owner = await lock(tx, account)
+      const [item] = await tx`select price,currency from cosmetic_catalog where id=${id}`
+      if (!item || item.currency !== 'coins') throw new AccountError(409, 'Item unavailable.')
+      if ((await tx`select 1 from inventory where account=${account} and item=${id}`).length) return
+      if (owner.coins < item.price) throw new AccountError(409, 'Insufficient coins.')
+      await changeBalance(tx, account, 'coins', -item.price, 'cosmetic-purchase', id)
+      await tx`insert into inventory(account,item) values(${account},${id})`
+    })
+  }
+  async equip(account: string, id: string, clear: boolean) {
+    const item = cosmeticsById.get(id)
+    if (!item) throw new AccountError(400, 'Unknown cosmetic.')
+    return this.transact(async (tx) => {
+      await lock(tx, account)
+      if (!(await tx`select 1 from inventory where account=${account} and item=${id}`).length)
+        throw new AccountError(403, 'Own this cosmetic before equipping it.')
+      if (clear) await tx`delete from equipment where account=${account} and item=${id}`
+      else
+        await tx`insert into equipment(account,slot,item) values(${account},${item.slot},${id})
+        on conflict(account,slot) do update set item=excluded.item`
+      return appearance(tx, account)
+    })
+  }
+  async claim(account: string, day: string, id: string) {
+    const mission = dailyMissions.find((m) => m.id === id)
+    if (!mission || day !== utcDay(this.now()))
+      throw new AccountError(409, 'Daily missions changed. Refresh the collection.')
+    await this.transact(async (tx) => {
+      await lock(tx, account)
+      if ((await daily(tx, account, day))[mission.id] < mission.target)
+        throw new AccountError(409, 'Mission is still in progress.')
+      const saved =
+        await tx`insert into mission_claims(account,day,mission,xp) values(${account},${day},${id},${mission.xp})
+        on conflict do nothing returning mission`
+      if (saved.length)
+        await changeBalance(tx, account, 'coins', mission.coins, 'mission', day + '/' + id)
+    })
+  }
+  async grantCrystals(account: string) {
+    if (!this.developmentGrants) throw new AccountError(404, 'Unknown account action.')
+    await this.transact(async (tx) => {
+      await lock(tx, account)
+      await changeBalance(
+        tx,
+        account,
+        'crystals',
+        rules.devCrystals,
+        'development-grant',
+        utcDay(this.now()),
+      )
+    })
+  }
+}

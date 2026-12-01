@@ -1,3 +1,5 @@
+import type { Appearance } from '@mutant-io/game-config'
+import type { SaveStatus } from '@mutant-io/shared'
 import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
@@ -11,23 +13,36 @@ import { type ArenaEvent, type Entity, type PlayerInput } from '@mutant-io/simul
 export class ArenaPeer {
   readonly bodies = new Map<number, Entity>()
   readonly events: ArenaEvent[] = []
+  readonly looks = new Map<number, Appearance>()
+  progress: SaveStatus | undefined
   readonly notices: string[] = []
   frame: ArenaSnapshot | undefined
   standings: RoomStandings = { connected: 0, rows: [] }
   frames = 0
+  private readonly visibleOwners = new Set<number>()
   private seq = 0
   private constructor(readonly room: Room) {
     room.onMessage('frame', (frame: ArenaSnapshot) => {
       if (frame.baseline) {
         this.bodies.clear()
+        this.looks.clear()
         this.seq = frame.ack
       }
       for (const id of frame.removed) this.bodies.delete(id)
-      for (const body of frame.bodies) this.bodies.set(body.id, body)
+      this.visibleOwners.clear()
+      for (const body of frame.bodies) {
+        this.bodies.set(body.id, body)
+        if (body.kind === 'cell') this.visibleOwners.add(body.owner)
+      }
       for (const [id, x, y] of frame.movedFood ?? []) {
         const food = this.bodies.get(id)
         if (food?.kind === 'food') this.bodies.set(id, { ...food, x, y, movedAt: frame.tick })
       }
+      if (frame.appearances || this.looks.size) {
+        for (const look of frame.appearances ?? []) this.looks.set(look.id, look.equipped)
+        for (const id of this.looks.keys()) if (!this.visibleOwners.has(id)) this.looks.delete(id)
+      }
+      if (frame.progress) this.progress = frame.progress
       this.events.push(...frame.events)
       if (this.events.length > 128) this.events.splice(0, this.events.length - 128)
       this.frames++
@@ -39,9 +54,9 @@ export class ArenaPeer {
     })
     room.send('ready', ARENA_PROTOCOL)
   }
-  static async join(endpoint: string, nickname: string, roomId?: string) {
+  static async join(endpoint: string, nickname: string, roomId?: string, credential?: string) {
     const client = new Client(endpoint),
-      options = { v: ARENA_PROTOCOL, nickname }
+      options = { v: ARENA_PROTOCOL, nickname, ...(credential ? { credential } : {}) }
     return new ArenaPeer(
       roomId
         ? await client.joinById(roomId, options)

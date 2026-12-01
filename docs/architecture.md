@@ -62,7 +62,7 @@ The development browser calls `GET /health` on the Vite origin. The dev proxy fo
 
 ## Deployment
 
-One Docker build produces a Node server bundle with its production dependencies and a static browser bundle served by nginx. The Compose client exposes loopback port 8080 by default. nginx serves files and forwards other paths, including `/health` and WebSocket upgrades, to the private `server:2567` listener. The two containers use the same committed lockfile. Development diagnostics are gated at client build time.
+One Docker build produces a Node server bundle with its production dependencies and a static browser bundle served by nginx. The Compose client exposes loopback port 8080 by default. nginx serves files and forwards other paths, including `/health` and WebSocket upgrades, to the private `server:2567` listener. The browser and game-server images use the same committed lockfile. nginx resolves the game service through Docker DNS and refreshes its upstream address after container restarts. [nginx upstream resolution](https://nginx.org/en/docs/http/ngx_http_upstream_module.html#server) Development diagnostics are gated at client build time.
 
 The server image contains the compiled server and shared packages. Its production dependency install uses the original frozen lockfile and the build stage's offline pnpm store. When the server adds a workspace dependency, include that package's manifest and compiled output in the server bundle. nginx strips the `/arena-net/` prefix and forwards matchmaking HTTP and WebSocket upgrades on the page’s origin. [nginx WebSocket proxying](https://nginx.org/en/docs/http/websocket.html)
 
@@ -72,8 +72,10 @@ docker compose up --build
 
 Open `http://127.0.0.1:8080/` and `http://127.0.0.1:8080/health`. Set `WEB_PORT` to change the published port. Run `docker compose down` to stop the stack. Public hosting will need its own domain and TLS termination.
 
-## Simulation and storage in later stages
+## Simulation and durable storage
 
 Local play supplies tick inputs directly to the simulation. Multiplayer rooms translate validated messages into the same input types and publish authoritative outcomes. Balance settings live in `packages/game-config`.
 
-The optional Stage 8 progression experiment introduces PostgreSQL for guest profiles, earned coins and cosmetic inventory. Its server-side adapter will commit authoritative rewards outside the simulation tick. See [the development plan](../DEVELOPMENT_PLAN.md).
+The Node server binds a guest to a room seat through a single-use credential obtained from the same-origin account endpoint. Public-seat lifetimes produce immutable receipts. A filesystem outbox on a named volume drains to PostgreSQL outside the simulation tick. Wallet changes and their ledger rows share one database transaction. The client reads the confirmed profile and sends purchase, equip and claim intentions. [Economy and identity](economy.md)
+
+Arena protocol v5 sends equipped cosmetic IDs when a visible owner's appearance changes or first enters interest. A reconnect gets a fresh baseline. The client removes cached looks when an owner disappears. Wallets, collection contents and guest identifiers stay off the public room streams. An in-process subscription propagates committed equipment changes across local rooms. [Stage 8 verification](stage-8.md)

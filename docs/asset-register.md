@@ -14,4 +14,6 @@
 
 Golden Rain uses procedurally drawn gold diamonds, an outlined field and falling tracers. Black Hole uses concentric boundaries and three spiral arms. Both use parameterized Web Audio warning and activation tones composed for MUTANT.IO. The reduced-motion setting freezes the tracers and spiral. These effects ship as code in the renderer and audio module.
 
+The 12 Stage 8 cosmetics use original procedural line and dot patterns, text glyphs and the existing specimen atlas. The collection thumbnails and arena renderer share the normalized artwork definitions in `cosmetic-marks.ts`. Membrane rotation, moving trails and spawn marks are presentation effects. The shop also uses these designs in the development-only offer previews.
+
 The concept boards embedded in the project guides supplied visual direction. The shipped habitat and organism atlas use separate project-generated artwork. The font license files accompany the distribution.

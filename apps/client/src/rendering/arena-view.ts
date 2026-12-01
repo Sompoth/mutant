@@ -4,6 +4,8 @@ import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
 import { Organism, type Morphology } from './specimens'
+import { glyphFor } from './cosmetic-marks'
+import { drawCosmetics } from './cosmetic-layer'
 import { drawEventField } from './event-field'
 import { openSurface } from './surface'
 import { FieldFeedback } from './feedback'
@@ -65,6 +67,7 @@ export async function mountArena(
     frame = 0,
     seconds = 0,
     lastTrail = 0
+  const spawnTimes = new Map<number, number>()
   const receive = session.onFeedback((event) => {
     if (arena !== session.world.arena) {
       clear()
@@ -78,6 +81,7 @@ export async function mountArena(
         Math.abs(event.y - y) > scene.size.height / (2 * zoom) + event.radius)
     )
       return
+    if (event.kind === 'spawn') spawnTimes.set(event.owner, seconds)
     fx.event(event, local)
     if (event.kind === 'merge' && event.sourceId && !settings.reduced) {
       const view = views.get(event.sourceId)
@@ -117,6 +121,7 @@ export async function mountArena(
     const { x, y, zoom } = session.camera
     const dt = Math.min(0.1, ticker.elapsedMS / 1000)
     seconds += dt
+    for (const [id, start] of spawnTimes) if (seconds - start >= 1) spawnTimes.delete(id)
     frame++
     if (arena !== session.world.arena) {
       clear()
@@ -255,6 +260,22 @@ export async function mountArena(
         }
         const effect = activeAbility(player, arena.tick)?.effect
         view.body.node.alpha = effect === 'phase' ? 0.32 : kind === 'phantom' ? 0.82 : 1
+        const look = e.kind === 'cell' ? session.appearances.get(e.owner) : undefined
+        if (look && e.kind === 'cell' && !effect) {
+          const born = spawnTimes.get(e.owner)
+          drawCosmetics(
+            overlay,
+            look,
+            px,
+            py,
+            e.radius,
+            vx,
+            vy,
+            seconds,
+            born === undefined ? -1 : seconds - born,
+            settings.reduced,
+          )
+        }
         if (effect === 'spikes') {
           for (let i = 0; i < 14; i++) {
             const a = (i * 2 * Math.PI) / 14,
@@ -289,7 +310,9 @@ export async function mountArena(
           overlay
             .circle(px, py, e.radius + 5 / zoom)
             .stroke({ color: 0x8cddff, width: 2 / zoom, alpha: 0.85 })
+        const badge = glyphFor(look?.badge)
         view.label.text =
+          (badge ? badge + ' ' : '') +
           (e.kind === 'hazard' ? 'HAZARD  ' : own ? ownLabel : session.nameOf(e.owner) + '  ') +
           Math.round(e.mass)
         view.label.scale.set(1 / zoom)

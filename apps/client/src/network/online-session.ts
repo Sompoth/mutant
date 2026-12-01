@@ -14,6 +14,7 @@ import { networkConfig as net } from '@mutant-io/game-config'
 import type { EventControl, Entity, PlayerInput } from '@mutant-io/simulation'
 import { GameSession } from '../game/session'
 import type { ArenaEntry } from './lobby'
+import { arenaCredential } from './account'
 import { ArenaReplica } from './replica'
 
 export class OnlineSession extends GameSession {
@@ -62,7 +63,13 @@ export class OnlineSession extends GameSession {
     this.network!.detail = 'Connecting to the arena…'
     this.publish()
     try {
-      const join = { v: ARENA_PROTOCOL, nickname: this.nickname }
+      const credential = await arenaCredential().catch(() => undefined)
+      if (generation !== this.generation) return
+      const join = {
+        v: ARENA_PROTOCOL,
+        nickname: this.nickname,
+        ...(credential ? { credential } : {}),
+      }
       const e = this.entry
       const room =
         e.kind === 'quick'
@@ -119,6 +126,11 @@ export class OnlineSession extends GameSession {
           s.until > frame.tick &&
           (s.owner === frame.self.id || this.world.arena.players.has(s.owner)),
       )
+      if (frame.baseline) this.appearances.clear()
+      for (const { id, equipped } of frame.appearances ?? []) this.appearances.set(id, equipped)
+      for (const id of this.appearances.keys())
+        if (id !== frame.self.id && !this.world.arena.players.has(id)) this.appearances.delete(id)
+      if (frame.progress || frame.baseline) this.network!.progress = frame.progress ?? 'unavailable'
       this.network!.participation = frame.participation
       this.network!.distortion = frame.distortion
       this.network!.decisions = this.network!.decisions.filter((row) =>

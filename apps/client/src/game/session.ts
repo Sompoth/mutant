@@ -3,6 +3,7 @@ import {
   simulationConfig,
   speciesRules,
   speciesChoices,
+  type Appearance,
   type Species,
 } from '@mutant-io/game-config'
 import {
@@ -37,6 +38,7 @@ export type ControlMode = 'pointer' | 'wasd'
 export type Action = 'split' | 'eject'
 
 export interface ConnectionStatus {
+  progress?: import('@mutant-io/shared').SaveStatus
   privateRoom?: PrivateRoomInfo
   signals?: ArenaSignal[]
   roomId: string
@@ -55,6 +57,7 @@ export interface ConnectionStatus {
 export abstract class GameSession {
   network: ConnectionStatus | null = null
   protected standings: RoomStandings | null = null
+  readonly appearances = new Map<number, Appearance>()
   readonly guards = new Set<number>()
   sendSignal?(signal: Signal): void
   abstract respawn(): void

@@ -1,6 +1,7 @@
 .git
 docs
 **/.tools
+**/.receipts
 **/node_modules
 **/dist
 **/coverage

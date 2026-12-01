@@ -17,9 +17,10 @@
     "@colyseus/core": "0.16.26",
     "@colyseus/schema": "3.0.76",
     "@colyseus/ws-transport": "0.16.5",
-    "@mutant-io/shared": "workspace:*",
     "@mutant-io/game-config": "workspace:*",
+    "@mutant-io/shared": "workspace:*",
     "@mutant-io/simulation": "workspace:*",
-    "@pm2/io": "6.1.0"
+    "@pm2/io": "6.1.0",
+    "postgres": "4.2.0"
   }
 }

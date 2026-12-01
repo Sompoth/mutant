@@ -1,3 +1,5 @@
+export * from './progression.js'
+
 export * from './evolution.js'
 export * from './world-events.js'
 

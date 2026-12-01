@@ -22,6 +22,7 @@ FROM node:22-bookworm-slim AS server
 WORKDIR /app
 ENV NODE_ENV=production SERVER_HOST=0.0.0.0 SERVER_PORT=2567
 COPY --from=server-bundle --chown=node:node /bundle/ ./
+RUN mkdir -p /app/.receipts && chown node:node /app/.receipts
 USER node
 EXPOSE 2567
 CMD ["node", "apps/server/dist/index.js"]

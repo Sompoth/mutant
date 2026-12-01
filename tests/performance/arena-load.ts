@@ -3,6 +3,7 @@ import { performance, monitorEventLoopDelay } from 'node:perf_hooks'
 import type { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createGameServer } from '../../apps/server/src/server.js'
+import { testDatabase } from '../../apps/server/test/database.js'
 import { requestedWorldEvent } from './event-option.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
 import {
@@ -22,7 +23,9 @@ const mib = (bytes: number) => round(bytes / 1048576)
 const samples: number[] = []
 let measuring = false,
   latest: Arena | undefined
+const database = process.argv.includes('--cosmetics') ? await testDatabase() : undefined
 const server = createGameServer({
+  ...(database ? { progression: database.service } : {}),
   handleSignals: false,
   arena: {
     onTick: (ms, world) => {
@@ -56,8 +59,16 @@ async function measure(count: number, endpoint: string) {
   let drive: ReturnType<typeof setInterval> | undefined
   const loop = monitorEventLoopDelay({ resolution: 10 })
   try {
-    for (let i = 0; i < count; i++)
-      peers.push(await ArenaPeer.join(endpoint, 'Load ' + (i + 1), peers[0]?.room.roomId))
+    for (let i = 0; i < count; i++) {
+      let ticket: string | undefined
+      if (database) {
+        const secret = await database.repo.session(),
+          account = await database.repo.authenticate(secret)
+        await database.repo.equip(account, 'field-scout', false)
+        ticket = await database.repo.ticket(account, secret)
+      }
+      peers.push(await ArenaPeer.join(endpoint, 'Load ' + (i + 1), peers[0]?.room.roomId, ticket))
+    }
     const timeout = performance.now() + 5000
     while (peers.some((p) => !p.frame || p.standings.connected !== count)) {
       if (performance.now() > timeout) throw new Error('Guests did not enter one room')
@@ -160,6 +171,7 @@ async function measure(count: number, endpoint: string) {
         ...(requestedEvent
           ? { event: requestedEvent, eventPhaseAtEnd: world.worldEvents.state.phase }
           : {}),
+        equippedGuests: database ? count : 0,
         humanGuests: count,
         botSeatsAtStart,
         botSeatsAtEnd: world.players.size - count,
@@ -210,4 +222,5 @@ try {
   for (const count of [10, 25, 50]) await measure(count, 'ws://127.0.0.1:' + addr.port)
 } finally {
   await server.multiplayer.gracefullyShutdown(false)
+  await database?.close()
 }

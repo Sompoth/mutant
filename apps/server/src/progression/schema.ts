@@ -1,0 +1,87 @@
+import postgres, { type Sql } from 'postgres'
+import { cosmeticCatalog } from '@mutant-io/game-config'
+
+export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
+export function connectDatabase(
+  url = process.env.DATABASE_URL || localDatabase,
+  schema = 'public',
+) {
+  return postgres(url, {
+    max: 6,
+    connect_timeout: 3,
+    idle_timeout: 20,
+    onnotice: () => {},
+    connection: { search_path: schema, timezone: 'UTC', statement_timeout: 6000 },
+  })
+}
+
+const initial = `
+create table profiles (
+  id uuid primary key, created_at timestamptz not null default now(),
+  coins integer not null default 0 check (coins >= 0),
+  crystals integer not null default 0 check (crystals >= 0)
+);
+create table guest_sessions (
+  digest text primary key, account uuid not null references profiles, expires_at timestamptz not null
+);
+create table arena_tickets (
+  digest text primary key, session_digest text not null references guest_sessions on delete cascade,
+  expires_at timestamptz not null
+);
+create index arena_ticket_expiry on arena_tickets(expires_at);
+create table cosmetic_catalog (
+  id text primary key, slot text not null, rarity text not null,
+  price integer not null check (price >= 0), currency text not null check (currency = 'coins'),
+  unique(id,slot)
+);
+create table inventory (
+  account uuid not null references profiles, item text not null references cosmetic_catalog,
+  primary key (account,item)
+);
+create table equipment (
+  account uuid not null, slot text not null, item text not null,
+  primary key (account,slot), foreign key (account,item) references inventory,
+  foreign key (item,slot) references cosmetic_catalog(id,slot)
+);
+create table currency_ledger (
+  entry bigint generated always as identity primary key,
+  account uuid not null references profiles, reason text not null, amount integer not null check(amount <> 0),
+  currency text not null check(currency in ('coins','crystals')), recorded_at timestamptz not null default now(),
+  source_event text not null, idempotency_key text not null, unique(account,idempotency_key)
+);
+create function reject_ledger_change() returns trigger language plpgsql as $$
+begin raise exception 'Ledger is append only'; end $$;
+create trigger immutable_currency_ledger before update or delete or truncate on currency_ledger
+for each statement execute function reject_ledger_change();
+create table life_receipts (
+  id uuid primary key, account uuid not null references profiles, ended_at timestamptz not null, day date not null,
+  seconds integer not null, food integer not null, humans integer not null, bots integer not null,
+  peak integer not null, rank integer, events integer not null, species text[] not null,
+  xp integer not null, coins integer not null
+);
+create index life_account_day on life_receipts(account,day);
+create table mission_claims (
+  account uuid not null references profiles, day date not null, mission text not null,
+  xp integer not null, primary key(account,day,mission)
+);`
+export async function migrate(sql: Sql) {
+  await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(64926081)`
+    await tx`create table if not exists schema_versions (version integer primary key, applied_at timestamptz not null default now())`
+    if ((await tx`select 1 from schema_versions where version=1`).length) return
+    await tx.unsafe(initial)
+    for (const item of cosmeticCatalog) {
+      await tx`insert into cosmetic_catalog(id,slot,rarity,price,currency) values
+        (${item.id},${item.slot},${item.rarity},${item.price},'coins')`
+    }
+    await tx`insert into schema_versions(version) values (1)`
+  })
+}
+export async function reconcile(sql: Sql) {
+  return sql`select p.id as account, p.coins, p.crystals,
+    coalesce(sum(amount) filter (where currency='coins'),0)::int as ledger_coins,
+    coalesce(sum(amount) filter (where currency='crystals'),0)::int as ledger_crystals
+    from profiles p left join currency_ledger l on p.id=l.account group by p.id
+    having p.coins<>coalesce(sum(amount) filter(where currency='coins'),0)
+        or p.crystals<>coalesce(sum(amount) filter(where currency='crystals'),0)`
+}

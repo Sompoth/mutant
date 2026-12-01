@@ -1,10 +1,32 @@
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: mutant
+      POSTGRES_USER: mutant
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-mutant_local}
+    ports:
+      - '127.0.0.1:${DB_PORT:-15432}:5432'
+    volumes:
+      - progression:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U mutant -d mutant']
+      interval: 3s
+      timeout: 3s
+      retries: 12
   server:
     build:
       context: .
       target: server
+    volumes:
+      - receipts:/app/.receipts
     init: true
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
+      DATABASE_URL: postgresql://mutant:${DB_PASSWORD:-mutant_local}@db:5432/mutant
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       ARENA_REGION: ${ARENA_REGION:-}
       ROOM_CAPACITY: ${ROOM_CAPACITY:-50}
       ROOM_POPULATION_TARGET: ${ROOM_POPULATION_TARGET:-40}
@@ -31,3 +53,7 @@ services:
         condition: service_healthy
     ports:
       - '127.0.0.1:${WEB_PORT:-8080}:8080'
+
+volumes:
+  receipts:
+  progression:

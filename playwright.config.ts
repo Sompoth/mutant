@@ -9,6 +9,8 @@ const clientURL = `http://${host}:${clientPort}`
 
 export default defineConfig({
   testDir: './tests/browser',
+  globalSetup: './apps/server/test/serve-browser.ts',
+  metadata: { arenaEndpoint: serverURL },
   forbidOnly: Boolean(process.env.CI),
   reporter: 'list',
   workers: 1,
@@ -30,18 +32,10 @@ export default defineConfig({
       },
     },
   ],
-  webServer: [
-    {
-      command: 'pnpm --filter @mutant-io/server exec tsx src/index.ts',
-      env: { SERVER_HOST: host, SERVER_PORT: serverPort, NODE_ENV: 'development' },
-      url: `${serverURL}/health`,
-      timeout: 60_000,
-    },
-    {
-      command: 'pnpm --filter @mutant-io/client dev',
-      env: { CLIENT_HOST: host, CLIENT_PORT: clientPort, CLIENT_PROXY_TARGET: serverURL },
-      url: clientURL,
-      timeout: 60_000,
-    },
-  ],
+  webServer: {
+    command: 'pnpm --filter @mutant-io/client dev',
+    env: { CLIENT_HOST: host, CLIENT_PORT: clientPort, CLIENT_PROXY_TARGET: serverURL },
+    url: clientURL,
+    timeout: 60_000,
+  },
 })

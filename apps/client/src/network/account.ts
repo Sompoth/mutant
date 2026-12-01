@@ -1,0 +1,53 @@
+import type { GuestProfile } from '@mutant-io/shared'
+
+export class GuestError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+async function request<T>(action: string, data?: Record<string, string>): Promise<T> {
+  const response = await fetch('/arena-net/account/' + action, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(7000),
+    ...(data
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Mutant-Request': '1' },
+          body: JSON.stringify(data),
+        }
+      : {}),
+  }).catch(() => {
+    throw new GuestError(503, 'Progress storage is unavailable. Retry when connected.')
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result)
+    throw new GuestError(response.status, result?.error || 'Progress storage is unavailable.')
+  return result as T
+}
+let opening: Promise<unknown> | undefined
+async function session() {
+  if (!opening) {
+    const renew = () => request('session', {})
+    opening = (
+      navigator.locks ? navigator.locks.request('mutant-guest-session', renew) : renew()
+    ).finally(() => {
+      opening = undefined
+    })
+  }
+  await opening
+}
+export async function readProfile() {
+  await session()
+  return request<GuestProfile>('profile')
+}
+export async function arenaCredential() {
+  await session()
+  return (await request<{ ticket: string }>('ticket', {})).ticket
+}
+export const accountAction = (action: string, data: Record<string, string> = {}) =>
+  request<GuestProfile>(action, data)
+export const logoutGuest = () => request('logout', {})

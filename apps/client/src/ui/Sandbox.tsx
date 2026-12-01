@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { RoomTools } from './RoomTools'
 import { signalLabels } from '@mutant-io/shared'
 import { LocalSession, trainingSteps } from '../game/local-session'
 import type { GameSession } from '../game/session'
 import { attachArenaInput } from '../input/arena-input'
 import { speciesRules } from '@mutant-io/game-config'
+import { glyphFor } from '../rendering/cosmetic-marks'
 import { AbilityControl, EvolutionChoice } from './Evolution'
 import { EventTools, EventBanner } from './WorldEvents'
 import { Icon } from './Icons'
@@ -38,6 +39,10 @@ export function Sandbox({
   }, [session, prefs.controls])
   const training = tutorial && session instanceof LocalSession ? session.tutorialStep : null
   const [dismissed, setDismissed] = useState(false)
+  const closeShop = useCallback(() => {
+    setSwitching(false)
+    setDismissed(true)
+  }, [])
   const shopVisible =
     (switching || (state.evolutionAvailable && !dismissed)) && (training === null || training === 4)
   const online = state.network
@@ -46,6 +51,10 @@ export function Sandbox({
   const respawnButton = useRef<HTMLButtonElement>(null)
   const [engine, setEngine] = useState<'loading' | 'ready' | 'failed'>('loading')
   useEffect(() => {
+    if (!state.alive) {
+      setSwitching(false)
+      setDismissed(false)
+    }
     if (!state.alive && !document.activeElement?.closest('.sandbox-tools[open], dialog[open]'))
       respawnButton.current?.focus({ preventScroll: true })
   }, [state.alive])
@@ -127,6 +136,9 @@ export function Sandbox({
               </dd>
             </div>
           </dl>
+          {online?.progress === 'unavailable' && (
+            <small className="progress-note">Guest progress unavailable this life</small>
+          )}
           <p className="arena-objective">
             {state.shieldSeconds > 0
               ? 'Spawn shield · ' + state.shieldSeconds + 's'
@@ -141,7 +153,7 @@ export function Sandbox({
           {live && state.alive && (state.species || (dismissed && state.evolutionAvailable)) && (
             <button
               className="switch-ability hud-panel"
-              aria-expanded={switching}
+              aria-expanded={shopVisible}
               onClick={() => setSwitching(!switching)}
             >
               Ability shop
@@ -211,7 +223,8 @@ export function Sandbox({
           <ul className="arena-signals" aria-live="polite">
             {online.signals?.map((s) => (
               <li key={s.owner}>
-                <strong>{s.name}</strong> · {signalLabels[s.signal]}
+                <strong>{s.name}</strong> · {glyphFor(session.appearances.get(s.owner)?.emote)}{' '}
+                {signalLabels[s.signal]}
               </li>
             ))}
           </ul>
@@ -272,10 +285,7 @@ export function Sandbox({
               {shopVisible && (
                 <EvolutionChoice
                   state={state}
-                  close={() => {
-                    setSwitching(false)
-                    setDismissed(true)
-                  }}
+                  close={closeShop}
                   choose={(id) => {
                     setSwitching(false)
                     session.evolve(id)
@@ -348,6 +358,17 @@ export function Sandbox({
             <div className="death-panel hud-panel" role="dialog" aria-labelledby="death-title">
               <div className="eyebrow">Life summary</div>
               <h2 id="death-title">Specimen absorbed</h2>
+              {online?.progress && (
+                <p role="status">
+                  {online.progress === 'saved'
+                    ? 'Progress saved to your collection.'
+                    : online.progress === 'pending'
+                      ? 'Saving progress · retrying until confirmed.'
+                      : online.progress === 'practice'
+                        ? 'Private arena practice.'
+                        : 'Progress unavailable this life.'}
+                </p>
+              )}
               <dl>
                 <div>
                   <dt>Peak mass</dt>

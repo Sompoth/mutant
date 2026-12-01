@@ -1,6 +1,6 @@
 # MUTANT.IO
 
-A browser game about growing and dividing microscopic organisms. Choose **Play online** for a shared public arena or **Play sandbox** to practice locally. Both modes use the same simulation and PixiJS renderer. [Development plan](DEVELOPMENT_PLAN.md)
+A browser game about growing and dividing microscopic organisms. Choose **Quick Play** for a shared public arena or **Play sandbox** to practice locally. Both modes use the same simulation and PixiJS renderer. [Development plan](DEVELOPMENT_PLAN.md)
 
 ## Run locally
 
@@ -8,12 +8,19 @@ Use Node.js 22 LTS or the supported Node 20.18+ line, and pnpm 10.30.3. If pnpm 
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm db:up
 pnpm dev
 ```
 
 Open [the observation field](http://127.0.0.1:5173/) and [the server health endpoint](http://127.0.0.1:2567/health). The browser requests `/health` on its own origin. Vite forwards that request to the server. The diagnostics panel is available in development builds. If Vite reports that port 5173 is occupied, open the existing URL first. To run a second workspace instance, give it distinct `CLIENT_PORT` and `SERVER_PORT` values.
 
 All defaults work without configuration. To change the client or server host, port, or proxy target, copy [.env.example](.env.example) to `.env` in the repository root and restart the development command. Set `CLIENT_PROXY_TARGET` when the server runs on another host. Local development requires no account or external service.
+
+## Guest progression
+
+Open **Collection** in the lobby for your coin balance, cosmetic previews, daily missions and personal records. End a public life by leaving or being absorbed to bank its rewards. Once you have 8 coins, you can buy **Tidal Ink**, equip it and see it in your next arena. You can dismiss the translucent ability shop by clicking or tapping outside it or pressing Escape. Its ability packs use mass during the current life. [Progression and economy](docs/economy.md)
+
+PostgreSQL runs locally in Docker. The server applies migrations and seeds the catalog on first connection. Local practice and guest arena entry also work during a storage outage. Run `pnpm db:up` before the integration or browser suites. Tests create isolated schemas in PostgreSQL. `TEST_DATABASE_URL` selects an alternative test database. [Stage 8 verification](docs/stage-8.md)
 
 ## Play online
 
@@ -75,6 +82,9 @@ During play, rank compares the total mass of living players and practice dummies
 | Command                                 | Purpose                                                                                                                     |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm install --frozen-lockfile`        | Install the locked workspace dependencies.                                                                                  |
+| `pnpm db:up`                            | Start the local PostgreSQL service on loopback port 15432.                                                                  |
+| `pnpm db:migrate`                       | Apply versioned schema changes and catalog seeds.                                                                           |
+| `pnpm db:reconcile`                     | Compare account balances with their ledger totals.                                                                          |
 | `pnpm dev`                              | Build shared packages once, then watch both apps and all four packages.                                                     |
 | `pnpm build`                            | Compile workspace dependencies in order, bundle the client in `apps/client/dist` and emit the server in `apps/server/dist`. |
 | `pnpm test`                             | Run simulation, contract, prediction, HTTP and WebSocket integration tests.                                                 |

@@ -1,6 +1,7 @@
 import {
   arenaConfig,
   isSpecies,
+  type Appearance,
   type Species,
   type BotDifficulty,
   type BotPersonality,
@@ -15,7 +16,7 @@ import type {
   Steering,
 } from '@mutant-io/simulation'
 
-export const ARENA_PROTOCOL = 4
+export const ARENA_PROTOCOL = 5
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -72,6 +73,8 @@ export interface ArenaSnapshot {
     abilityUntil: number
     abilityAim?: { x: number; y: number }
   }[]
+  appearances?: { id: number; equipped: Appearance }[]
+  progress?: import('./progression.js').SaveStatus
   distortion: boolean
   guards: number[]
 }
@@ -123,10 +126,14 @@ export function isInputFrame(value: unknown): value is InputFrame {
     (value.eject === undefined || typeof value.eject === 'boolean')
   )
 }
-export function validJoin(value: unknown): value is { v: number; nickname?: string } {
+export function validJoin(
+  value: unknown,
+): value is { v: number; nickname?: string; credential?: string } {
   return (
     record(value) &&
-    keys(value, ['v', 'nickname']) &&
+    keys(value, ['v', 'nickname', 'credential']) &&
+    (value.credential === undefined ||
+      (typeof value.credential === 'string' && /^[0-9a-f]{64}$/.test(value.credential))) &&
     value.v === ARENA_PROTOCOL &&
     (value.nickname === undefined ||
       (typeof value.nickname === 'string' && value.nickname.length <= 64))

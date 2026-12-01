@@ -10,6 +10,7 @@ import { speciesChoices, speciesRules } from '@mutant-io/game-config'
 import { usesLabel } from '../game/arena-hud'
 import type { PresentationSettings } from '../game/preferences'
 import { loadDirectory, prepareEntry, type ArenaEntry } from '../network/lobby'
+import { Collection } from './Collection'
 import { FieldDialog } from './FieldDialog'
 
 type Panel = 'Public rooms' | 'Create private room' | 'Join room' | 'Collection' | 'How to play'
@@ -291,24 +292,28 @@ export function Lobby({
           )}
           {panel === 'Collection' && (
             <>
-              <p>Ability packs are purchased with mass and last for one life.</p>
-              <div className="collection-list">
-                {speciesChoices.map((id) => {
-                  const r = speciesRules[id]
-                  return (
-                    <div className={'collection-row ' + id} key={id}>
-                      <i className="species-art" />
-                      <div>
-                        <strong>{r.ability.name}</strong>
-                        <small>
-                          {r.unlockMass} peak · {r.ability.cost} mass ·{' '}
-                          {usesLabel(r.ability.charges)} · {r.ability.duration}s
-                        </small>
+              <Collection />
+              <details>
+                <summary>Ability packs</summary>
+                <p>Ability packs are purchased with mass and last for one life.</p>
+                <div className="collection-list">
+                  {speciesChoices.map((id) => {
+                    const r = speciesRules[id]
+                    return (
+                      <div className={'collection-row ' + id} key={id}>
+                        <i className="species-art" />
+                        <div>
+                          <strong>{r.ability.name}</strong>
+                          <small>
+                            {r.unlockMass} peak · {r.ability.cost} mass ·{' '}
+                            {usesLabel(r.ability.charges)} · {r.ability.duration}s
+                          </small>
+                        </div>
                       </div>
-                    </div>
-                  )
-                })}
-              </div>
+                    )
+                  })}
+                </div>
+              </details>
             </>
           )}
           {panel === 'How to play' && (

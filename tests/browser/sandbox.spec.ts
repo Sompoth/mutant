@@ -165,11 +165,17 @@ test('lab controls change the world, a hazard fractures a large cell, and seeded
 
 test('plays locally through two deaths and respawns while the server is unavailable', async ({
   page,
+  isMobile,
 }, info) => {
   await page.route('**/health', (route) => route.fulfill({ status: 503, body: 'Unavailable' }))
   await enter(page)
   await expect(page.getByText('Server offline', { exact: true }).first()).toBeVisible()
+  if (!isMobile) await page.getByLabel('Steering mode').selectOption('wasd')
   for (let life = 0; life < 2; life++) {
+    // Lab tools place the dummy along the last aim. Establish the heading on each fresh spawn.
+    await page.keyboard.down('ArrowRight')
+    await waitTicks(page, 2)
+    await page.keyboard.up('ArrowRight')
     await toolsToggle(page).click()
     await page.getByRole('button', { name: 'Large dummy' }).click()
     await toolsToggle(page).click()

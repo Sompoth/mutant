@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { firstUnlockMass, speciesChoices, speciesRules, type Species } from '@mutant-io/game-config'
 import { usesLabel } from '../game/arena-hud'
 import type { GameSession } from '../game/session'
@@ -13,8 +14,29 @@ export function EvolutionChoice({
   choose: (species: Species) => void
   close: () => void
 }) {
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    function outside(event: PointerEvent) {
+      const target = event.target
+      if (
+        target instanceof Element &&
+        !panel.current?.contains(target) &&
+        !target.closest('.switch-ability')
+      )
+        close()
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') close()
+    }
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [close])
   return (
-    <section className="evolution-choice hud-panel" aria-labelledby="evolution-heading">
+    <section ref={panel} className="evolution-choice hud-panel" aria-labelledby="evolution-heading">
       <header>
         <h2 id="evolution-heading">Ability shop</h2>
         <button className="close-choice" onClick={close} aria-label="Close ability choices">
