@@ -4,6 +4,7 @@ import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
 import { Organism, type Morphology } from './specimens'
+import { drawEventField } from './event-field'
 import { openSurface } from './surface'
 import { FieldFeedback } from './feedback'
 
@@ -31,12 +32,14 @@ export async function mountArena(
   const { app, art, lights, mesh, atmosphere } = scene
   const world = new Container(),
     boundary = new Graphics(),
+    eventField = new Graphics(),
+    goldMarks = new Graphics(),
     nutrients = new Container(),
     creatures = new Container(),
     labels = new Container(),
     overlay = new Graphics()
   const fx = new FieldFeedback(lights, settings)
-  world.addChild(boundary, nutrients, fx.node, creatures, labels, overlay)
+  world.addChild(boundary, eventField, nutrients, goldMarks, fx.node, creatures, labels, overlay)
   app.stage.addChild(world)
   boundary
     .rect(1, 1, arenaConfig.size - 2, arenaConfig.size - 2)
@@ -128,6 +131,13 @@ export async function mountArena(
       top = y - height / (2 * zoom),
       right = x + width / (2 * zoom),
       bottom = y + height / (2 * zoom)
+    drawEventField(eventField, arena.worldEvents.state, seconds, settings.reduced, {
+      left,
+      right,
+      top,
+      bottom,
+    })
+    goldMarks.clear()
     overlay.clear()
     if (session.showBuckets) {
       const step = arenaConfig.bucketSize
@@ -167,7 +177,19 @@ export async function mountArena(
         }
         sprite.visible = true
         sprite.texture = e.kind === 'food' ? lights.food : lights.pellet
-        sprite.tint = e.kind === 'food' ? foodColors[e.id % foodColors.length]! : 0xffc36b
+        const gold = e.kind === 'food' && e.eventId !== undefined
+        sprite.tint = gold
+          ? 0xffc450
+          : e.kind === 'food'
+            ? foodColors[e.id % foodColors.length]!
+            : 0xffc36b
+        if (gold) {
+          const r = e.radius * 1.4
+          goldMarks
+            .poly([px, py - r, px + r * 0.68, py, px, py + r, px - r * 0.68, py])
+            .fill(0xffdf81)
+            .stroke({ width: 1, color: 0xfff0c0 })
+        }
         sprite.width = sprite.height = e.radius * (e.kind === 'food' ? 4.7 : 3.4)
         sprite.position.set(px, py)
       } else {

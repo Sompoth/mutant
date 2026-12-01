@@ -3,13 +3,20 @@ import { performance, monitorEventLoopDelay } from 'node:perf_hooks'
 import type { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createGameServer } from '../../apps/server/src/server.js'
+import { requestedWorldEvent } from './event-option.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
-import { botConfig, networkConfig, simulationConfig } from '@mutant-io/game-config'
-import { FixedStepClock, type Arena } from '@mutant-io/simulation'
+import {
+  botConfig,
+  networkConfig,
+  simulationConfig,
+  worldEventConfig,
+} from '@mutant-io/game-config'
+import { FixedStepClock, groupCenter, type Arena } from '@mutant-io/simulation'
 
 const seconds = Number(process.argv.find((a) => a.startsWith('--seconds='))?.split('=')[1] ?? 15)
 if (!Number.isInteger(seconds) || seconds < 3 || seconds > 600)
   throw new Error('Use --seconds=3 through --seconds=600.')
+const requestedEvent = requestedWorldEvent(process.argv)
 const round = (value: number) => Number(value.toFixed(2))
 const mib = (bytes: number) => round(bytes / 1048576)
 const samples: number[] = []
@@ -93,6 +100,19 @@ async function measure(count: number, endpoint: string) {
           1000) /
           simulationConfig.ticksPerSecond,
     )
+    if (requestedEvent) {
+      const world = latest,
+        owner = world?.players.get(peers[0]!.frame!.self.id)
+      if (!world || !owner || !world.worldEvents.trigger(world, requestedEvent, groupCenter(owner)))
+        throw Error('Could not schedule the workload event')
+      const timeout = performance.now() + (worldEventConfig.announcement + 10) * 1000
+      while (world.worldEvents.state.phase === 'announced') {
+        if (performance.now() > timeout) throw Error('Workload event did not activate')
+        await delay(50)
+      }
+      if (world.worldEvents.state.phase !== 'active')
+        throw Error('Expected an active workload event')
+    }
     const botSeatsAtStart = (latest?.players.size ?? count) - count
     const initialFrames = peers.reduce((n, p) => n + p.frames, 0),
       first = bytes(),
@@ -137,6 +157,9 @@ async function measure(count: number, endpoint: string) {
     }
     console.log(
       JSON.stringify({
+        ...(requestedEvent
+          ? { event: requestedEvent, eventPhaseAtEnd: world.worldEvents.state.phase }
+          : {}),
         humanGuests: count,
         botSeatsAtStart,
         botSeatsAtEnd: world.players.size - count,

@@ -355,6 +355,143 @@
   background: url('/biome/evolutions.webp') var(--sprite-x) center / 300% 100% no-repeat;
   aspect-ratio: 1;
 }
+.map-event-time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: #f4deaa;
+}
+.event-banner {
+  --ink: #ffe19b;
+  margin-top: 8px;
+  width: max-content;
+  max-width: 235px;
+  color: var(--ink);
+  padding: 7px 10px;
+  border-left: 2px solid var(--ink);
+  border-radius: 2px 7px 7px 2px;
+  background: #192029ed;
+  box-shadow: 0 3px 14px #07101c4d;
+  animation: event-appear 0.3s ease-out;
+}
+.event-banner.black-hole {
+  --ink: #e3b9ff;
+  background: #221e30eb;
+}
+.event-banner div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.event-banner strong {
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 18px;
+  line-height: 1;
+}
+.event-banner i {
+  font-style: normal;
+}
+.event-banner span,
+.event-banner time {
+  font-size: 10px;
+}
+.event-banner time {
+  font-variant-numeric: tabular-nums;
+  color: white;
+}
+.event-banner p {
+  font-size: 10px;
+  color: #e0e5e9;
+  margin: 4px 0 0;
+  line-height: 1.35;
+}
+@keyframes event-appear {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .event-banner {
+    animation: none;
+  }
+}
+[data-motion='reduced'] .event-banner {
+  animation: none;
+}
+.switch-ability,
+.close-choice {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 10px;
+  color: #b9ebdc;
+}
+.switch-ability {
+  margin-top: 4px;
+}
+.unlock-tier {
+  color: #dae1e6;
+  font-size: 9px;
+  margin-top: 5px;
+}
+.species-card:disabled {
+  cursor: default;
+  border-style: dashed;
+  background: #172130;
+}
+.species-card:disabled .species-art {
+  opacity: 0.58;
+}
+.event-tools {
+  pointer-events: auto;
+  padding: 0;
+  font-size: 10px;
+  max-width: 220px;
+}
+.event-tools summary {
+  cursor: pointer;
+  padding: 7px 10px;
+}
+.event-tools > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px;
+}
+.event-tools button {
+  cursor: pointer;
+  border: 1px solid #42586b;
+  border-radius: 3px;
+  padding: 5px;
+  color: #d8e5ea;
+  background: #162232;
+}
+.event-tools button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.event-tools p {
+  grid-column: 1/-1;
+  font-size: 10px;
+}
+@media (max-width: 510px) {
+  .event-banner {
+    max-width: 180px;
+  }
+  .arena-hud:has(.event-banner) .evolution-choice {
+    top: auto;
+    bottom: 23%;
+  }
+  .switch-ability,
+  .event-tools summary {
+    min-height: 36px;
+  }
+}
 .evolution-choice {
   position: absolute;
   left: 50%;
@@ -489,7 +626,7 @@
 }
 @media (max-width: 510px) and (min-height: 720px) {
   .evolution-choice {
-    top: 135px;
+    top: 124px;
     bottom: auto;
   }
 }

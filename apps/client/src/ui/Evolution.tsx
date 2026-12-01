@@ -1,13 +1,28 @@
-import { evolutionConfig, speciesChoices, speciesRules, type Species } from '@mutant-io/game-config'
+import { firstUnlockMass, speciesChoices, speciesRules, type Species } from '@mutant-io/game-config'
 import type { GameSession } from '../game/session'
 import { Icon } from './Icons'
 
-export function EvolutionChoice({ choose }: { choose: (species: Species) => void }) {
+type View = ReturnType<GameSession['getSnapshot']>
+export function EvolutionChoice({
+  state,
+  choose,
+  close,
+}: {
+  state: View
+  choose: (species: Species) => void
+  close: () => void
+}) {
   return (
     <section className="evolution-choice hud-panel" aria-labelledby="evolution-heading">
       <header>
-        <h2 id="evolution-heading">Choose your evolution</h2>
-        <span>For this life</span>
+        <h2 id="evolution-heading">{state.species ? 'Switch ability' : 'Choose your evolution'}</h2>
+        {state.species ? (
+          <button className="close-choice" onClick={close} aria-label="Close ability choices">
+            Close
+          </button>
+        ) : (
+          <span>Unlocks by peak mass</span>
+        )}
       </header>
       <div className="evolution-options">
         {speciesChoices.map((id) => {
@@ -17,7 +32,10 @@ export function EvolutionChoice({ choose }: { choose: (species: Species) => void
               key={id}
               className={'species-card ' + id}
               aria-label={'Evolve into ' + species.name}
-              aria-describedby={'trait-' + id + ' power-' + id}
+              aria-describedby={'trait-' + id + ' power-' + id + ' tier-' + id}
+              disabled={
+                !state.unlocked.includes(id) || state.species === id || state.abilityActive > 0
+              }
               onClick={() => choose(id)}
             >
               <span className="species-art" aria-hidden="true" />
@@ -29,6 +47,13 @@ export function EvolutionChoice({ choose }: { choose: (species: Species) => void
                 {species.ability.name}
                 {species.ability.cost > 0 && <> · {species.ability.cost} mass</>}
               </span>
+              <small className="unlock-tier" id={'tier-' + id}>
+                {state.species === id
+                  ? 'Equipped'
+                  : (state.unlocked.includes(id) ? 'Unlocked · ' : 'Requires ') +
+                    species.unlockMass +
+                    ' mass'}
+              </small>
             </button>
           )
         })}
@@ -49,10 +74,10 @@ export function AbilityControl({
     return (
       <span
         className="ability-slot hud-panel"
-        title={'Ability locked until evolution at ' + evolutionConfig.unlockMass + ' mass'}
+        title={'Ability locked until evolution at ' + firstUnlockMass + ' mass'}
       >
         <Icon name="lock" size={15} />
-        {'Evolve at ' + evolutionConfig.unlockMass}
+        {'Evolve at ' + firstUnlockMass}
       </span>
     )
   const active = state.abilityActive > 0

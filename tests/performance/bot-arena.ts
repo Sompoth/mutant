@@ -24,6 +24,8 @@ const inputs = new Map<number, PlayerInput>(),
   activity: Record<string, number> = {},
   events: Record<string, number> = {}
 const evolutionAges: number[] = []
+const equippedLife = new Map<number, number>()
+let formSwitches = 0
 const castsBySpecies: Record<string, number> = {}
 const digest = createHash('sha256')
 const round = (value: number) => Number(value.toFixed(3))
@@ -49,10 +51,14 @@ for (let i = 0; i < seconds * simulationConfig.ticksPerSecond; i++) {
   maxDecisions = Math.max(maxDecisions, count)
   for (const event of world.events) {
     events[event.kind] = (events[event.kind] ?? 0) + 1
-    if (event.kind === 'evolve')
-      evolutionAges.push(
-        (world.tick - world.players.get(event.owner)!.bornAt) / simulationConfig.ticksPerSecond,
-      )
+    if (event.kind === 'evolve') {
+      const bornAt = world.players.get(event.owner)!.bornAt
+      if (equippedLife.get(event.owner) === bornAt) formSwitches++
+      else {
+        equippedLife.set(event.owner, bornAt)
+        evolutionAges.push((world.tick - bornAt) / simulationConfig.ticksPerSecond)
+      }
+    }
     if (event.kind === 'ability-start' && event.species)
       castsBySpecies[event.species] = (castsBySpecies[event.species] ?? 0) + 1
     if (event.kind === 'death')
@@ -106,6 +112,7 @@ console.log(
       livingRangeAfterFill: [minLiving, maxLiving],
       events,
       castsBySpecies,
+      formSwitches,
       medianEvolutionSeconds: evolutionAges.length ? round(percentile(evolutionAges, 0.5)) : null,
       completedLives: lives.length,
       medianCompletedLifeSeconds: round(percentile(lives, 0.5)),

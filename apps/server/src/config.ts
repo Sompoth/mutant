@@ -23,6 +23,7 @@ export function readArenaOptions(
     capacity: setting('ROOM_CAPACITY', networkConfig.capacity, 100),
     populationTarget: setting('ROOM_POPULATION_TARGET', botConfig.targetPopulation, 100, 0),
     botDifficulty: difficulty as BotDifficulty,
+    eventTools: development && env.NODE_ENV !== 'production',
     botDiagnostics: development && env.NODE_ENV !== 'production',
     graceSeconds: setting('RECONNECT_SECONDS', networkConfig.graceSeconds, 60),
     protectionSeconds: setting('SPAWN_PROTECTION_SECONDS', networkConfig.protectionSeconds, 15),

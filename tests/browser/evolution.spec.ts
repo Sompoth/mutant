@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { speciesChoices, speciesRules, evolutionConfig } from '@mutant-io/game-config'
+import { speciesChoices, speciesRules } from '@mutant-io/game-config'
 import { Arena, groupCenter } from '@mutant-io/simulation'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
@@ -36,7 +36,7 @@ for (const species of speciesChoices)
       const c = [...player.cells][0]!,
         r = [...rival.cells][0]!
       // The host arranges a near-threshold encounter. Selection and abilities use normal guest inputs.
-      world.setPlayerMass(player.id, evolutionConfig.unlockMass - 1)
+      world.setPlayerMass(player.id, speciesRules[species].unlockMass - 1)
       world.setPlayerMass(rival.id, 300)
       r.x = c.x
       r.y = c.y + 200
@@ -155,6 +155,15 @@ test('uses the same life choice and ability controls in the offline practice are
   await tools.click()
   await shield.click()
   await expect(page.locator('#ability-status')).toHaveText(/Active/)
+  const change = page.getByRole('button', { name: 'Switch ability', exact: true })
+  await change.click()
+  const menu = page.getByRole('region', { name: 'Switch ability' })
+  await expect(menu.getByRole('button', { name: 'Evolve into Phantom' })).toBeDisabled()
+  await expect(menu).toContainText('Requires 500 mass')
+  await expect(menu.getByRole('button', { name: 'Evolve into Predator' })).toBeEnabled()
+  await menu.getByRole('button', { name: 'Evolve into Predator' }).click()
+  await expect(page.getByRole('button', { name: 'Use Rapid Dash' })).toBeVisible()
+  await expect(page.locator('#ability-status')).toContainText('Cooldown')
   await tools.click()
   await page.getByRole('button', { name: 'Reset arena' }).click()
   await expect(shield).toHaveCount(0)

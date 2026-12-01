@@ -227,6 +227,40 @@ describe('authoritative public rooms over real WebSockets', () => {
       await defender.leave()
     }
   })
+  it('replicates a switched form after mass loss and preserves its shared cooldown', async () => {
+    const owner = await join('Switcher'),
+      observer = await join('Witness')
+    const arena = worlds.at(-1)!,
+      id = owner.frame!.self.id,
+      player = arena.players.get(id)!
+    try {
+      const near = [...arena.players.get(observer.frame!.self.id)!.cells][0]!,
+        cell = [...player.cells][0]!
+      near.x = cell.x
+      near.y = cell.y + 300
+      arena.index.update(near)
+      arena.setPlayerMass(id, 150)
+      owner.input({ ...idleInput, evolve: 'phantom' })
+      await vi.waitFor(() => expect(owner.notices.at(-1)).toMatch(/locked/))
+      owner.input({ ...idleInput, evolve: 'predator', ability: true })
+      await vi.waitFor(() => expect(owner.frame!.self.abilityReadyAt).toBeGreaterThan(0))
+      const cooldown = owner.frame!.self.abilityReadyAt
+      arena.setPlayerMass(id, 300)
+      arena.setPlayerMass(id, 40)
+      await vi.waitFor(() => expect(player.abilityUntil).toBe(0))
+      owner.input({ ...idleInput, evolve: 'titan', ability: true })
+      await vi.waitFor(() =>
+        expect(observer.frame?.forms.find((p) => p.id === id)?.species).toBe('titan'),
+      )
+      expect(owner.frame!.self.abilityReadyAt).toBe(cooldown)
+      expect(owner.frame!.self.peakMass).toBe(300)
+      expect(owner.notices.at(-1)).toMatch(/cooling/)
+      expect(arena.massFlow.abilitySpent).toBe(6)
+    } finally {
+      await owner.leave()
+      await observer.leave()
+    }
+  })
   it('cancels phase on a dropped socket, preserves the cooldown on reconnect and filters private failure feedback', async () => {
     const owner = await join('Phase'),
       rival = await join('Observer')
@@ -238,7 +272,7 @@ describe('authoritative public rooms over real WebSockets', () => {
     try {
       const witness = world.players.get(rival.frame!.self.id)!,
         w = [...witness.cells][0]!
-      world.setPlayerMass(id, 310)
+      world.setPlayerMass(id, 510)
       world.setPlayerMass(witness.id, 300)
       w.x = body.x + 200
       w.y = body.y

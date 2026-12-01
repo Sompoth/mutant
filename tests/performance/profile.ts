@@ -1,6 +1,9 @@
 import os from 'node:os'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
 import { preview, type PreviewServer } from 'vite'
+import { requestedWorldEvent } from './event-option.js'
+import { publicWorld } from '../../apps/server/src/arena-room.js'
+import { groupCenter, ticksFor, type Arena } from '@mutant-io/simulation'
 import { createGameServer } from '../../apps/server/src/server.js'
 
 async function measure(page: Page) {
@@ -41,7 +44,23 @@ async function measure(page: Page) {
   })
 }
 
-const game = createGameServer({ handleSignals: false })
+const event = requestedWorldEvent(process.argv)
+let liveWorld: Arena | undefined
+const game = createGameServer({
+  handleSignals: false,
+  ...(event
+    ? {
+        arena: {
+          populationTarget: 0,
+          protectionSeconds: 0,
+          createWorld: () => {
+            liveWorld = publicWorld(1701)
+            return liveWorld
+          },
+        },
+      }
+    : {}),
+})
 let browser: Browser | undefined, site: PreviewServer | undefined
 try {
   await game.multiplayer.listen(0, '127.0.0.1')
@@ -54,7 +73,14 @@ try {
       host: '127.0.0.1',
       port: 0,
       strictPort: true,
-      proxy: { '/health': 'http://127.0.0.1:' + address.port },
+      proxy: {
+        '/health': 'http://127.0.0.1:' + address.port,
+        '/arena-net': {
+          target: 'http://127.0.0.1:' + address.port,
+          ws: true,
+          rewrite: (path) => path.replace(/^\/arena-net/, ''),
+        },
+      },
     },
   })
   const origin = site.resolvedUrls?.local[0]
@@ -70,6 +96,7 @@ try {
       node: process.version,
       chromium: browser.version(),
       quality,
+      event: event ?? null,
     }),
   )
   for (const [width, height, dpr] of [
@@ -93,9 +120,19 @@ try {
         await page.getByRole('combobox', { name: 'Graphics quality' }).selectOption('low')
         await page.getByRole('button', { name: 'Close settings' }).click()
       }
-      await page.getByRole('button', { name: 'Play sandbox' }).click()
+      await page.getByRole('button', { name: event ? 'Play online' : 'Play sandbox' }).click()
       await expect(page.getByLabel('Frame rate', { exact: true })).toHaveText(/^[1-9]\d*$/)
-      await expect(page.locator('.sandbox-tools')).toHaveCount(0)
+      await expect(page.locator('.sandbox-tools, .event-tools')).toHaveCount(0)
+      if (event) {
+        await expect(page.getByLabel('Owned cells')).toHaveText('1')
+        const arena = liveWorld,
+          player = arena?.players.values().next().value
+        if (!arena || !player || !arena.worldEvents.trigger(arena, event, groupCenter(player)))
+          throw Error('Could not start the profile event')
+        const warm = arena.worldEvents.state.until + ticksFor(8)
+        while (arena.tick < warm) arena.step()
+        await expect(page.getByLabel('World event', { exact: true })).toContainText('Active')
+      }
       await page.keyboard.down('ArrowRight')
       const result = await Promise.race([
         measure(page),
@@ -107,6 +144,7 @@ try {
       if ((await page.pageErrors()).length)
         throw new Error('Uncaught browser error during profiling')
       console.log(JSON.stringify({ width, height, dpr, ...result }))
+      if (event) await page.getByRole('button', { name: 'Leave arena' }).click()
     } finally {
       await page.close()
     }

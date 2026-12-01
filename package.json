@@ -15,6 +15,7 @@
     "test": "pnpm build:packages && vitest run",
     "test:e2e": "pnpm build:packages && playwright test",
     "profile:client": "pnpm build && tsx tests/performance/profile.ts",
+    "profile:events": "pnpm build:packages && node --expose-gc --import tsx tests/performance/world-events.ts",
     "profile:bots": "pnpm build:packages && tsx tests/performance/bot-arena.ts",
     "load:arena": "pnpm build:packages && tsx tests/performance/arena-load.ts",
     "lint": "eslint . --max-warnings 0",

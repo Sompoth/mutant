@@ -1,4 +1,5 @@
 export * from './evolution.js'
+export * from './world-events.js'
 
 /** The server and local simulation advance at the same fixed tick rate. */
 export const simulationConfig = Object.freeze({ ticksPerSecond: 30 })
@@ -26,9 +27,9 @@ export const arenaConfig = Object.freeze({
   cohesionPerSecond: 1.8,
   separationPerSecond: 9,
   metabolicFloor: 10,
-  metabolicRatePerSecond: 0.006,
+  metabolicRatePerSecond: 0.002,
   decayAboveMass: 240,
-  decayPerSecond: 0.012,
+  decayPerSecond: 0.004,
   maxCells: 16,
   minSplitMass: 32,
   splitImpulse: 430,

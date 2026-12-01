@@ -7,7 +7,7 @@ import {
   type BotObservation,
 } from '@mutant-io/shared'
 import { networkConfig as net } from '@mutant-io/game-config'
-import type { Entity, PlayerInput } from '@mutant-io/simulation'
+import type { EventControl, Entity, PlayerInput } from '@mutant-io/simulation'
 import { GameSession } from '../game/session'
 import { ArenaReplica } from './replica'
 
@@ -41,6 +41,8 @@ export class OnlineSession extends GameSession {
       bots: 0,
       botCellsEaten: 0,
       supportsBotDiagnostics: false,
+      supportsEventTools: false,
+      participation: null,
       decisions: [],
     }
     this.publish()
@@ -72,6 +74,7 @@ export class OnlineSession extends GameSession {
     this.pingNonce = 0
     room.onMessage('frame', (frame: ArenaSnapshot) => {
       if (this.room !== room || frame.v !== ARENA_PROTOCOL || !this.replica.apply(frame)) return
+      this.network!.participation = frame.participation
       this.network!.distortion = frame.distortion
       this.network!.decisions = this.network!.decisions.filter((row) =>
         this.world.arena.players.has(row.id),
@@ -80,6 +83,7 @@ export class OnlineSession extends GameSession {
       for (const id of frame.guards) this.guards.add(id)
       this.network!.botCellsEaten = frame.botCellsEaten ?? 0
       if (frame.baseline) {
+        this.network!.supportsEventTools = import.meta.env.DEV && frame.eventTools === true
         this.network!.supportsBotDiagnostics = import.meta.env.DEV && frame.botDiagnostics === true
         this.network!.decisions = []
         if (this.debugOpen && this.network!.supportsBotDiagnostics) room.send('bot-debug', true)
@@ -193,6 +197,10 @@ export class OnlineSession extends GameSession {
     if (!open) this.network!.decisions = []
     if (import.meta.env.DEV && this.network!.supportsBotDiagnostics)
       this.room?.send('bot-debug', open)
+  }
+  override eventControl(command: EventControl) {
+    if (import.meta.env.DEV && this.network!.supportsEventTools && this.network!.state === 'live')
+      this.room?.send('event-control', command)
   }
   override respawn() {
     if (this.network!.state === 'live') this.room?.send('respawn', ARENA_PROTOCOL)

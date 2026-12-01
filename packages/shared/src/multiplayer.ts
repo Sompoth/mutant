@@ -5,9 +5,17 @@ import {
   type BotDifficulty,
   type BotPersonality,
 } from '@mutant-io/game-config'
-import type { ArenaEvent, Entity, Player, PlayerInput, Steering } from '@mutant-io/simulation'
+import type {
+  Participation,
+  WorldEventState,
+  ArenaEvent,
+  Entity,
+  Player,
+  PlayerInput,
+  Steering,
+} from '@mutant-io/simulation'
 
-export const ARENA_PROTOCOL = 2
+export const ARENA_PROTOCOL = 3
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -24,6 +32,9 @@ export type BotActivity =
   | 'line up hazard'
   | 'push hazard'
   | 'leave edge'
+  | 'seek gold'
+  | 'patrol event'
+  | 'escape anomaly'
 export interface BotObservation {
   id: number
   personality: BotPersonality
@@ -37,16 +48,21 @@ export interface Ranking {
   bot?: true
 }
 export type OwnerState = Omit<Player, 'cells'>
+export type FoodMove = [id: number, x: number, y: number]
 export interface ArenaSnapshot {
   v: number
   tick: number
   ack: number
   baseline: boolean
   reconnectSeconds?: number
+  eventTools?: true
+  worldEvent: WorldEventState
+  participation: Participation | null
   botDiagnostics?: true
   botCellsEaten?: number
   self: OwnerState
   bodies: Entity[]
+  movedFood?: FoodMove[]
   removed: number[]
   events: ArenaEvent[]
   forms: {

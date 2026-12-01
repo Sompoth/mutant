@@ -100,7 +100,7 @@ export function SandboxTools({ session }: { session: LocalSession }) {
             </dd>
           </div>
         </dl>
-        {state.message && (
+        {state.message && !state.message.startsWith('Event ') && (
           <div className="tool-message" role="status">
             {state.message}
           </div>

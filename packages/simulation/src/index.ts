@@ -15,6 +15,7 @@ export type {
 } from './entities.js'
 export * from './arena.js'
 export * from './evolution.js'
+export * from './world-events.js'
 export type { ArenaEvent, ArenaEventKind } from './events.js'
 export * from './fixed-step.js'
 export * from './sandbox.js'

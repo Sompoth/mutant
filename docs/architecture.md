@@ -26,9 +26,15 @@ The simulation records the position of the last cell lost by each owner. A respa
 
 ## Species and visibility
 
-The rule registry in `game-config` sets each species' passives, cost, targeting, cooldown, duration and interactions. The server and local arena consume the same evolution and ability intentions. The simulation gives every living owner a single choice based on its peak mass. Ability state, aim and cooldown use absolute simulation ticks. Disconnect cancels an active ability while preserving its cooldown during the reconnect window.
+The rule registry in `game-config` sets each species' passives, cost, targeting, cooldown, duration and interactions. The server and local arena consume the same evolution and ability intentions. The simulation derives per-species eligibility from each living owner’s peak mass. An owner can switch unlocked forms after an active effect ends. One absolute cooldown is shared across choices. Ability state, aim and cooldown use absolute simulation ticks. Disconnect cancels an active ability while preserving its cooldown during the reconnect window.
 
 Arena protocol v2 adds selection and activation inputs, visible species and ability intervals, and a subscriber-specific nearby-distortion bit. A phased owner's private frame still carries its cells. Opponents receive removals, and the room filters coordinates from bodies, events, interpolation history and AI diagnostics. The browser builds its minimap from admitted bodies. AI perception shares the room's visibility predicate. The renderer plays the authoritative dash from snapshots. [Evolution rules and verification](stage-5.md)
+
+## World events
+
+Each arena owns one fixed-tick event controller with a separate seeded random stream. It schedules a single region, advances its public phase and expires temporary food and force state. The same controller drives local sessions and online rooms. The spatial hash, regular collision pass and mass ledger resolve event interactions. AI uses the public region and its ordinary visibility-filtered decisions.
+
+Arena protocol v3 puts the current event phase, center and deadlines on every frame. Each recipient gets only their own collected mass, exposure and drain. Newly visible nutrients arrive in full. Known nutrients moved by gravity use compact ID and position updates within the same visibility filter. Joining and reconnecting use the same baseline. Development hosts validate event commands from ready seats. Production rooms omit the handler and the client controls. [Rules and verification](stage-6.md)
 
 ## Presentation outcomes
 

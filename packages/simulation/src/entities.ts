@@ -29,6 +29,8 @@ export interface Cell extends Moving {
 export interface Food extends Disc {
   kind: 'food'
   mass: number
+  eventId?: number
+  movedAt?: number
 }
 export interface Pellet extends Moving {
   kind: 'pellet'
@@ -50,7 +52,9 @@ export interface PlayerInput {
   evolve?: Species
   ability?: boolean
 }
-export const idleInput: PlayerInput = { steering: { mode: 'idle' } }
+export const idleInput: Readonly<PlayerInput> = Object.freeze({
+  steering: Object.freeze({ mode: 'idle' as const }),
+})
 
 export function neutralEvolution() {
   return {

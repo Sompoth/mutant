@@ -1,6 +1,8 @@
 import { arenaConfig as rules, sandboxConfig as practice } from '@mutant-io/game-config'
 import {
   createSandbox,
+  controlWorldEvent,
+  type EventControl,
   FixedStepClock,
   radiusForMass,
   type PlayerInput,
@@ -20,6 +22,10 @@ export class LocalSession extends GameSession {
     const failure = arena.actionFailures.get(player.id)
     if (failure) this.actionNotice(failure)
     if (player.diedAt === arena.tick) this.stop()
+  }
+  override eventControl(command: EventControl) {
+    if (import.meta.env.DEV)
+      this.notify(controlWorldEvent(this.world.arena, this.world.player, command))
   }
   override respawn() {
     this.stop()

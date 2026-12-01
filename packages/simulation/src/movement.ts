@@ -4,6 +4,13 @@ import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 
 const speedAtUnitMass = rules.speedAtStartMass * rules.startMass ** rules.speedMassExponent
 
+export function movementSpeed(mass: number, player?: Player) {
+  return (
+    ((player?.species ? speciesRules[player.species].speed : 1) * speedAtUnitMass) /
+    mass ** rules.speedMassExponent
+  )
+}
+
 export function aimVector(input: Steering, origin: Point): Point {
   if (input.mode === 'idle' || !Number.isFinite(input.x) || !Number.isFinite(input.y))
     return { x: 0, y: 0 }
@@ -19,7 +26,7 @@ export function aimVector(input: Steering, origin: Point): Point {
 
 export function moveCell(cell: Cell, input: Steering, center: Point, player?: Player, tick = 0) {
   const form = player?.species ? speciesRules[player.species] : undefined
-  const speed = ((form?.speed ?? 1) * speedAtUnitMass) / cell.mass ** rules.speedMassExponent
+  const speed = movementSpeed(cell.mass, player)
   if (
     player &&
     form?.ability.effect === 'dash' &&

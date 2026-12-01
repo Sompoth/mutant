@@ -4,6 +4,7 @@ import type { GameSession } from '../game/session'
 import { attachArenaInput } from '../input/arena-input'
 import { speciesRules } from '@mutant-io/game-config'
 import { AbilityControl, EvolutionChoice } from './Evolution'
+import { EventTools, EventBanner } from './WorldEvents'
 import { Icon } from './Icons'
 import { Joystick } from './Joystick'
 import { SandboxTools } from './SandboxTools'
@@ -26,6 +27,7 @@ export function Sandbox({
 }) {
   const [session] = useState(() => supplied ?? new LocalSession())
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
+  const [switching, setSwitching] = useState(false)
   const online = state.network
   const live = !online || online.state === 'live'
   const surface = useRef<HTMLDivElement>(null)
@@ -67,7 +69,11 @@ export function Sandbox({
         tabIndex={0}
         aria-label={online ? 'Online arena controls' : 'Local arena controls'}
       />
-      <section className="hud arena-hud" aria-label={online ? 'Online arena' : 'Local sandbox'}>
+      <section
+        data-motion={settings.reduced ? 'reduced' : 'full'}
+        className="hud arena-hud"
+        aria-label={online ? 'Online arena' : 'Local sandbox'}
+      >
         <div className="field-title arena-title">
           <div className="eyebrow">
             <span className="live-indicator" />
@@ -111,6 +117,16 @@ export function Sandbox({
                   (state.cells > 1 ? 'Divided' : 'Single cell')
                 : 'Life ended'}
           </p>
+          {live && state.alive && state.species && (
+            <button
+              className="switch-ability hud-panel"
+              aria-expanded={switching}
+              onClick={() => setSwitching(!switching)}
+            >
+              Switch ability
+            </button>
+          )}
+          <EventBanner state={state} audio={audio} live={live} />
           {live && state.distortion && (
             <p role="status" className="distortion-cue">
               Nearby distortion
@@ -127,6 +143,7 @@ export function Sandbox({
             )}
           </div>
           <Leaderboard state={state} />
+          {import.meta.env.DEV && live && state.eventTools && <EventTools session={session} />}
           {import.meta.env.DEV && live && online?.supportsBotDiagnostics && (
             <details
               className="bot-debug hud-panel"
@@ -201,9 +218,12 @@ export function Sandbox({
                 </p>
               </div>
               <Joystick session={session} />
-              {state.evolutionAvailable && (
+              {(state.evolutionAvailable || (state.species && switching)) && (
                 <EvolutionChoice
+                  state={state}
+                  close={() => setSwitching(false)}
                   choose={(id) => {
+                    setSwitching(false)
                     session.evolve(id)
                     surface.current?.focus({ preventScroll: true })
                   }}
@@ -292,6 +312,7 @@ export function Sandbox({
                 className="enter-sandbox"
                 ref={respawnButton}
                 onClick={() => {
+                  setSwitching(false)
                   session.respawn()
                   surface.current?.focus({ preventScroll: true })
                 }}

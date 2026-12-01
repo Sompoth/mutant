@@ -1,5 +1,4 @@
 export const evolutionConfig = Object.freeze({
-  unlockMass: 300,
   distortionRadius: 240,
   dashSpeed: 600,
   dashStepRadiusFraction: 0.5,
@@ -9,6 +8,7 @@ export type Species = 'predator' | 'titan' | 'phantom'
 export type AbilityEffect = 'dash' | 'shield' | 'phase'
 interface SpeciesRules {
   name: string
+  unlockMass: number
   description: string
   speed: number
   splitImpulse: number
@@ -31,6 +31,7 @@ interface SpeciesRules {
 export const speciesRules = {
   predator: {
     name: 'Predator',
+    unlockMass: 150,
     description: 'Move faster. Split farther.',
     speed: 1.08,
     splitImpulse: 1.15,
@@ -52,6 +53,7 @@ export const speciesRules = {
   },
   titan: {
     name: 'Titan',
+    unlockMass: 300,
     description: 'Armored. Shield blocks absorption.',
     speed: 0.92,
     splitImpulse: 1,
@@ -73,6 +75,7 @@ export const speciesRules = {
   },
   phantom: {
     name: 'Phantom',
+    unlockMass: 500,
     description: 'Merge sooner. Attacks break stealth.',
     speed: 1.05,
     splitImpulse: 1,
@@ -95,6 +98,7 @@ export const speciesRules = {
 } as const satisfies Record<Species, SpeciesRules>
 
 export const speciesChoices = Object.freeze(Object.keys(speciesRules) as Species[])
+export const firstUnlockMass = Math.min(...speciesChoices.map((id) => speciesRules[id].unlockMass))
 export function isSpecies(value: unknown): value is Species {
   return typeof value === 'string' && Object.hasOwn(speciesRules, value)
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { arenaConfig } from '@mutant-io/game-config'
 import type { LocalSession } from '../game/local-session'
+import { EventMapRegion } from './WorldEvents'
 import { Icon } from './Icons'
 
 type View = ReturnType<LocalSession['getSnapshot']>
@@ -55,6 +56,13 @@ export function Minimap({ state }: { state: View }) {
       <div>
         <Icon name="map" size={13} />
         <span>Minimap</span>
+        {(state.worldEvent.phase === 'announced' ||
+          state.worldEvent.phase === 'active' ||
+          state.worldEvent.phase === 'ending') && (
+          <time className="map-event-time" aria-label="Minimap event countdown">
+            {state.eventSeconds}s
+          </time>
+        )}
       </div>
       <svg viewBox="0 0 100 100" role="img" aria-label={'Arena map, ' + state.region}>
         <rect width="100" height="100" fill="#111b31" />
@@ -66,6 +74,7 @@ export function Minimap({ state }: { state: View }) {
           strokeOpacity=".23"
           strokeWidth=".6"
         />
+        <EventMapRegion event={state.worldEvent} />
         {state.contacts
           .filter((c) => !c.local)
           .map((c) => (

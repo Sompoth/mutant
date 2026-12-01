@@ -2,12 +2,14 @@ import {
   arenaConfig as rules,
   botConfig as tuning,
   botDifficulties,
+  worldEventConfig as eventTuning,
   botProfiles,
   type BotDifficulty,
   type BotPersonality,
 } from '@mutant-io/game-config'
 import {
   groupCenter,
+  eventRegion,
   absorptionRatio,
   canEvolve,
   abilityFailure,
@@ -170,6 +172,8 @@ export class BotBrain {
         }
       }
     }
+    const region = eventRegion(arena.worldEvents.state)
+    const eventDistance = region ? distance(center, region.center) : Infinity
     let choice: Decision
     const tactic =
       !passive &&
@@ -177,11 +181,17 @@ export class BotBrain {
       this.hazardTactic(arena, player, lead, threat ?? prey, hazards)
     if (tactic && (!threat || threatScore < tuning.breakOffHazardUrgency)) choice = tactic
     else if (threat) choice = towards('flee', fleePoint(center, threat), threat.id)
+    else if (
+      region?.kind === 'black-hole' &&
+      this.personality === 'Survivor' &&
+      eventDistance < region.radius + eventTuning.survivorBuffer
+    )
+      choice = towards('escape anomaly', fleePoint(center, region.center))
     else {
       const spread = Math.max(...cells.map((c) => distance(c, center)))
       const mergeReady = cells.length > 1 && cells.every((c) => c.mergeAt <= arena.tick)
       if (cells.length > 1 && (mergeReady || spread > tuning.regroupDistance)) {
-        choice = { activity: 'regroup', input: idleInput }
+        choice = { activity: 'regroup', input: { steering: idleInput.steering } }
       } else if (
         Math.min(center.x, center.y, rules.size - center.x, rules.size - center.y) <
         lead.radius + tuning.edgeRecoveryMargin
@@ -191,7 +201,28 @@ export class BotBrain {
         const food = this.foodTarget(seen, center, lead, arena.tick, remembered)
         if (prey && preyScore > (food?.score ?? 0))
           choice = this.pursuit(arena, player, lead, prey, hazards, rivals)
-        else if (food) choice = towards('forage', food.body, food.body.id)
+        else if (
+          region?.kind === 'golden-rain' &&
+          this.personality === 'Farmer' &&
+          eventDistance < eventTuning.farmerApproachRange &&
+          (eventDistance > region.radius ||
+            (food?.body.kind === 'food' && food.body.eventId !== undefined))
+        )
+          choice =
+            food?.body.kind === 'food' && food.body.eventId !== undefined
+              ? towards('seek gold', food.body, food.body.id)
+              : towards('seek gold', region.center)
+        else if (
+          region &&
+          this.personality === 'Hunter' &&
+          eventDistance < eventTuning.hunterApproachRange
+        ) {
+          const angle = (player.id + arena.worldEvents.state.id) * 2.399963229728653
+          choice = towards('patrol event', {
+            x: region.center.x + Math.cos(angle) * region.radius * eventTuning.hunterPatrolRadius,
+            y: region.center.y + Math.sin(angle) * region.radius * eventTuning.hunterPatrolRadius,
+          })
+        } else if (food) choice = towards('forage', food.body, food.body.id)
         else {
           if (
             !this.waypoint ||
@@ -223,17 +254,24 @@ export class BotBrain {
         )
       }
     }
-    if (canEvolve(player)) {
-      choice.input.evolve =
-        this.personality === 'Hunter'
-          ? 'predator'
-          : this.personality === 'Trickster'
-            ? 'phantom'
-            : this.personality === 'Opportunist'
-              ? threat
-                ? 'phantom'
-                : 'predator'
-              : 'titan'
+    const preferred =
+      this.personality === 'Hunter'
+        ? 'predator'
+        : this.personality === 'Trickster' || (this.personality === 'Opportunist' && threat)
+          ? 'phantom'
+          : this.personality === 'Opportunist'
+            ? prey
+              ? 'predator'
+              : (player.species ?? 'predator')
+            : 'titan'
+    const equip = canEvolve(player, preferred) ? preferred : (player.species ?? 'predator')
+    if (
+      equip !== player.species &&
+      canEvolve(player, equip) &&
+      (!player.species || player.abilityReadyAt <= arena.tick) &&
+      !activeAbility(player, arena.tick)
+    ) {
+      choice.input.evolve = equip
     } else if (
       player.species &&
       !choice.input.split &&

@@ -21,11 +21,20 @@ Open the observation field in two tabs or browsers. Enter guest names and choose
 
 A dropped connection leaves your cells in play and vulnerable. Keep the tab open to reconnect within the default 12-second window. **Respawn** starts a new life at a random clear location at least 2,400 world units from where your last cell died. After a server restart or expired reservation, **Join new arena** starts fresh. The room capacity, snapshot rate, spawn shield and reconnection window are configurable in the root environment. Set `ROOM_POPULATION_TARGET` to a total participant target or to `0` for human-only rooms. `BOT_DIFFICULTY` accepts `easy`, `normal` or `hard`. [Room protocol](docs/stage-3.md) · [Opponent behavior and measurements](docs/stage-4.md)
 
-In both modes, every second of a life drains 0.6% of the organism’s current total mass, down to 10. A 40-mass organism with no food reaches about 28 after one minute. Cells above 240 also lose 1.2% of their excess per second. Splitting distributes ordinary metabolism across all your cells.
+In both modes, every second of a life drains 0.2% of the organism’s current total mass, down to 10. A 40-mass organism with no food retains about 35.5 after one minute. Cells above 240 also lose 0.4% of their excess per second. Splitting distributes ordinary metabolism across all your cells.
 
 ## Evolution
 
-Reach 300 total living mass to choose a species. The choice stays available if your mass falls. **Predator** can dash in its aim direction for 6 mass. **Titan** can raise a shield that stops both sides from absorbing each other. **Phantom** can vanish for three seconds. Ejecting or splitting reveals it early. Press **Q** or tap the named ability. The control shows the active time and cooldown. Respawning begins a neutral life. [Species rules and playtest](docs/stage-5.md)
+Your highest total mass this life unlocks abilities. **Predator** unlocks Rapid Dash at **150 mass**, **Titan** unlocks Energy Shield at **300**, and **Phantom** unlocks Phase Shift at **500**. After choosing your first form, select **Switch ability** below your vitals to equip any unlocked form. Your unlocks survive mass loss. Switching preserves the current cooldown and becomes available when an active effect ends. Press **Q** or tap the named ability to use it. Respawning starts a new unlock track.
+
+## World events
+
+Every three to five minutes, the arena announces an event and marks its location on the minimap. You have 15 seconds to approach or steer clear.
+
+- **Golden Rain** lasts 45 seconds. Collect golden diamonds worth 6 mass each.
+- **Black Hole** lasts 30 seconds. The outer ring pulls organisms, nutrients and ejected mass inward. The inner ring drains mass. Steer outward to escape, even while shielded or phased.
+
+Afterward, a personal summary shows what you collected or how long you were exposed and how much mass you lost. In a development session, open **Event tools** to trigger, inspect or cancel either event. [Event rules and verification](docs/stage-6.md)
 
 ## Play the local sandbox
 
@@ -39,6 +48,7 @@ You start at mass 40. Follow the food trail to the right to grow and reach a sma
 | Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup. |
 | W or **Eject**      | Tap to eject once, or hold the key to keep firing. In WASD mode, E ejects and W moves up.                                 |
 | Q or ability button | Activate your current species ability.                                                                                    |
+| **Switch ability**  | Open the unlocked forms and equip another ability.                                                                        |
 | **Respawn**         | Start another life in the same arena.                                                                                     |
 
 In development, **Lab tools** can place food, dummies or a hazard ahead of your oldest cell, adjust total mass, show collision circles and spatial buckets, and reset the arena to a chosen seed. Starting another sandbox session also starts a fresh arena. [Stage 1 rules and verification](docs/stage-1.md)
@@ -61,6 +71,7 @@ During play, rank compares the total mass of living players and practice dummies
 | `pnpm test`                             | Run simulation, contract, prediction, HTTP and WebSocket integration tests.                                                 |
 | `pnpm exec playwright install chromium` | Install the browser used by the end-to-end suite.                                                                           |
 | `pnpm test:e2e`                         | Start an isolated client and server on ports 15173 and 12567 and run desktop and mobile Chromium tests.                     |
+| `pnpm profile:events`                   | Run 120 event cycles with cleanup assertions and post-GC heap sampling.                                                     |
 | `pnpm profile:bots`                     | Run 15 simulated minutes with 40 AI and a repeatable seed. Reports survival, consumption, entity counts and tick times.     |
 | `pnpm load:arena`                       | Measure 10, 25 and 50 WebSocket guests with the regular AI population policy.                                               |
 | `pnpm lint`                             | Run ESLint, including React Hooks rules.                                                                                    |

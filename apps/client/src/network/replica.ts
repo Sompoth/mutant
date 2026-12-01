@@ -90,7 +90,14 @@ export class ArenaReplica {
     }
     if (body.kind === 'pellet') arena.pellets.delete(body)
     if (body.kind === 'hazard') arena.hazards.delete(body)
-    if (body.kind === 'food') arena.foodCount--
+    if (body.kind === 'food' && body.eventId === undefined) arena.foodCount--
+  }
+  private sample(body: Entity, tick: number) {
+    const samples = this.samples.get(body.id) ?? []
+    if (samples.at(-1)?.tick === tick) samples.pop()
+    samples.push({ tick, x: body.x, y: body.y })
+    if (samples.length > net.maxSnapshots) samples.shift()
+    this.samples.set(body.id, samples)
   }
   apply(frame: ArenaSnapshot) {
     if (!frame.baseline && frame.tick < this.latest) return false
@@ -110,6 +117,8 @@ export class ArenaReplica {
       this.newestSeq = frame.ack
     }
     if (frame.baseline || frame.tick > this.latest) this.ticksSinceSnapshot = 0
+    arena.worldEvents.state = frame.worldEvent
+    const previousTick = this.latest
     this.latest = arena.tick = frame.tick
     if (this.world.player.id !== frame.self.id) this.world.player = owner(frame.self.id)
     const self = this.world.player
@@ -127,15 +136,25 @@ export class ArenaReplica {
           arena.players.set(p.id, p)
         } else if (body.kind === 'pellet') arena.pellets.add(body)
         else if (body.kind === 'hazard') arena.hazards.add(body)
-        else arena.foodCount++
+        else if (body.eventId === undefined) arena.foodCount++
       }
       arena.index.update(body)
-      if (body.kind === 'food' || (body.kind === 'cell' && body.owner === self.id)) continue
-      const samples = this.samples.get(body.id) ?? []
-      if (samples.at(-1)?.tick === frame.tick) samples.pop()
-      samples.push({ tick: frame.tick, x: body.x, y: body.y })
-      if (samples.length > net.maxSnapshots) samples.shift()
-      this.samples.set(body.id, samples)
+      if (
+        (body.kind === 'food' && body.movedAt === undefined) ||
+        (body.kind === 'cell' && body.owner === self.id)
+      )
+        continue
+      this.sample(body, frame.tick)
+    }
+    for (const [id, x, y] of frame.movedFood ?? []) {
+      const food = arena.entities.get(id)
+      if (food?.kind !== 'food') continue
+      if (!this.samples.has(id)) this.sample(food, previousTick)
+      food.x = x
+      food.y = y
+      food.movedAt = frame.tick
+      arena.index.update(food)
+      this.sample(food, frame.tick)
     }
     for (const state of frame.forms) {
       const p = arena.players.get(state.id)

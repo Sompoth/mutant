@@ -1,6 +1,7 @@
 import {
   arenaConfig as rules,
   simulationConfig,
+  worldEventRules,
   speciesRules,
   isSpecies,
 } from '@mutant-io/game-config'
@@ -24,11 +25,13 @@ import {
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 import { moveCell, updateAim, separateSiblings } from './movement.js'
 import { canEvolve, activeAbility, isPhased, absorptionRatio, abilityFailure } from './evolution.js'
+import { WorldEvents } from './world-events.js'
 import { SpatialHash } from './spatial-hash.js'
 import type { ArenaEvent, ArenaEventKind } from './events.js'
 
 /** One host owns this world. Only step advances time; rendering reads it between steps. */
 export class Arena {
+  readonly worldEvents: WorldEvents
   tick = 0
   foodCount = 0
   readonly entities = new Map<number, Entity>()
@@ -61,6 +64,7 @@ export class Arena {
     if (!Number.isSafeInteger(foodTarget) || foodTarget < 0)
       throw new RangeError('Invalid food population')
     this.randomState = seed
+    this.worldEvents = new WorldEvents(seed)
   }
   random() {
     this.randomState = (Math.imul(1664525, this.randomState) + 1013904223) >>> 0
@@ -77,18 +81,28 @@ export class Arena {
     this.index.update(body)
     return body
   }
-  addFood(point: Point = this.randomPoint()) {
+  addFood(point: Point = this.randomPoint(), eventId?: number) {
     const food = this.add<Food>({
       id: this.nextId++,
       kind: 'food',
       x: point.x,
       y: point.y,
-      mass: rules.foodMass,
+      ...(eventId === undefined ? {} : { eventId }),
+      mass:
+        rules.foodMass *
+        (eventId === undefined ? 1 : worldEventRules['golden-rain'].foodMultiplier),
       radius: rules.foodRadius,
     })
-    this.foodCount++
+    if (eventId === undefined) this.foodCount++
     this.massFlow.spawned += food.mass
     return food
+  }
+  expireEventFood(id: number) {
+    const food = this.entities.get(id)
+    if (food?.kind === 'food' && food.eventId !== undefined) {
+      this.massFlow.expired += food.mass
+      this.remove(food)
+    }
   }
   addHazard(point: Point) {
     const hazard = this.add<Hazard>({
@@ -189,7 +203,8 @@ export class Arena {
         Math.hypot(point.x - awayFrom.x, point.y - awayFrom.y) < rules.respawnMinDistance
       )
         continue
-      if (this.clearForSpawn(point, radius)) return point
+      if (!this.worldEvents.blocksSpawn(point, radius) && this.clearForSpawn(point, radius))
+        return point
     }
     return undefined
   }
@@ -200,6 +215,7 @@ export class Arena {
       this.massFlow.departed += cell.mass
       this.remove(cell)
     }
+    this.worldEvents.forgetOwner(id)
     this.players.delete(id)
     this.deathPoints.delete(id)
   }
@@ -247,6 +263,7 @@ export class Arena {
     return true
   }
   private remove(body: Entity) {
+    this.worldEvents.forget(body.id)
     this.entities.delete(body.id)
     this.index.remove(body)
     if (body.kind === 'cell') {
@@ -257,7 +274,7 @@ export class Arena {
         owner.diedAt = this.tick
         this.deathPoints.set(owner.id, { x: body.x, y: body.y })
       }
-    } else if (body.kind === 'food') this.foodCount--
+    } else if (body.kind === 'food' && body.eventId === undefined) this.foodCount--
     else if (body.kind === 'pellet') this.pellets.delete(body)
     else if (body.kind === 'hazard') this.hazards.delete(body)
   }
@@ -294,14 +311,18 @@ export class Arena {
     if (aggressive && activeAbility(player, this.tick)?.cancelsOnAggression)
       this.cancelAbility(player)
     if (input.evolve !== undefined) {
-      if (canEvolve(player) && isSpecies(input.evolve)) {
+      if (!isSpecies(input.evolve) || !canEvolve(player, input.evolve)) {
+        this.actionFailures.set(player.id, 'That ability is still locked.')
+        return
+      }
+      if (player.species !== input.evolve) {
+        if (activeAbility(player, this.tick)) {
+          this.actionFailures.set(player.id, 'Switch after the active ability ends.')
+          return
+        }
         player.species = input.evolve
         this.record('evolve', first)
-      } else
-        this.actionFailures.set(
-          player.id,
-          player.species ? 'Evolution is fixed for this life.' : 'Evolution is unavailable.',
-        )
+      }
     }
     if (!input.ability) return
     const failure = abilityFailure(player, this.tick, mass)
@@ -491,6 +512,7 @@ export class Arena {
       pellet.y += pellet.vy * dt
       pellet.vx *= drag
       pellet.vy *= drag
+      this.worldEvents.pullPellet(pellet)
       confine(pellet)
       if (!this.hitHazard(pellet)) this.index.update(pellet)
     }
@@ -572,6 +594,7 @@ export class Arena {
         cell.mass + target.mass > largestFittingMass
       )
         continue
+      if (target.kind === 'food') this.worldEvents.collect(player.id, target)
       this.remove(target)
       setMass(cell, cell.mass + target.mass)
       this.record(target.kind === 'cell' ? 'consume' : 'feed', cell, target)
@@ -586,6 +609,7 @@ export class Arena {
     this.actionFailures.clear()
     this.events.length = 0
     this.tick++
+    this.worldEvents.advance(this)
     const actors: Cell[] = []
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
@@ -600,6 +624,7 @@ export class Arena {
         cell.previousX = cell.x
         cell.previousY = cell.y
         moveCell(cell, input.steering, center, player, this.tick)
+        this.worldEvents.pullCell(this, cell, player)
         if (cell.mass > rules.decayAboveMass) {
           const loss =
             (cell.mass - rules.decayAboveMass) *
@@ -614,6 +639,7 @@ export class Arena {
       this.siblings(player)
       actors.push(...player.cells)
     }
+    this.worldEvents.moveFood(this)
     this.moveHazards()
     this.movePellets()
     actors.sort((a, b) => b.mass - a.mass || a.id - b.id)

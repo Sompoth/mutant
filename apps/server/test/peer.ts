@@ -24,6 +24,10 @@ export class ArenaPeer {
       }
       for (const id of frame.removed) this.bodies.delete(id)
       for (const body of frame.bodies) this.bodies.set(body.id, body)
+      for (const [id, x, y] of frame.movedFood ?? []) {
+        const food = this.bodies.get(id)
+        if (food?.kind === 'food') this.bodies.set(id, { ...food, x, y, movedAt: frame.tick })
+      }
       this.events.push(...frame.events)
       if (this.events.length > 128) this.events.splice(0, this.events.length - 128)
       this.frames++

@@ -8,7 +8,7 @@ import {
   type Player,
   type Point,
 } from '@mutant-io/simulation'
-import { ARENA_PROTOCOL, type ArenaSnapshot } from '@mutant-io/shared'
+import { ARENA_PROTOCOL, type ArenaSnapshot, type FoodMove } from '@mutant-io/shared'
 
 /** Only bodies admitted by this server-side predicate may reach a subscriber. */
 export function visibleTo(
@@ -33,6 +33,7 @@ export function visibleTo(
 export class InterestView {
   constructor(private readonly reconnectSeconds: number = net.graceSeconds) {}
   readonly visibleOwners = new Set<number>()
+  private lastFrameTick = -1
   private known = new Set<number>()
   private center: Point = { x: 0, y: 0 }
   baseline = true
@@ -93,27 +94,30 @@ export class InterestView {
     }
     for (const c of player.cells) nearby.set(c.id, c)
     const bodies: Entity[] = [],
+      movedFood: FoodMove[] = [],
       guards = new Set<number>()
     this.visibleOwners.clear()
     for (const body of nearby.values()) {
       if (body.kind === 'cell') this.visibleOwners.add(body.owner)
-      if (this.baseline || body.kind !== 'food' || !this.known.has(body.id)) {
-        if (
-          body.kind === 'cell' &&
-          body.owner !== player.id &&
-          (arena.players.get(body.owner)?.species === 'phantom' ||
-            this.baseline ||
-            !this.known.has(body.id))
-        )
-          bodies.push({
-            ...body,
-            previousX: body.x,
-            previousY: body.y,
-            birthX: body.x,
-            birthY: body.y,
-          })
-        else bodies.push(body)
+      if (body.kind === 'food' && !this.baseline && this.known.has(body.id)) {
+        if ((body.movedAt ?? -1) > this.lastFrameTick) movedFood.push([body.id, body.x, body.y])
+        continue
       }
+      if (
+        body.kind === 'cell' &&
+        body.owner !== player.id &&
+        (arena.players.get(body.owner)?.species === 'phantom' ||
+          this.baseline ||
+          !this.known.has(body.id))
+      )
+        bodies.push({
+          ...body,
+          previousX: body.x,
+          previousY: body.y,
+          birthX: body.x,
+          birthY: body.y,
+        })
+      else bodies.push(body)
       if (body.kind === 'cell' && (arena.players.get(body.owner)?.protectedUntil ?? 0) > arena.tick)
         guards.add(body.owner)
     }
@@ -153,14 +157,18 @@ export class InterestView {
       ack,
       baseline: this.baseline,
       ...(this.baseline ? { reconnectSeconds: this.reconnectSeconds } : {}),
+      worldEvent: arena.worldEvents.state,
+      participation: arena.worldEvents.report(player.id),
       self,
       bodies,
+      ...(movedFood.length ? { movedFood } : {}),
       removed,
       forms,
       distortion,
       events,
       guards: [...guards],
     }
+    this.lastFrameTick = arena.tick
     this.baseline = false
     return frame
   }

@@ -2,10 +2,14 @@ import {
   arenaConfig as rules,
   simulationConfig,
   speciesRules,
+  speciesChoices,
   type Species,
 } from '@mutant-io/game-config'
 import {
   canEvolve,
+  eventRunning,
+  type EventControl,
+  type Participation,
   abilityFailure,
   isPhased,
   type Arena,
@@ -34,6 +38,8 @@ export interface ConnectionStatus {
   bots: number
   botCellsEaten: number
   supportsBotDiagnostics: boolean
+  supportsEventTools: boolean
+  participation: Participation | null
   distortion: boolean
   decisions: BotObservation[]
 }
@@ -42,6 +48,7 @@ export abstract class GameSession {
   protected standings: RoomStandings | null = null
   readonly guards = new Set<number>()
   abstract respawn(): void
+  abstract eventControl(command: EventControl): void
   setBotDiagnostics?(open: boolean): void
   constructor(public world: { arena: Arena; player: Player }) {
     this.snapshot = this.read()
@@ -103,7 +110,24 @@ export abstract class GameSession {
     return {
       ...survey,
       species: player.species,
-      evolutionAvailable: canEvolve(player),
+      evolutionAvailable: !player.species && canEvolve(player),
+      unlocked: speciesChoices.filter((id) => canEvolve(player, id)),
+      worldEvent: arena.worldEvents.state,
+      eventSeconds: Math.max(
+        0,
+        Math.ceil(
+          ((eventRunning(arena.worldEvents.state)
+            ? arena.worldEvents.state.activeUntil
+            : arena.worldEvents.state.until) -
+            arena.tick) /
+            simulationConfig.ticksPerSecond,
+        ),
+      ),
+      participation: this.network
+        ? this.network.participation
+        : arena.worldEvents.report(player.id),
+      eventTools: import.meta.env.DEV && (!this.network || this.network.supportsEventTools),
+
       ability: player.species ? speciesRules[player.species].ability : null,
       abilityUnavailable: player.species
         ? abilityFailure(player, arena.tick, center.mass)
@@ -230,7 +254,12 @@ export abstract class GameSession {
       this.pending[action].push(this.inputTick + ticksFor(rules.actionBufferSeconds))
   }
   evolve(species: Species) {
-    if (canEvolve(this.world.player)) this.nextEvolution = species
+    const { player, arena } = this.world
+    if (!canEvolve(player, species))
+      return this.actionNotice('Requires ' + speciesRules[species].unlockMass + ' peak mass.')
+    if (player.abilityUntil > arena.tick)
+      return this.actionNotice('Switch after the active ability ends.')
+    this.nextEvolution = species
   }
   activateAbility() {
     const { player, arena } = this.world

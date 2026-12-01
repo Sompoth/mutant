@@ -14,6 +14,42 @@ function target(input: PlayerInput) {
   return input.steering
 }
 describe('local AI decisions', () => {
+  it('keeps a regrouping bot’s equipment input out of other idle players', () => {
+    const arena = new Arena(122, 0),
+      bot = arena.addPlayer(origin, 600),
+      guest = arena.addPlayer({ x: 3000, y: 3000 }, 600)
+    arena.step(new Map([[bot.id, { steering: { mode: 'idle' }, split: true }]]))
+    for (const cell of bot.cells) cell.mergeAt = arena.tick
+    const brain = new BotBrain('Hunter', 'normal')
+    const decision = brain.think(arena, bot)
+    expect(brain.decision.activity).toBe('regroup')
+    expect(decision.evolve).toBe('predator')
+    arena.step(new Map([[bot.id, decision]]))
+    expect(bot.species).toBe('predator')
+    expect(guest.species).toBeNull()
+  })
+  it('responds to public event regions at decisions without acquiring a hidden rival', () => {
+    const a = new Arena(13, 0),
+      player = a.addPlayer(origin)
+    a.worldEvents.trigger(a, 'golden-rain', { x: origin.x + 1100, y: origin.y })
+    for (const [personality, activity] of [
+      ['Farmer', 'seek gold'],
+      ['Hunter', 'patrol event'],
+    ] as const) {
+      const brain = new BotBrain(personality, 'normal')
+      brain.think(a, player)
+      expect(brain.decision.activity).toBe(activity)
+      expect(brain.decision.targetId).toBeUndefined()
+      expect(brain.nextDecision).toBeGreaterThan(a.tick)
+    }
+    const b = new Arena(14, 0),
+      survivor = b.addPlayer(origin),
+      brain = new BotBrain('Survivor', 'normal')
+    b.worldEvents.trigger(b, 'black-hole', { x: origin.x + 85, y: origin.y })
+    const escape = brain.think(b, survivor)
+    expect(brain.decision.activity).toBe('escape anomaly')
+    expect(target(escape).x).toBeLessThan(origin.x)
+  })
   it('prefers productive local food, keeps a competitive target and forgets hidden or eaten bodies', () => {
     const world = new Arena(2, 0),
       p = world.addPlayer(origin),
@@ -253,8 +289,8 @@ it.each([
   'lets %s choose a species and spend its real ability against a threat',
   (personality, species) => {
     const arena = new Arena(33, 0),
-      p = arena.addPlayer(origin, 305)
-    arena.addPlayer({ x: origin.x + 210, y: origin.y }, 700)
+      p = arena.addPlayer(origin, 510)
+    arena.addPlayer({ x: origin.x + 210, y: origin.y }, 900)
     const brain = new BotBrain(personality, 'normal'),
       choose = brain.think(arena, p)
     expect(choose.evolve).toBe(species)
@@ -270,7 +306,8 @@ it.each([
 it('drops a previously observed target on the next decision when it phases', () => {
   const a = new Arena(44, 0),
     bot = a.addPlayer(origin, 650),
-    prey = a.addPlayer({ x: origin.x + 180, y: origin.y }, 310)
+    prey = a.addPlayer({ x: origin.x + 180, y: origin.y }, 500)
+  a.setPlayerMass(prey.id, 310)
   const brain = new BotBrain('Hunter', 'normal')
   brain.think(a, bot)
   expect(brain.decision.targetId).toBe(cell(prey).id)

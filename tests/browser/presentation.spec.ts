@@ -128,13 +128,16 @@ test('gates Web Audio on a gesture and controls real music and action voices ind
       if (buses < 2) {
         const index = buses++,
           meter = this.createAnalyser()
-        meter.fftSize = 1024
+        // Keep a complete short action cue available even between slow rendered frames.
+        meter.fftSize = 32768
         gain.connect(meter)
         const samples = new Float32Array(meter.fftSize)
         setInterval(() => {
           meter.getFloatTimeDomainData(samples)
-          for (const sample of samples) levels[index] = Math.max(levels[index]!, Math.abs(sample))
-        }, 16)
+          let peak = levels[index]!
+          for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+          levels[index] = peak
+        }, 80)
       }
       return gain
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   arenaConfig as rules,
-  evolutionConfig,
+  firstUnlockMass,
   speciesRules,
   type Species,
 } from '@mutant-io/game-config'
@@ -25,27 +25,42 @@ function step(a: Arena, p: Player, input: Partial<PlayerInput> = {}) {
 }
 function setup(species: Species, mass = 300) {
   const arena = new Arena(41, 0),
-    p = arena.addPlayer(origin, mass)
+    p = arena.addPlayer(origin, Math.max(mass, speciesRules[species].unlockMass))
+  arena.setPlayerMass(p.id, mass)
   step(arena, p, { evolve: species })
   return { arena, p }
 }
 describe('evolution and authoritative abilities', () => {
-  it('keeps a food-earned choice for the life, even if mass falls, and refuses a second form', () => {
+  it('unlocks each tier at its exact peak, retains it after loss and keeps cooldown across switches', () => {
     const a = new Arena(1, 0),
-      p = a.addPlayer(origin, 298.1)
-    step(a, p, { evolve: 'titan' })
+      p = a.addPlayer(origin, firstUnlockMass - 1)
+    step(a, p, { evolve: 'predator' })
     expect(p.species).toBeNull()
-    expect(a.actionFailures.has(p.id)).toBe(true)
     a.addFood(origin)
     a.step()
-    expect(canEvolve(p)).toBe(true)
-    a.setPlayerMass(p.id, 42)
-    step(a, p, { split: true, evolve: 'phantom' })
-    expect(p.cells.size).toBe(2)
-    step(a, p, { evolve: 'titan' })
-    expect(p.species).toBe('phantom')
-    expect(a.actionFailures.get(p.id)).toMatch(/fixed/)
-    expect(canEvolve(a.addPlayer({ x: 5000, y: 5000 }, evolutionConfig.unlockMass))).toBe(true)
+    step(a, p, { evolve: 'predator' })
+    expect(p.species).toBe('predator')
+    for (const id of ['titan', 'phantom'] as const) {
+      a.setPlayerMass(p.id, speciesRules[id].unlockMass - 0.01)
+      expect(canEvolve(p, id)).toBe(false)
+      step(a, p, { evolve: id })
+      expect(a.actionFailures.get(p.id)).toMatch(/locked/)
+      a.setPlayerMass(p.id, speciesRules[id].unlockMass)
+      a.setPlayerMass(p.id, 42)
+      step(a, p, { evolve: id })
+      expect(p.species).toBe(id)
+    }
+    step(a, p, { evolve: 'titan', ability: true })
+    const ready = p.abilityReadyAt
+    step(a, p, { evolve: 'predator' })
+    expect(p.species).toBe('titan')
+    expect(a.actionFailures.get(p.id)).toMatch(/ends/)
+    while (a.tick < p.abilityUntil) a.step()
+    step(a, p, { evolve: 'predator', ability: true })
+    expect(p.species).toBe('predator')
+    expect(p.abilityReadyAt).toBe(ready)
+    expect(a.actionFailures.get(p.id)).toMatch(/cooling/)
+    expect(a.massFlow.abilitySpent).toBe(0)
   })
   it('charges one dash across living cells, fixes its heading, checks the floor and enforces cooldown', () => {
     const { arena: a, p } = setup('predator')
@@ -211,7 +226,8 @@ describe('evolution and authoritative abilities', () => {
   it('gives species distinct movement, voluntary launch, merge and excess decay', () => {
     const outcomes = (['neutral', 'predator', 'titan', 'phantom'] as const).map((species) => {
       const a = new Arena(1, 0),
-        p = a.addPlayer(origin, 360)
+        p = a.addPlayer(origin, speciesRules.phantom.unlockMass)
+      a.setPlayerMass(p.id, 360)
       step(a, p, species === 'neutral' ? {} : { evolve: species })
       for (let i = 0; i < 22; i++) step(a, p, { steering: right })
       const speed = lead(p).vx,

@@ -118,9 +118,54 @@ it('accepts server collision corrections without predicting a winner or keeping 
   expect(replica.world.arena.entities.get(killer.id)?.mass).toBe(140)
 })
 
+it('sends only positions for known moving food and sends a full body on re-entry', () => {
+  const a = new Arena(8, 0),
+    center = { x: 5000, y: 5000 }
+  const owner = a.addPlayer({ x: 4500, y: 5000 }),
+    food = a.addFood({ x: 5300, y: 5000 })
+  const view = new InterestView(),
+    replica = new ArenaReplica()
+  a.worldEvents.trigger(a, 'black-hole', center)
+  while (a.tick < a.worldEvents.state.until - 1) a.step()
+  replica.apply(structuredClone(view.frame(a, owner, 0)))
+  a.step()
+  const moving = view.frame(a, owner, 0)
+  expect(moving.bodies.some((b) => b.id === food.id)).toBe(false)
+  expect(moving.movedFood).toEqual([[food.id, food.x, food.y]])
+  replica.apply(structuredClone(moving))
+  expect(replica.world.arena.entities.get(food.id)).toMatchObject({
+    x: food.x,
+    y: food.y,
+    mass: food.mass,
+  })
+  const cell = [...owner.cells][0]!
+  cell.x = 1000
+  a.index.update(cell)
+  a.step()
+  const outside = view.frame(a, owner, 0)
+  expect(outside.removed).toContain(food.id)
+  expect(outside.movedFood).toBeUndefined()
+  replica.apply(structuredClone(outside))
+  cell.x = 4500
+  a.index.update(cell)
+  a.step()
+  const reentry = view.frame(a, owner, 0)
+  replica.apply(structuredClone(reentry))
+  expect(reentry.bodies).toContain(food)
+  a.step()
+  a.worldEvents.cancel(a)
+  a.step()
+  const tail = view.frame(a, owner, 0)
+  replica.apply(structuredClone(tail))
+  expect(tail.movedFood).toEqual([[food.id, food.x, food.y]])
+  expect(replica.world.arena.entities.get(food.id)).toMatchObject({ x: food.x })
+  a.step()
+  expect(view.frame(a, owner, 0).movedFood).toBeUndefined()
+})
+
 it('removes phased cells and queued receipts, admits one anonymous near cue and restarts interpolation on reveal', () => {
   const a = new Arena(9, 0),
-    owner = a.addPlayer({ x: 2000, y: 2000 }, 310),
+    owner = a.addPlayer({ x: 2000, y: 2000 }, 510),
     near = a.addPlayer({ x: 2180, y: 2000 }, 300),
     far = a.addPlayer({ x: 2600, y: 2000 }, 300)
   const view = new InterestView(),

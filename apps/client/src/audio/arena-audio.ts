@@ -8,7 +8,29 @@ type Note = readonly [
   delay: number,
   wave: OscillatorType,
 ]
-const cues: Record<ArenaEventKind, readonly Note[]> = {
+type Cue =
+  | ArenaEventKind
+  | 'golden-rain-warning'
+  | 'golden-rain'
+  | 'black-hole-warning'
+  | 'black-hole'
+const cues: Record<Cue, readonly Note[]> = {
+  'golden-rain-warning': [
+    [523, 659, 0.18, 0, 'sine'],
+    [659, 784, 0.2, 0.18, 'sine'],
+  ],
+  'golden-rain': [
+    [660, 988, 0.22, 0, 'triangle'],
+    [880, 1320, 0.25, 0.11, 'sine'],
+  ],
+  'black-hole-warning': [
+    [196, 130, 0.35, 0, 'triangle'],
+    [147, 98, 0.4, 0.22, 'sine'],
+  ],
+  'black-hole': [
+    [110, 46, 0.7, 0, 'triangle'],
+    [147, 73, 0.6, 0.1, 'sine'],
+  ],
   evolve: [
     [247, 494, 0.23, 0, 'triangle'],
     [370, 740, 0.3, 0.12, 'sine'],
@@ -51,7 +73,7 @@ export class ArenaAudio {
   private music?: GainNode
   private drones: OscillatorNode[] = []
   private voices = new Set<OscillatorNode>()
-  private last = new Map<ArenaEventKind, number>()
+  private last = new Map<Cue, number>()
 
   constructor(private readonly settings: PresentationSettings) {}
   unlock() {
@@ -105,7 +127,7 @@ export class ArenaAudio {
     for (const osc of this.drones) osc.stop((this.ctx?.currentTime ?? 0) + 0.12)
     this.drones = []
   }
-  play(kind: ArenaEventKind) {
+  play(kind: Cue) {
     const ctx = this.ctx
     if (!ctx || ctx.state !== 'running' || !this.fx || !this.settings.get().effects) return
     const now = ctx.currentTime

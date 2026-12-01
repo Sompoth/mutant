@@ -1,11 +1,11 @@
-import { arenaConfig, evolutionConfig, speciesRules } from '@mutant-io/game-config'
+import { arenaConfig, firstUnlockMass, speciesRules, type Species } from '@mutant-io/game-config'
 import type { Player } from './entities.js'
 
-export function canEvolve(player: Player) {
+export function canEvolve(player: Player, species?: Species) {
   return (
     player.diedAt === null &&
-    player.species === null &&
-    player.peakMass >= evolutionConfig.unlockMass
+    player.cells.size > 0 &&
+    player.peakMass >= (species ? speciesRules[species].unlockMass : firstUnlockMass)
   )
 }
 export function activeAbility(player: Player | undefined, tick: number) {
@@ -26,7 +26,7 @@ export function abilityFailure(player: Player, tick: number, mass: number) {
   if (!player.species)
     return canEvolve(player)
       ? 'Choose a species first.'
-      : 'Evolution unlocks at ' + evolutionConfig.unlockMass + ' mass.'
+      : 'Evolution unlocks at ' + firstUnlockMass + ' mass.'
   const a = speciesRules[player.species].ability
   if (player.abilityUntil > tick) return a.name + ' is already active.'
   if (player.abilityReadyAt > tick) return a.name + ' is cooling down.'

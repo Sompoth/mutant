@@ -33,6 +33,7 @@ describe('server configuration', () => {
       populationTarget: 40,
       botDifficulty: 'normal',
       botDiagnostics: false,
+      eventTools: false,
     })
     expect(() => readArenaOptions({ SNAPSHOT_HZ: '31' })).toThrow('SNAPSHOT_HZ')
     expect(() => readArenaOptions({ ROOM_CAPACITY: '0' })).toThrow('ROOM_CAPACITY')

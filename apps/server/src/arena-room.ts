@@ -6,11 +6,13 @@ import {
   botConfig,
   networkConfig as net,
   simulationConfig,
+  isWorldEventKind,
   type BotDifficulty,
 } from '@mutant-io/game-config'
 import {
   Arena,
   FixedStepClock,
+  controlWorldEvent,
   groupCenter,
   idleInput,
   ticksFor,
@@ -33,6 +35,7 @@ export interface ArenaRoomOptions {
   populationTarget?: number
   botDifficulty?: BotDifficulty
   botDiagnostics?: boolean
+  eventTools?: boolean
   graceSeconds?: number
   protectionSeconds?: number
   snapshotHz?: number
@@ -62,6 +65,7 @@ interface Seat {
   refill: number
 }
 export function arenaRoom(options: ArenaRoomOptions): new () => Room {
+  const eventTools = options.eventTools === true && process.env.NODE_ENV !== 'production'
   const botDiagnostics = options.botDiagnostics === true && process.env.NODE_ENV !== 'production'
   return class PublicArena extends Room {
     private arena!: Arena
@@ -90,6 +94,15 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
         this.sendFrame(s)
         this.publishStandings()
       })
+      if (eventTools)
+        this.onMessage('event-control', (client, command: unknown) => {
+          const seat = this.seat(client)
+          if (
+            seat?.ready &&
+            (isWorldEventKind(command) || command === 'cancel' || command === 'inspect')
+          )
+            client.send('notice', controlWorldEvent(this.arena, seat.player, command))
+        })
       if (botDiagnostics)
         this.onMessage('bot-debug', (client, value: unknown) => {
           const seat = this.seat(client)
@@ -145,6 +158,7 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
     }
     private sendFrame(seat: Seat) {
       const frame = seat.view.frame(this.arena, seat.player, seat.ack)
+      if (frame.baseline && eventTools) frame.eventTools = true
       frame.botCellsEaten = seat.botCellsEaten
       if (frame.baseline && botDiagnostics) frame.botDiagnostics = true
       seat.link?.send('frame', frame)
