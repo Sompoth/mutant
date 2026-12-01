@@ -1,5 +1,6 @@
 import {
   arenaConfig,
+  networkConfig,
   isSpecies,
   isCounterTool,
   type Appearance,
@@ -17,7 +18,7 @@ import type {
   Steering,
 } from '@mutant-io/simulation'
 
-export const ARENA_PROTOCOL = 7
+export const ARENA_PROTOCOL = 8
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -55,6 +56,9 @@ export interface ArenaSnapshot {
   v: number
   tick: number
   ack: number
+  heldTicks?: number
+  sentAt?: number
+  timing?: { tickHz: number; tickMs: number; queuedBytes: number; skipped: number }
   baseline: boolean
   reconnectSeconds?: number
   eventTools?: true
@@ -126,6 +130,7 @@ export function isInputFrame(value: unknown): value is InputFrame {
       'ability',
       'tool',
       'buyTool',
+      'buyAbility',
     ]) &&
     value.v === ARENA_PROTOCOL &&
     typeof value.seq === 'number' &&
@@ -134,12 +139,73 @@ export function isInputFrame(value: unknown): value is InputFrame {
     steering(value.steering) &&
     (value.tool === undefined || isCounterTool(value.tool)) &&
     (value.buyTool === undefined || isCounterTool(value.buyTool)) &&
+    (value.buyAbility === undefined || isSpecies(value.buyAbility)) &&
     (value.cycle === undefined || typeof value.cycle === 'boolean') &&
     (value.evolve === undefined || isSpecies(value.evolve)) &&
     (value.ability === undefined || typeof value.ability === 'boolean') &&
     (value.split === undefined || typeof value.split === 'boolean') &&
     (value.eject === undefined || typeof value.eject === 'boolean')
   )
+}
+export function sameSteering(a: Steering, b: Steering) {
+  return (
+    a.mode === b.mode && (a.mode === 'idle' || (b.mode !== 'idle' && a.x === b.x && a.y === b.y))
+  )
+}
+export function hasInputAction(i: PlayerInput) {
+  return !!(
+    i.split ||
+    i.eject ||
+    i.evolve ||
+    i.cycle ||
+    i.ability ||
+    i.buyAbility ||
+    i.tool ||
+    i.buyTool
+  )
+}
+export interface ControlBatch {
+  first: number
+  steps: (PlayerInput | null)[]
+}
+export function packControls(frames: readonly InputFrame[]): ControlBatch {
+  return {
+    first: frames[0]!.seq,
+    steps: frames.map(({ v, seq, ...input }, i) => {
+      void v
+      void seq
+      if (i && !hasInputAction(input) && sameSteering(input.steering, frames[i - 1]!.steering))
+        return null
+      return input
+    }),
+  }
+}
+export function unpackControls(value: unknown): InputFrame[] | undefined {
+  if (
+    !record(value) ||
+    !keys(value, ['first', 'steps']) ||
+    typeof value.first !== 'number' ||
+    !Number.isSafeInteger(value.first) ||
+    value.first < 1 ||
+    !Array.isArray(value.steps) ||
+    !value.steps.length ||
+    value.steps.length > networkConfig.inputBatchTicks
+  )
+    return
+  const out: InputFrame[] = []
+  for (const entry of value.steps) {
+    const last = out.at(-1)
+    if (entry === null && !last) return
+    if (entry !== null && (!record(entry) || 'seq' in entry || 'v' in entry)) return
+    const cmd = {
+      ...(entry === null ? { steering: last!.steering } : entry),
+      seq: value.first + out.length,
+      v: ARENA_PROTOCOL,
+    }
+    if (!isInputFrame(cmd)) return
+    out.push(cmd)
+  }
+  return out
 }
 export function validJoin(
   value: unknown,

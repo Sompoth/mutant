@@ -123,6 +123,16 @@ for (const species of speciesChoices)
       if (isMobile) await control.tap()
       else await page.keyboard.press('q')
       await expect(page.locator('.field-notification')).toHaveText(/cooling down/)
+      if (species === 'predator') {
+        const remaining = player.charges.predator!
+        const readyAt = player.abilityReadyAt
+        await page.getByRole('button', { name: 'Ability shop', exact: true }).click()
+        await choice.getByRole('button', { name: 'Refill Rapid Dash' }).click()
+        await expect.poll(() => player.charges.predator).toBe(remaining + rule.ability.charges)
+        await expect(choice).toBeVisible()
+        expect(player.abilityReadyAt).toBe(readyAt)
+        expect(world.massFlow.abilitySpent).toBe(rule.ability.cost * 2)
+      }
       expect(await page.pageErrors()).toEqual([])
     } finally {
       await observer?.leave()
@@ -160,6 +170,10 @@ test('uses the same life choice and ability controls in the offline practice are
   await choice.getByRole('button', { name: 'Buy Energy Shield' }).click()
   const shield = page.getByRole('button', { name: 'Use Energy Shield' })
   await expect(shield).toBeVisible()
+  await reopen.click()
+  await choice.getByRole('button', { name: 'Refill Energy Shield' }).click()
+  await expect(page.locator('#ability-charges')).toContainText('4 uses')
+  await choice.getByRole('button', { name: 'Close ability choices' }).click()
   await tools.click()
   await mass.fill('35')
   await mass.press('Enter')

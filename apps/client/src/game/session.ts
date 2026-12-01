@@ -12,6 +12,7 @@ import {
 import {
   canEvolve,
   purchaseFailure,
+  abilityPackFailure,
   packMassFailure,
   counterToolFailure,
   eventRunning,
@@ -49,6 +50,7 @@ export interface ConnectionStatus {
   roomId: string
   state: 'joining' | 'live' | 'reconnecting' | 'lost'
   ping: number | null
+  measurements?: import('../network/connection-metrics.js').NetworkMeasurements
   detail: string
   connected: number
   bots: number
@@ -81,6 +83,7 @@ export abstract class GameSession {
   private pending: Record<Action, number[]> = { split: [], eject: [] }
   private available = { split: 0, eject: 0 }
   private nextEvolution: Species | undefined
+  private abilityPurchases: Species[] = []
   private nextCycle = false
   private nextAbility = false
   private pendingTools: CounterTool[] = []
@@ -150,6 +153,9 @@ export abstract class GameSession {
       lastSpecies: player.lastSpecies,
       purchaseFailures: Object.fromEntries(
         speciesChoices.map((id) => [id, purchaseFailure(player, id, center.mass)]),
+      ),
+      refillFailures: Object.fromEntries(
+        speciesChoices.map((id) => [id, abilityPackFailure(player, id, center.mass)]),
       ),
       evolutionAvailable: !player.species && canEvolve(player),
       unlocked: speciesChoices.filter((id) => canEvolve(player, id)),
@@ -288,9 +294,6 @@ export abstract class GameSession {
   aimAtScreenOffset(x: number, y: number) {
     if (this.controlMode === 'pointer') this.pointer = { x, y }
   }
-  leavePointer() {
-    this.pointer = null
-  }
   direction(x: number, y: number) {
     this.pointer = null
     const length = Math.max(1, Math.hypot(x, y))
@@ -310,6 +313,12 @@ export abstract class GameSession {
   }
   cycleAbility() {
     this.nextCycle = true
+  }
+  buyAbility(species: Species) {
+    const player = this.world.player
+    const failure = abilityPackFailure(player, species, groupCenter(player).mass)
+    if (failure) return this.actionNotice(failure)
+    if (this.abilityPurchases.length < rules.maxBufferedActions) this.abilityPurchases.push(species)
   }
   buyTool(tool: CounterTool) {
     const { player } = this.world
@@ -354,9 +363,32 @@ export abstract class GameSession {
     this.heldEject = false
     this.pendingTools.length = 0
     this.pendingToolPurchases.length = 0
+    this.abilityPurchases.length = 0
     this.nextEvolution = undefined
     this.nextAbility = false
     this.nextCycle = false
+  }
+  protected currentSteering(): Steering {
+    const pointer = this.pointer
+    if (!pointer) return this.steering
+    return {
+      mode: 'target',
+      x: Math.max(0, Math.min(rules.size, this.camera.x + pointer.x / this.camera.zoom)),
+      y: Math.max(0, Math.min(rules.size, this.camera.y + pointer.y / this.camera.zoom)),
+    }
+  }
+  displayCells() {
+    return this.world.player.cells
+  }
+  previewCells(): readonly import('@mutant-io/simulation').Cell[] {
+    return []
+  }
+  visualBody(e: Entity): Entity {
+    return e
+  }
+  presentationTick(entity: Entity) {
+    void entity
+    return this.world.arena.tick
   }
   frame(ms: number, width: number, height: number) {
     const { player } = this.world
@@ -372,18 +404,13 @@ export abstract class GameSession {
       this.frameTime = 0
     }
     this.clock.advance(ms, () => {
-      const pointer = this.pointer
-      const steering: Steering = pointer
-        ? {
-            mode: 'target',
-            x: Math.max(0, Math.min(rules.size, this.camera.x + pointer.x / this.camera.zoom)),
-            y: Math.max(0, Math.min(rules.size, this.camera.y + pointer.y / this.camera.zoom)),
-          }
-        : this.steering
+      const steering = this.currentSteering()
       this.inputTick++
       const tool = this.pendingTools.shift()
       const buyTool = this.pendingToolPurchases.shift()
+      const buyAbility = this.abilityPurchases.shift()
       this.advance({
+        ...(buyAbility ? { buyAbility } : {}),
         ...(buyTool ? { buyTool } : {}),
         ...(tool ? { tool } : {}),
         steering,
@@ -411,15 +438,16 @@ export abstract class GameSession {
     if (!player.cells.size) return
     const { mass } = groupCenter(player)
     const alpha = this.clock.alpha
+    const visible = this.displayCells()
     let x = 0,
       y = 0
-    for (const c of player.cells) {
+    for (const c of visible) {
       const point = this.positionOf(c, alpha)
       x += (point.x * c.mass) / mass
       y += (point.y * c.mass) / mass
     }
     let spread = 1
-    for (const c of player.cells) spread = Math.max(spread, Math.hypot(c.x - x, c.y - y) + c.radius)
+    for (const c of visible) spread = Math.max(spread, Math.hypot(c.x - x, c.y - y) + c.radius)
     const base = Math.min(1.65, Math.max(0.8, width / 650), height / 380)
     const zoom = Math.max(
       0.14,

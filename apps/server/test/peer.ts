@@ -31,7 +31,7 @@ export class ArenaPeer {
     })
     room.onMessage('frame', (wire: ArenaWireFrame) => {
       if (wire.v !== ARENA_PROTOCOL) return
-      const frame = decodeArenaFrame(wire)
+      const frame = decodeArenaFrame(wire, this.frame?.self)
       if (frame.baseline) {
         this.bodies.clear()
         this.looks.clear()
@@ -41,13 +41,14 @@ export class ArenaPeer {
       this.visibleOwners.clear()
       for (const body of frame.bodies) {
         this.bodies.set(body.id, body)
-        if (body.kind === 'cell') this.visibleOwners.add(body.owner)
       }
       for (const [id, x, y] of frame.movedFood ?? []) {
         const food = this.bodies.get(id)
         if (food?.kind === 'food') this.bodies.set(id, { ...food, x, y, movedAt: frame.tick })
       }
       if (frame.appearances || this.looks.size) {
+        for (const body of this.bodies.values())
+          if (body.kind === 'cell') this.visibleOwners.add(body.owner)
         for (const look of frame.appearances ?? []) this.looks.set(look.id, look.equipped)
         for (const id of this.looks.keys()) if (!this.visibleOwners.has(id)) this.looks.delete(id)
       }

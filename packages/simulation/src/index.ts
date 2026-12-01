@@ -1,6 +1,14 @@
 import { simulationConfig } from '@mutant-io/game-config'
 
-export { groupCenter, rankingMass, idleInput, radiusForMass, neutralEvolution } from './entities.js'
+export {
+  groupCenter,
+  rankingMass,
+  idleInput,
+  radiusForMass,
+  neutralEvolution,
+  setMass,
+  confine,
+} from './entities.js'
 export type {
   Cell,
   Disc,
@@ -20,7 +28,14 @@ export * from './world-events.js'
 export { toolInView, type ArenaEvent, type ArenaEventKind } from './events.js'
 export * from './fixed-step.js'
 export * from './sandbox.js'
-export { dashHeading, moveCell, separateSiblings } from './movement.js'
+export {
+  dashHeading,
+  moveCell,
+  separateSiblings,
+  mergeReadyAt,
+  splitLaunch,
+  updateAim,
+} from './movement.js'
 export { SpatialHash } from './spatial-hash.js'
 
 export interface SimulationState {

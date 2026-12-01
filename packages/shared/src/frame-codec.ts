@@ -1,5 +1,5 @@
 import type { Cell, Entity } from '@mutant-io/simulation'
-import type { ArenaSnapshot } from './multiplayer.js'
+import type { ArenaSnapshot, OwnerState } from './multiplayer.js'
 
 /** Frequently repeated cell fields use fixed positions in arena MessagePack frames. */
 type CellRow = [
@@ -20,7 +20,9 @@ type CellRow = [
   birthX: number | null,
   birthY: number | null,
 ]
-export type ArenaWireFrame = Omit<ArenaSnapshot, 'bodies'> & {
+export type ArenaWireFrame = Omit<ArenaSnapshot, 'bodies' | 'self'> & {
+  self?: OwnerState
+  ownerChanges?: Partial<OwnerState>
   bodies: (Exclude<Entity, Cell> | CellRow)[]
 }
 export type CellRowCache = WeakMap<Cell, CellRow>
@@ -48,12 +50,53 @@ function cellRow(c: Cell, cache?: CellRowCache): CellRow {
   cache?.set(c, row)
   return row
 }
-export function encodeArenaFrame(frame: ArenaSnapshot, cache?: CellRowCache): ArenaWireFrame {
-  return { ...frame, bodies: frame.bodies.map((b) => (b.kind === 'cell' ? cellRow(b, cache) : b)) }
+/** Each seat compares against detached values from the last frame actually sent. */
+export class OwnerDelta {
+  private fields = new Map<string, unknown>()
+  write(self: OwnerState, baseline: boolean) {
+    const patch: Partial<OwnerState> = {}
+    for (const [key, value] of Object.entries(self)) {
+      const old = this.fields.get(key)
+      if (
+        !baseline &&
+        (old === value ||
+          (value &&
+            old &&
+            typeof value === 'object' &&
+            typeof old === 'object' &&
+            Object.keys(value).length === Object.keys(old).length &&
+            Object.entries(value).every(([k, v]) => (old as Record<string, unknown>)[k] === v)))
+      )
+        continue
+      this.fields.set(key, value && typeof value === 'object' ? { ...value } : value)
+      Object.assign(patch, { [key]: value })
+    }
+    return patch
+  }
 }
-export function decodeArenaFrame(frame: ArenaWireFrame): ArenaSnapshot {
+export function encodeArenaFrame(
+  frame: ArenaSnapshot,
+  cache?: CellRowCache,
+  writer?: OwnerDelta,
+): ArenaWireFrame {
+  const { self, bodies, ...rest } = frame
+  const patch = writer?.write(self, frame.baseline)
   return {
-    ...frame,
+    ...rest,
+    ...(frame.baseline || !patch
+      ? { self }
+      : Object.keys(patch).length
+        ? { ownerChanges: patch }
+        : {}),
+    bodies: bodies.map((b) => (b.kind === 'cell' ? cellRow(b, cache) : b)),
+  }
+}
+export function decodeArenaFrame(frame: ArenaWireFrame, previous?: OwnerState): ArenaSnapshot {
+  const { ownerChanges, self, ...rest } = frame
+  if (!self && !previous) throw new Error('Owner delta before baseline')
+  return {
+    ...rest,
+    self: self ?? { ...previous!, ...ownerChanges },
     bodies: frame.bodies.map((row): Entity => {
       if (!Array.isArray(row)) return row
       const [

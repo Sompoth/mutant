@@ -1,17 +1,25 @@
-import { networkConfig as net, simulationConfig } from '@mutant-io/game-config'
+import { arenaConfig, networkConfig as net, simulationConfig } from '@mutant-io/game-config'
 import {
   Arena,
   groupCenter,
-  moveCell,
   neutralEvolution,
-  separateSiblings,
+  updateAim,
+  moveCell,
+  type Steering,
   type Cell,
   type Entity,
   type Player,
-  type PlayerInput,
   type Point,
 } from '@mutant-io/simulation'
-import type { ArenaSnapshot, InputFrame, OwnerState } from '@mutant-io/shared'
+import {
+  hasInputAction,
+  sameSteering,
+  type ArenaSnapshot,
+  type InputFrame,
+  type OwnerState,
+} from '@mutant-io/shared'
+import { moveGroup, SplitPreview } from './owner-prediction.js'
+import { SnapshotClock } from './snapshot-clock.js'
 
 function owner(id: number): Player {
   return {
@@ -42,8 +50,47 @@ export class ArenaReplica {
   private history: InputFrame[] = []
   private samples = new Map<number, Sample[]>()
   private offsets = new Map<number, Point>()
-  private displayTick = 0
-  private ticksSinceSnapshot = 0
+  private remoteOffsets = new Map<number, Point>()
+  readonly clock = new SnapshotClock()
+  correction = 0
+  private lastAlpha = 1
+  private renderSteering: Steering | undefined
+  private forecast = new Map<number, Point>()
+  private project() {
+    this.forecast.clear()
+    if (!this.renderSteering) return
+    const player = this.preview?.player ?? this.world.player,
+      center = groupCenter(player)
+    for (const c of player.cells) {
+      const next = { ...c }
+      moveCell(next, this.renderSteering, center, player, this.localTick + 1)
+      this.forecast.set(c.id, next)
+    }
+  }
+  private acknowledgedSteering: InputFrame['steering'] = { mode: 'idle' }
+  private lastAck = 0
+  private latestStamp = -Infinity
+  private credited = 0
+  private preview: SplitPreview | undefined
+  private extra: Cell[] = []
+  get localTick() {
+    return this.latest + this.history.length - this.credited
+  }
+  previewCells() {
+    return this.extra
+  }
+  visualBody(e: Entity) {
+    return this.preview?.byId.get(e.id) ?? e
+  }
+  displayCells() {
+    return this.preview?.player.cells ?? this.world.player.cells
+  }
+  resetStream() {
+    this.latest = -1
+    this.lastAck = 0
+    this.latestStamp = -Infinity
+  }
+
   private latest = -1
   private newestSeq = 0
   get nextSeq() {
@@ -52,31 +99,32 @@ export class ArenaReplica {
   get pending() {
     return this.history.length
   }
-  private move(input: PlayerInput, tick: number) {
-    const player = this.world.player,
-      center = groupCenter(player)
-    for (const cell of player.cells) {
-      cell.previousX = cell.x
-      cell.previousY = cell.y
-      // Dash displacement arrives in server frames. Never advance the burst from an input edge.
-      if (player.species !== 'predator' || this.latest >= player.abilityUntil)
-        moveCell(cell, input.steering, center, player, tick)
+  private move(input: InputFrame, tick: number) {
+    const player = this.world.player
+    if (
+      input.split &&
+      player.cells.size &&
+      tick >= player.splitAt &&
+      !this.preview &&
+      [...player.cells].some((c) => c.mass >= arenaConfig.minSplitMass)
+    )
+      this.preview = new SplitPreview(player)
+    if (this.preview) {
+      const pose = this.preview.player,
+        center = groupCenter(pose)
+      updateAim(pose, input.steering, center)
+      if (input.split) this.preview.divide(input.seq, tick)
+      moveGroup(pose, input.steering, tick, center)
+      if (input.split) this.extra = [...pose.cells].filter((c) => c.id < 0)
     }
-    for (const a of player.cells)
-      for (const b of player.cells) {
-        if (b.id <= a.id || tick >= Math.max(a.mergeAt, b.mergeAt)) continue
-        const dx = b.x - a.x,
-          dy = b.y - a.y,
-          distance = Math.hypot(dx, dy)
-        if (distance < a.radius + b.radius) separateSiblings(a, b, dx, dy, distance)
-      }
+    moveGroup(player, input.steering, tick)
     for (const c of player.cells) this.world.arena.index.update(c)
   }
   predict(input: InputFrame) {
     if (this.latest < 0 || this.history.length >= net.maxPredictionHistory) return false
     this.history.push(input)
     this.newestSeq = input.seq
-    this.move(input, this.latest + this.history.length)
+    this.move(input, this.localTick)
     return true
   }
   private drop(id: number) {
@@ -86,6 +134,7 @@ export class ArenaReplica {
     arena.index.remove(body)
     arena.entities.delete(id)
     this.samples.delete(id)
+    this.remoteOffsets.delete(id)
     this.offsets.delete(id)
     if (body.kind === 'cell') {
       const p = arena.players.get(body.owner)
@@ -96,31 +145,72 @@ export class ArenaReplica {
     if (body.kind === 'hazard') arena.hazards.delete(body)
     if (body.kind === 'food' && body.eventId === undefined) arena.foodCount--
   }
-  private sample(body: Entity, tick: number) {
+  private latePosition(body: Entity | undefined) {
+    if (!body) return
+    const last = this.samples.get(body.id)?.at(-1)
+    if (last && this.clock.displayTick > last.tick) return this.position(body, 1)
+  }
+  private sample(body: Entity, tick: number, before?: Point) {
     const samples = this.samples.get(body.id) ?? []
     if (samples.at(-1)?.tick === tick) samples.pop()
+    const last = samples.at(-1)
+    if (
+      last &&
+      Math.hypot(body.x - last.x, body.y - last.y) >
+        net.snapDistance +
+          (arenaConfig.ejectImpulse * Math.max(0, tick - last.tick)) /
+            simulationConfig.ticksPerSecond
+    )
+      samples.length = 0
     samples.push({ tick, x: body.x, y: body.y })
     if (samples.length > net.maxSnapshots) samples.shift()
     this.samples.set(body.id, samples)
+    if (before) {
+      this.remoteOffsets.delete(body.id)
+      const next = this.remotePosition(body),
+        x = before.x - next.x,
+        y = before.y - next.y,
+        d = Math.hypot(x, y)
+      if (samples.length > 1 && d > 0.05 && d < net.snapDistance)
+        this.remoteOffsets.set(body.id, { x, y })
+    }
   }
-  apply(frame: ArenaSnapshot) {
-    if (!frame.baseline && frame.tick < this.latest) return false
+  apply(frame: ArenaSnapshot, arrival = performance.now()) {
+    const stamp = frame.sentAt ?? (frame.tick * 1000) / simulationConfig.ticksPerSecond
+    if (
+      frame.tick < this.latest ||
+      frame.ack < this.lastAck ||
+      (frame.tick === this.latest &&
+        frame.sentAt !== undefined &&
+        (stamp < this.latestStamp || (!frame.baseline && stamp === this.latestStamp)))
+    )
+      return false
     const { arena } = this.world
     const previous = new Map<number, Point>()
-    for (const cell of this.world.player.cells) {
-      const offset = this.offsets.get(cell.id)
-      previous.set(cell.id, { x: cell.x + (offset?.x ?? 0), y: cell.y + (offset?.y ?? 0) })
+    const physics = new Map<number, Point>()
+    const provisional = this.extra.filter(
+      (c) => Math.floor(-c.id / arenaConfig.maxCells) <= frame.ack,
+    )
+    for (const cell of this.displayCells()) {
+      previous.set(cell.id, this.position(cell, this.lastAlpha))
+      physics.set(cell.id, { x: cell.x, y: cell.y })
     }
+    this.preview = undefined
+    this.extra = []
+    this.credited = 0
+    this.latestStamp = stamp
+    this.clock.receive(frame.tick, stamp, arrival, this.latest < 0 || frame.baseline)
+
     if (frame.baseline) {
       for (const id of arena.entities.keys()) this.drop(id)
       arena.players.clear()
       this.history = []
       this.offsets.clear()
       previous.clear()
-      this.displayTick = frame.tick - (net.interpolationMs * simulationConfig.ticksPerSecond) / 1000
       this.newestSeq = frame.ack
+      this.acknowledgedSteering = { mode: 'idle' }
     }
-    if (frame.baseline || frame.tick > this.latest) this.ticksSinceSnapshot = 0
+    const newOwned: Cell[] = []
     arena.worldEvents.state = frame.worldEvent
     const previousTick = this.latest
     this.latest = arena.tick = frame.tick
@@ -131,12 +221,14 @@ export class ArenaReplica {
     for (const id of frame.removed) this.drop(id)
     for (const data of frame.bodies) {
       const source = arena.entities.get(data.id)
+      const remoteBefore = this.latePosition(source)
       const body: Entity = source ? Object.assign(source, data) : { ...data }
       if (!source) {
         arena.entities.set(body.id, body)
         if (body.kind === 'cell') {
           const p = arena.players.get(body.owner) ?? owner(body.owner)
           p.cells.add(body)
+          if (body.owner === self.id) newOwned.push(body)
           arena.players.set(p.id, p)
         } else if (body.kind === 'pellet') arena.pellets.add(body)
         else if (body.kind === 'hazard') arena.hazards.add(body)
@@ -148,73 +240,126 @@ export class ArenaReplica {
         (body.kind === 'cell' && body.owner === self.id)
       )
         continue
-      this.sample(body, frame.tick)
+      this.sample(body, frame.tick, remoteBefore)
     }
     for (const [id, x, y] of frame.movedFood ?? []) {
       const food = arena.entities.get(id)
       if (food?.kind !== 'food') continue
+      const remoteBefore = this.latePosition(food)
       if (!this.samples.has(id)) this.sample(food, previousTick)
       food.x = x
       food.y = y
       food.movedAt = frame.tick
       arena.index.update(food)
-      this.sample(food, frame.tick)
+      this.sample(food, frame.tick, remoteBefore)
     }
     for (const state of frame.forms) {
       const p = arena.players.get(state.id)
       if (p && p !== self) Object.assign(p, state)
     }
-    this.history = this.history.filter((input) => input.seq > frame.ack)
-    for (const [i, input] of this.history.entries()) this.move(input, frame.tick + i + 1)
-    for (const cell of self.cells) {
+    for (const cmd of this.history)
+      if (cmd.seq <= frame.ack) this.acknowledgedSteering = cmd.steering
+    this.lastAck = frame.ack
+    this.history = this.history.filter((cmd) => cmd.seq > frame.ack)
+    while (this.credited < Math.min(frame.heldTicks ?? 0, this.history.length)) {
+      const cmd = this.history[this.credited]!
+      if (hasInputAction(cmd) || !sameSteering(cmd.steering, this.acknowledgedSteering)) break
+      this.credited++
+    }
+    for (let i = this.credited; i < this.history.length; i++)
+      this.move(this.history[i]!, frame.tick + 1 + i - this.credited)
+    if (frame.events.some((e) => e.kind === 'split' && e.owner === self.id)) {
+      for (const c of newOwned) {
+        if (!provisional.length) break
+        provisional.sort(
+          (a, b) =>
+            Math.hypot(a.birthX - c.birthX, a.birthY - c.birthY) -
+            Math.hypot(b.birthX - c.birthX, b.birthY - c.birthY),
+        )
+        const p = previous.get(provisional.shift()!.id)
+        if (p) previous.set(c.id, p)
+      }
+    }
+    this.offsets.clear()
+    this.project()
+    this.correction = 0
+    for (const cell of this.displayCells()) {
       const before = previous.get(cell.id)
       if (!before) continue
-      const dx = before.x - cell.x,
-        dy = before.y - cell.y
-      if (Math.hypot(dx, dy) < Math.max(100, cell.radius * 2))
+      const pose = this.position(cell, this.lastAlpha)
+      const dx = before.x - pose.x,
+        dy = before.y - pose.y,
+        d = Math.hypot(dx, dy)
+      const raw = physics.get(cell.id)
+      if (raw)
+        this.correction = Math.max(this.correction, Math.hypot(raw.x - cell.x, raw.y - cell.y))
+      if (d > 0.01 && d < Math.max(net.snapDistance, cell.radius * 2))
         this.offsets.set(cell.id, { x: dx, y: dy })
-      else this.offsets.delete(cell.id)
     }
     return true
   }
-  present(ms: number) {
-    const delay = (net.interpolationMs * simulationConfig.ticksPerSecond) / 1000
-    const step = (ms * simulationConfig.ticksPerSecond) / 1000
-    this.ticksSinceSnapshot += step
-    const target = this.latest - delay + Math.min(delay, this.ticksSinceSnapshot)
-    // Let fresh samples refill the interpolation buffer after a stall without rewinding.
-    this.displayTick = Math.max(
-      this.displayTick,
-      this.latest - delay * 2,
-      Math.min(target, this.displayTick + step * 1.15),
-    )
-    const decay = Math.exp(-ms / 75)
-    for (const [id, offset] of this.offsets) {
-      offset.x *= decay
-      offset.y *= decay
-      if (Math.abs(offset.x) + Math.abs(offset.y) < 0.05) this.offsets.delete(id)
-    }
+  present(ms: number, steering?: Steering) {
+    this.renderSteering = steering
+    this.project()
+    this.clock.advance(ms)
+    const decay = Math.exp(-ms / net.correctionMs)
+    for (const offsets of [this.offsets, this.remoteOffsets])
+      for (const [id, offset] of offsets) {
+        offset.x *= decay
+        offset.y *= decay
+        if (Math.abs(offset.x) + Math.abs(offset.y) < 0.05) offsets.delete(id)
+      }
   }
   position(body: Entity, alpha: number): Point {
     if (body.kind === 'cell' && body.owner === this.world.player.id) {
-      const c: Cell = body,
+      this.lastAlpha = alpha
+      const c: Cell = this.preview?.byId.get(body.id) ?? body,
         off = this.offsets.get(c.id)
+      const next = this.forecast.get(c.id)
+      if (next)
+        return {
+          x: c.x + (next.x - c.x) * alpha + (off?.x ?? 0),
+          y: c.y + (next.y - c.y) * alpha + (off?.y ?? 0),
+        }
       return {
         x: c.previousX + (c.x - c.previousX) * alpha + (off?.x ?? 0),
         y: c.previousY + (c.y - c.previousY) * alpha + (off?.y ?? 0),
       }
     }
+    const base = this.remotePosition(body),
+      offset = this.remoteOffsets.get(body.id)
+    return offset ? { x: base.x + offset.x, y: base.y + offset.y } : base
+  }
+  private remotePosition(body: Entity): Point {
     const list = this.samples.get(body.id)
     if (!list?.length) return body
     let a = list[0]!
     for (const b of list) {
-      if (b.tick >= this.displayTick) {
+      if (b.tick >= this.clock.displayTick) {
         const t =
-          b.tick === a.tick ? 0 : Math.max(0, (this.displayTick - a.tick) / (b.tick - a.tick))
+          b.tick === a.tick ? 0 : Math.max(0, (this.clock.displayTick - a.tick) / (b.tick - a.tick))
         return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
       }
       a = b
     }
-    return a
+    if (body.kind === 'food' && this.latest > a.tick) return a
+    const prev = list.at(-2)
+    if (
+      !prev ||
+      a.tick <= prev.tick ||
+      ('vx' in body &&
+        body.vx === 0 &&
+        body.vy === 0 &&
+        (!('impulseX' in body) || (!body.impulseX && !body.impulseY)))
+    )
+      return a
+    const t =
+      Math.min(
+        (net.extrapolationMs * simulationConfig.ticksPerSecond) / 1000,
+        Math.max(0, this.clock.displayTick - a.tick),
+      ) /
+      (a.tick - prev.tick)
+    const clamp = (v: number) => Math.max(body.radius, Math.min(arenaConfig.size - body.radius, v))
+    return { x: clamp(a.x + (a.x - prev.x) * t), y: clamp(a.y + (a.y - prev.y) * t) }
   }
 }

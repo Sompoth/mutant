@@ -53,6 +53,20 @@ test('two guests share food, movement, division, recombination, consumption, res
     expect(roomId).toBeTruthy()
     await expect(out(spectator, 'Room ID')).toHaveText(roomId!)
     await expect(out(page, 'Connected players')).toHaveText('2')
+    await page.keyboard.press('F3')
+    const diagnostics = page.getByRole('complementary', { name: 'Network diagnostics' })
+    await expect(diagnostics).toBeVisible()
+    await expect(
+      diagnostics.locator('div').filter({ has: page.getByText('WebSocket RTT', { exact: true }) }),
+    ).toContainText(/\d+ ms/)
+    await expect(diagnostics).toContainText('Buffer underruns')
+    await expect(
+      diagnostics
+        .locator('div')
+        .filter({ has: page.getByText('Snapshot payload', { exact: true }) }),
+    ).toContainText(/\d+ B/)
+    await page.keyboard.press('F3')
+    await expect(diagnostics).toHaveCount(0)
     const contact = spectator.locator('svg circle[aria-label="Aster"]')
     const neighbour = page.locator('svg circle[aria-label="Lumen"]')
     await expect(contact).toHaveText(/1 cell · \d+ mass/)

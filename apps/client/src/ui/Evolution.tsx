@@ -8,10 +8,12 @@ type View = ReturnType<GameSession['getSnapshot']>
 export function EvolutionChoice({
   state,
   choose,
+  refill,
   close,
 }: {
   state: View
   choose: (species: Species) => void
+  refill: (species: Species) => void
   close: () => void
 }) {
   const panel = useRef<HTMLElement>(null)
@@ -47,36 +49,51 @@ export function EvolutionChoice({
         {speciesChoices.map((id) => {
           const species = speciesRules[id]
           return (
-            <button
-              key={id}
-              className={'species-card ' + id}
-              aria-label={
-                (state.charges[id] === undefined ? 'Buy ' : 'Equip ') + species.ability.name
-              }
-              aria-describedby={'trait-' + id + ' power-' + id + ' tier-' + id}
-              disabled={
-                !!state.purchaseFailures[id] || state.species === id || state.abilityActive > 0
-              }
-              onClick={() => choose(id)}
-            >
-              <span className="species-art" aria-hidden="true" />
-              <strong>{species.ability.name}</strong>
-              <span className="trait" id={'trait-' + id}>
-                {species.description}
-              </span>
-              <span className="choice-ability" id={'power-' + id}>
-                {state.charges[id] === undefined
-                  ? species.ability.cost + ' mass · ' + usesLabel(species.ability.charges)
-                  : usesLabel(state.charges[id]) + ' left'}{' '}
-                · {species.ability.duration}s
-              </span>
-              <small className="unlock-tier" id={'tier-' + id}>
-                {state.species === id
-                  ? 'Equipped'
-                  : (state.purchaseFailures[id] ??
-                    (state.charges[id] === undefined ? 'Buy pack' : 'Equip'))}
-              </small>
-            </button>
+            <div className="pack-choice" key={id}>
+              <button
+                className={'species-card ' + id}
+                aria-label={
+                  (state.charges[id] === undefined ? 'Buy ' : 'Equip ') + species.ability.name
+                }
+                aria-describedby={'trait-' + id + ' power-' + id + ' tier-' + id}
+                disabled={
+                  !!state.purchaseFailures[id] || state.species === id || state.abilityActive > 0
+                }
+                onClick={() => choose(id)}
+              >
+                <span className="species-art" aria-hidden="true" />
+                <strong>{species.ability.name}</strong>
+                <span className="trait" id={'trait-' + id}>
+                  {species.description}
+                </span>
+                <span className="choice-ability" id={'power-' + id}>
+                  {state.charges[id] === undefined
+                    ? species.ability.cost + ' mass · ' + usesLabel(species.ability.charges)
+                    : usesLabel(state.charges[id]) + ' left'}{' '}
+                  · {species.ability.duration}s
+                </span>
+                <small className="unlock-tier" id={'tier-' + id}>
+                  {state.species === id
+                    ? 'Equipped'
+                    : (state.purchaseFailures[id] ??
+                      (state.charges[id] === undefined ? 'Buy pack' : 'Equip'))}
+                </small>
+              </button>
+              {(state.charges[id] !== undefined || state.abilityActive > 0) && (
+                <button
+                  type="button"
+                  className="pack-refill"
+                  aria-label={
+                    (state.charges[id] === undefined ? 'Stock ' : 'Refill ') + species.ability.name
+                  }
+                  disabled={!!state.refillFailures[id]}
+                  title={state.refillFailures[id]}
+                  onClick={() => refill(id)}
+                >
+                  +{usesLabel(species.ability.charges)} · {species.ability.cost} mass
+                </button>
+              )}
+            </div>
           )
         })}
       </div>

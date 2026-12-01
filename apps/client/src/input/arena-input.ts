@@ -41,7 +41,6 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
     options,
   )
   surface.addEventListener('pointerdown', () => surface.focus({ preventScroll: true }), options)
-  surface.addEventListener('pointerleave', () => session.leavePointer(), options)
   window.addEventListener(
     'keydown',
     (e) => {
@@ -87,7 +86,17 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
     },
     options,
   )
-  window.addEventListener('blur', clear, options)
+  window.addEventListener(
+    'blur',
+    () => {
+      if (keys.size) {
+        keys.clear()
+        session.direction(0, 0)
+      }
+      session.holdEject(false)
+    },
+    options,
+  )
   document.addEventListener(
     'visibilitychange',
     () => {
@@ -98,7 +107,7 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   document.addEventListener(
     'focusin',
     (e) => {
-      if (editing(e.target) && !editing(e.relatedTarget)) clear()
+      if (editing(e.target)) session.holdEject(false)
     },
     options,
   )

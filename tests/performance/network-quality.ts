@@ -101,7 +101,7 @@ async function sample(rtt: number) {
         snapshots++
       })
     const off = owner.room.onMessage('frame', (wire: ArenaWireFrame) =>
-      received(decodeArenaFrame(wire)),
+      received(decodeArenaFrame(wire, owner.frame?.self)),
     )
     const start = performance.now()
     let maxMove = 0,

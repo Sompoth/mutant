@@ -39,9 +39,13 @@ export function packMassFailure(mass: number, cost: number) {
     return 'Needs ' + (arenaConfig.metabolicFloor + cost) + ' current mass.'
   return undefined
 }
+export function abilityPackFailure(player: Player, id: Species, mass: number) {
+  if (!canEvolve(player, id)) return 'Requires ' + speciesRules[id].unlockMass + ' peak mass.'
+  return packMassFailure(mass, speciesRules[id].ability.cost)
+}
 export function purchaseFailure(player: Player, id: Species, mass: number) {
   if (!canEvolve(player, id)) return 'Requires ' + speciesRules[id].unlockMass + ' peak mass.'
-  if (player.charges[id] === 0) return 'Pack spent for this life.'
+  if (player.charges[id] === 0) return 'Pack spent. Refill to equip.'
   if (player.charges[id] === undefined) return packMassFailure(mass, speciesRules[id].ability.cost)
   return undefined
 }
@@ -60,6 +64,6 @@ export function abilityFailure(player: Player, tick: number) {
   const a = speciesRules[player.species].ability
   if (player.abilityUntil > tick) return a.name + ' is already active.'
   if (player.abilityReadyAt > tick) return a.name + ' is cooling down.'
-  if (!player.charges[player.species]) return 'No charges left this life.'
+  if (!player.charges[player.species]) return 'No charges left. Refill in the ability shop.'
   return undefined
 }

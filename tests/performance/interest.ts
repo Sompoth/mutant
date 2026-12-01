@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { encodeArenaFrame, type CellRowCache } from '@mutant-io/shared'
+import { encodeArenaFrame, OwnerDelta, type CellRowCache } from '@mutant-io/shared'
 import { performance } from 'node:perf_hooks'
 import { publicWorld } from '../../apps/server/src/arena-room.js'
 import { InterestView } from '../../apps/server/src/room-snapshot.js'
@@ -8,6 +8,7 @@ const arena = publicWorld(1701),
   seats = Array.from({ length: 50 }, (_, i) => ({
     player: arena.addPlayer({ x: 4800 + (i % 10) * 200, y: 5000 + Math.floor(i / 10) * 200 }, 160),
     view: new InterestView(),
+    ownerDelta: new OwnerDelta(),
   }))
 let checksum = 0
 function batch() {
@@ -16,6 +17,8 @@ function batch() {
     checksum += frame.bodies.length + frame.removed.length
   }
 }
+for (const seat of seats)
+  encodeArenaFrame(seat.view.frame(arena, seat.player, 0), undefined, seat.ownerDelta)
 for (let i = 0; i < 50; i++) batch()
 const samples: number[] = []
 for (let i = 0; i < 250; i++) {
@@ -40,13 +43,13 @@ arena.step(directions)
 let objectBytes = 0,
   tupleBytes = 0
 const sharedRows: CellRowCache = new WeakMap()
-for (const { player, view } of seats) {
+for (const { player, view, ownerDelta } of seats) {
   const snapshot = view.frame(arena, player, 0)
   objectBytes += getMessageBytes.raw(Protocol.ROOM_DATA, 'frame', snapshot).length
   tupleBytes += getMessageBytes.raw(
     Protocol.ROOM_DATA,
     'frame',
-    encodeArenaFrame(snapshot, sharedRows),
+    encodeArenaFrame(snapshot, sharedRows, ownerDelta),
   ).length
 }
 console.log(

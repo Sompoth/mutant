@@ -54,6 +54,7 @@ export interface PlayerInput {
   ability?: boolean
   tool?: CounterTool
   buyTool?: CounterTool
+  buyAbility?: Species
 }
 export const idleInput: Readonly<PlayerInput> = Object.freeze({
   steering: Object.freeze({ mode: 'idle' as const }),

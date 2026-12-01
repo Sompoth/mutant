@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { RoomTools } from './RoomTools'
+import { NetworkDiagnostics } from './NetworkDiagnostics'
 import { signalLabels } from '@mutant-io/shared'
 import { LocalSession, trainingSteps } from '../game/local-session'
 import type { GameSession } from '../game/session'
@@ -151,11 +152,11 @@ export function Sandbox({
                   (state.cells > 1 ? 'Divided' : 'Single cell')
                 : 'Life ended'}
           </p>
-          {live && state.alive && (state.species || (dismissed && state.evolutionAvailable)) && (
+          {live && state.alive && (training === null || training === 4) && (
             <button
               className="switch-ability hud-panel"
               aria-expanded={shopVisible}
-              onClick={() => setSwitching(!switching)}
+              onClick={() => (shopVisible ? closeShop() : setSwitching(true))}
             >
               Ability shop
             </button>
@@ -287,6 +288,7 @@ export function Sandbox({
                 <EvolutionChoice
                   state={state}
                   close={closeShop}
+                  refill={(id) => session.buyAbility(id)}
                   choose={(id) => {
                     setSwitching(false)
                     session.evolve(id)
@@ -464,14 +466,13 @@ export function Sandbox({
               <output aria-label="AI opponents">{online.bots}</output> AI
             </span>
           )}
-          <span
-            className="local-ping"
-            title={
-              online ? 'Round trip over the room WebSocket' : 'Local play runs in this browser'
-            }
-          >
-            {online ? 'Ping ' + (online.ping === null ? '…' : online.ping + ' ms') : 'Ping N/A'}
-          </span>
+          {online ? (
+            <NetworkDiagnostics connection={online} fps={state.fps} />
+          ) : (
+            <span className="local-ping" title="Local play runs in this browser">
+              Ping N/A
+            </span>
+          )}
           <span className="local-fps">
             <output
               aria-label="Frame rate"

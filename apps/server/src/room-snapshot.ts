@@ -38,6 +38,7 @@ export class InterestView {
   private known = new Map<number, Entity>()
   private next = new Map<number, Entity>()
   private restingHazards = new Map<number, Point>()
+  private restingCells = new Map<number, Point & { mass: number; mergeAt: number }>()
   private center: Point = { x: 0, y: 0 }
   baseline = true
   readonly events: ArenaEvent[] = []
@@ -121,7 +122,32 @@ export class InterestView {
           this.restingHazards.set(body.id, { x: body.x, y: body.y })
         }
       }
-      if (body.kind === 'cell') this.visibleOwners.add(body.owner)
+      if (body.kind === 'cell') {
+        this.visibleOwners.add(body.owner)
+        if ((arena.players.get(body.owner)?.protectedUntil ?? 0) > arena.tick)
+          guards.add(body.owner)
+        if (body.owner !== player.id) {
+          if (body.vx || body.vy || body.impulseX || body.impulseY)
+            this.restingCells.delete(body.id)
+          else {
+            const last = this.restingCells.get(body.id)
+            if (
+              !this.baseline &&
+              last?.x === body.x &&
+              last.y === body.y &&
+              last.mass === body.mass &&
+              last.mergeAt === body.mergeAt
+            )
+              continue
+            this.restingCells.set(body.id, {
+              x: body.x,
+              y: body.y,
+              mass: body.mass,
+              mergeAt: body.mergeAt,
+            })
+          }
+        }
+      }
       if (body.kind === 'food' && !this.baseline && this.known.has(body.id)) {
         if ((body.movedAt ?? -1) > this.lastFrameTick) movedFood.push([body.id, body.x, body.y])
         continue
@@ -141,14 +167,13 @@ export class InterestView {
           birthY: body.y,
         })
       else bodies.push(body)
-      if (body.kind === 'cell' && (arena.players.get(body.owner)?.protectedUntil ?? 0) > arena.tick)
-        guards.add(body.owner)
     }
     const removed: number[] = []
     for (const id of this.known.keys())
       if (!nearby.has(id)) {
         removed.push(id)
         this.restingHazards.delete(id)
+        this.restingCells.delete(id)
       }
     this.next = this.known
     this.known = nearby

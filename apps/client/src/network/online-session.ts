@@ -2,6 +2,11 @@ import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
   decodeArenaFrame,
+  hasInputAction,
+  sameSteering,
+  packControls,
+  type OwnerState,
+  type InputFrame,
   type ArenaWireFrame,
   ARENA_ROOM,
   PRIVATE_ARENA,
@@ -17,16 +22,23 @@ import { GameSession } from '../game/session'
 import type { ArenaEntry } from './lobby'
 import { arenaCredential } from './account'
 import { ArenaReplica } from './replica'
+import { ConnectionMeter } from './connection-metrics'
 import { trackPlaytest } from './playtest'
 
 export class OnlineSession extends GameSession {
   private room: Room | undefined
+  private meter = new ConnectionMeter()
+  private detachMeter: (() => void) | undefined
+  private outgoing: InputFrame[] = []
+  private lastIntent: PlayerInput['steering'] | undefined
+  private frameMs: number | null = null
+  private snapshotBytes: number | null = null
   private generation = 0
   private connecting = false
   private observedDeath = false
   private debugOpen = false
   private graceSeconds: number = net.graceSeconds
-  private pingAt = 0
+  private pings = new Map<number, number>()
   private pingNonce = 0
   private nextPing = 0
   private retryTimer: ReturnType<typeof setTimeout> | undefined
@@ -107,9 +119,17 @@ export class OnlineSession extends GameSession {
       return
     }
     this.room = room
+    this.replica.resetStream()
+    this.outgoing = []
+    this.lastIntent = undefined
+    this.meter = new ConnectionMeter()
+    this.detachMeter = this.meter.attach(room)
+    let previous: OwnerState | undefined
     this.network!.roomId = room.roomId
     this.nextPing = 0
     this.pingNonce = 0
+    this.pings.clear()
+    this.network!.ping = null
     room.onMessage('room-info', (info: PrivateRoomInfo) => {
       if (this.room === room) {
         this.network!.privateRoom = info
@@ -125,9 +145,17 @@ export class OnlineSession extends GameSession {
       this.publish()
     })
     room.onMessage('frame', (wire: ArenaWireFrame) => {
-      if (wire.v !== ARENA_PROTOCOL) return
-      const frame = decodeArenaFrame(wire)
-      if (this.room !== room || !this.replica.apply(frame)) return
+      if (this.room !== room || wire.v !== ARENA_PROTOCOL || (!previous && !wire.baseline)) return
+      const frame = decodeArenaFrame(wire, previous)
+      const now = performance.now()
+      if (!this.replica.apply(frame, now)) return
+      previous = frame.self
+      this.meter.snapshot(now, frame.timing)
+      this.snapshotBytes = this.meter.lastBytes
+      if (frame.baseline) {
+        this.outgoing = []
+        this.lastIntent = undefined
+      }
       if (frame.baseline) trackPlaytest('join')
       if (frame.self.foodEaten) trackPlaytest('first_food')
       if (frame.self.species) trackPlaytest('first_evolution')
@@ -197,8 +225,11 @@ export class OnlineSession extends GameSession {
       }
     })
     room.onMessage('pong', (nonce: number) => {
-      if (this.room === room && nonce === this.pingNonce)
-        this.network!.ping = Math.round(performance.now() - this.pingAt)
+      const sent = this.pings.get(nonce)
+      if (this.room === room && sent !== undefined) {
+        this.network!.ping = Math.round(performance.now() - sent)
+        this.pings.delete(nonce)
+      }
     })
     room.onError(() => {
       /* The leave notification owns reconnect and UI recovery. */
@@ -206,6 +237,8 @@ export class OnlineSession extends GameSession {
     room.onLeave(() => {
       if (this.room !== room || generation !== this.generation) return
       this.room = undefined
+      this.detachMeter?.()
+      this.detachMeter = undefined
       this.stop()
       this.network!.distortion = false
       this.network!.state = 'reconnecting'
@@ -249,23 +282,89 @@ export class OnlineSession extends GameSession {
     clearTimeout(this.expiryTimer)
     clearTimeout(this.retryTimer)
     const room = this.room
+    this.detachMeter?.()
+    this.detachMeter = undefined
     this.room = undefined
     if (room) void room.leave().catch(() => {})
     this.stop()
   }
   protected advance(input: PlayerInput) {
     if (!this.room || this.network!.state !== 'live') return
-    const frame = { v: ARENA_PROTOCOL, seq: this.replica.nextSeq, ...input }
-    if (this.replica.predict(frame)) this.room.send('input', frame)
+    const { split, eject, ...rest } = input
+    const frame = {
+      ...rest,
+      ...(split ? { split: true } : {}),
+      ...(eject ? { eject: true } : {}),
+      v: ARENA_PROTOCOL,
+      seq: this.replica.nextSeq,
+    }
+    const quiet =
+      input.steering.mode === 'idle' &&
+      this.lastIntent?.mode === 'idle' &&
+      !hasInputAction(frame) &&
+      !this.outgoing.length &&
+      !this.replica.previewCells().length &&
+      [...this.world.player.cells].every(
+        (c) => !c.vx && !c.vy && Math.abs(c.impulseX) + Math.abs(c.impulseY) < 0.01,
+      )
+    const predicted = !quiet && this.world.player.diedAt === null && this.replica.predict(frame)
+    if (predicted) this.outgoing.push(frame)
+    const edge =
+      !this.lastIntent ||
+      input.steering.mode !== this.lastIntent.mode ||
+      (input.steering.mode === 'direction' && !sameSteering(input.steering, this.lastIntent)) ||
+      hasInputAction(frame)
+    this.lastIntent = input.steering
+    if (
+      this.outgoing.length &&
+      this.meter.queued < net.socketHighWaterBytes &&
+      (edge || !predicted || this.outgoing.length >= net.inputBatchTicks)
+    ) {
+      this.room.send('controls', packControls(this.outgoing.splice(0, net.inputBatchTicks)))
+    }
     const now = performance.now()
     if (now >= this.nextPing) {
-      this.pingAt = now
       this.nextPing = now + net.pingMs
-      this.room.send('ping', ++this.pingNonce)
+      this.pings.set(++this.pingNonce, now)
+      if (this.pings.size > 8) this.pings.delete(this.pings.keys().next().value!)
+      this.room.send('ping', this.pingNonce)
     }
   }
   protected override present(ms: number) {
-    this.replica.present(ms)
+    this.replica.present(ms, this.currentSteering())
+    this.frameMs = this.frameMs === null ? ms : this.frameMs + (ms - this.frameMs) * 0.12
+    const clock = this.replica.clock,
+      t = this.meter.timing
+    if (this.network)
+      this.network.measurements = {
+        ...this.meter.rates(),
+        frameMs: this.frameMs,
+        jitterMs: clock.jitter,
+        tickHz: t?.tickHz ?? null,
+        tickMs: t?.tickMs ?? null,
+        frameBytes: this.snapshotBytes,
+        pending: this.replica.pending,
+        correction: this.replica.correction,
+        bufferMs: clock.delayMs,
+        underruns: clock.underruns,
+        queuedBytes: this.meter.queued,
+        serverQueued: t?.queuedBytes ?? null,
+        skipped: t?.skipped ?? 0,
+      }
+  }
+  override displayCells() {
+    return this.replica.displayCells()
+  }
+  override previewCells() {
+    return this.replica.previewCells()
+  }
+  override visualBody(e: Entity) {
+    return this.replica.visualBody(e)
+  }
+  override presentationTick(e: Entity) {
+    return e.kind === 'cell' && e.owner === this.world.player.id
+      ? this.replica.localTick
+      : this.replica.clock.displayTick
   }
   override positionOf(e: Entity, alpha: number) {
     return this.replica.position(e, alpha)

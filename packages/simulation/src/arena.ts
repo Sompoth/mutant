@@ -8,6 +8,7 @@ import {
   counterTools,
   counterToolStartingUses,
   type CounterTool,
+  type Species,
 } from '@mutant-io/game-config'
 import {
   confine,
@@ -28,9 +29,10 @@ import {
   type Point,
 } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
-import { moveCell, updateAim, separateSiblings } from './movement.js'
+import { moveCell, updateAim, separateSiblings, splitLaunch, mergeReadyAt } from './movement.js'
 import {
   purchaseFailure,
+  abilityPackFailure,
   packMassFailure,
   nextPurchased,
   activeForm,
@@ -342,6 +344,17 @@ export class Arena {
       this.index.update(cell)
     }
   }
+  private buyAbility(player: Player, id: Species, mass: number) {
+    const failure = abilityPackFailure(player, id, mass)
+    if (failure) {
+      this.actionFailures.set(player.id, failure)
+      return
+    }
+    const pack = speciesRules[id].ability
+    this.spendPackMass(player, mass, pack.cost)
+    this.massFlow.abilitySpent += pack.cost
+    player.charges[id] = (player.charges[id] ?? 0) + pack.charges
+  }
   private buyTool(player: Player, tool: CounterTool) {
     const { cost, uses } = counterTools[tool].pack
     const mass = groupCenter(player).mass
@@ -371,10 +384,7 @@ export class Arena {
         return
       }
       if (player.charges[equip] === undefined) {
-        const pack = speciesRules[equip].ability
-        this.spendPackMass(player, mass, pack.cost)
-        this.massFlow.abilitySpent += pack.cost
-        player.charges[equip] = pack.charges
+        this.buyAbility(player, equip, mass)
       }
       if (player.species !== equip) {
         player.species = player.lastSpecies = equip
@@ -403,30 +413,20 @@ export class Arena {
     this.record('ability-start', first)
   }
   private launchPiece(player: Player, parent: Cell, mass: number, angle: number, impulse: number) {
-    const dx = Math.cos(angle),
-      dy = Math.sin(angle)
-    const child = this.newCell(
-      player,
-      { x: parent.x + dx * parent.radius, y: parent.y + dy * parent.radius },
-      mass,
-    )
-    child.birthX = parent.x
-    child.birthY = parent.y
-    child.vx = parent.vx
-    child.vy = parent.vy
-    child.impulseX = dx * impulse
-    child.impulseY = dy * impulse
+    const pose = splitLaunch(parent, angle, impulse)
+    const child = this.newCell(player, pose, mass)
+    child.birthX = pose.birthX
+    child.birthY = pose.birthY
+    child.vx = pose.vx
+    child.vy = pose.vy
+    child.impulseX = pose.impulseX
+    child.impulseY = pose.impulseY
     child.mergeAt = parent.mergeAt
     return child
   }
   private divide(player: Player, cell: Cell, count: number, angle: number, voluntary = false) {
     const mass = cell.mass / count
-    cell.mergeAt =
-      this.tick +
-      ticksFor(
-        (rules.mergeBase + Math.sqrt(cell.mass) * rules.mergePerSqrtMass) *
-          (activeForm(player, this.tick)?.mergeTime ?? 1),
-      )
+    cell.mergeAt = mergeReadyAt(cell.mass, player, this.tick)
     setMass(cell, mass)
     this.index.update(cell)
     for (let i = 0; i < count - 1; i++)
@@ -701,6 +701,8 @@ export class Arena {
       const center = groupCenter(player)
       updateAim(player, input.steering, center)
       this.evolutionInput(player, input, center.mass)
+      if (input.buyAbility && isSpecies(input.buyAbility))
+        this.buyAbility(player, input.buyAbility, groupCenter(player).mass)
       if (input.buyTool && isCounterTool(input.buyTool)) this.buyTool(player, input.buyTool)
       if (input.tool && isCounterTool(input.tool)) casts.push({ player, tool: input.tool })
       if (input.split || input.eject) player.protectedUntil = 0

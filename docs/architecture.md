@@ -14,7 +14,9 @@ MUTANT.IO has one browser application and one Node server. The observation field
 | Node server     | Hosts public and private rooms, admits guests, advances the simulation and sends private snapshots and public rankings. |
 | Shared packages | Define the wire contract, configuration, deterministic arena rules and reusable test fixtures.                          |
 
-The local host and each multiplayer room advance the same simulation at 30 ticks per second. Only the host resolves collisions, changes mass and advances gameplay timers. The online browser predicts owned movement, including pre-merge sibling separation. It reconciles from snapshots and interpolates remote bodies for rendering. The HUD samples the session roughly five times per second and updates on lifecycle events. [Wire protocol, visibility and recovery](stage-3.md)
+The local host and each multiplayer room advance the same simulation at 30 ticks per second. Only the host resolves collisions, changes mass and advances gameplay timers. The online browser uses the shared movement equations and predicts owned movement, including pre-merge sibling separation. It draws provisional split descendants until the host acknowledges the command. The HUD samples the session roughly five times per second and updates on lifecycle events. [Wire protocol, visibility and recovery](stage-3.md)
+
+Arena protocol v8 batches consecutive sequenced controls, acknowledges authoritative simulation steps and credits already-simulated held steering. The client replays outstanding inputs over the latest accepted owner state. Each seat receives an area-of-interest baseline followed by owner-field and entity deltas. Remote positions are buffered on server simulation time, with delay driven by measured delivery jitter and capped extrapolation. F3 exposes the transport measurements in production. [Synchronization measurements and test procedure](../NETWORK_OPTIMIZATION_REPORT.md)
 
 ## Server-controlled opponents
 

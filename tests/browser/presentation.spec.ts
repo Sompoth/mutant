@@ -53,6 +53,12 @@ test('captures the field, settings, live HUD and death at the stage gate sizes',
     await expect(page.locator('.merge-state')).toBeVisible()
     await page.screenshot({ path: info.outputPath(prefix + 'split.png') })
     await expect(field(page)).toHaveText('Cells recombined', { timeout: 25_000 })
+    // Set the heading explicitly before placing a dummy along it on either viewport.
+    await page.keyboard.down('ArrowRight')
+    await expect
+      .poll(async () => Number(await page.getByLabel('World X').textContent()))
+      .toBeGreaterThan(6010)
+    await page.keyboard.up('ArrowRight')
     await page.locator('.sandbox-tools summary').click()
     await page.getByRole('button', { name: 'Large dummy' }).click()
     await page.locator('.sandbox-tools summary').click()

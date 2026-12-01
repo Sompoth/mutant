@@ -6,6 +6,29 @@ import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 
 const speedAtUnitMass = rules.speedAtStartMass * rules.startMass ** rules.speedMassExponent
 
+export function mergeReadyAt(mass: number, player: Player, tick: number) {
+  return (
+    tick +
+    ticksFor(
+      (rules.mergeBase + Math.sqrt(mass) * rules.mergePerSqrtMass) *
+        (activeForm(player, tick)?.mergeTime ?? 1),
+    )
+  )
+}
+export function splitLaunch(parent: Cell, angle: number, impulse: number) {
+  const dx = Math.cos(angle),
+    dy = Math.sin(angle)
+  return {
+    x: parent.x + dx * parent.radius,
+    y: parent.y + dy * parent.radius,
+    birthX: parent.x,
+    birthY: parent.y,
+    vx: parent.vx,
+    vy: parent.vy,
+    impulseX: dx * impulse,
+    impulseY: dy * impulse,
+  }
+}
 export function movementSpeed(mass: number, player?: Player, tick = 0) {
   return (
     ((activeForm(player, tick)?.speed ?? 1) * speedAtUnitMass) / mass ** rules.speedMassExponent

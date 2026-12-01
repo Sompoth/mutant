@@ -188,12 +188,10 @@ export async function mountArena(
     let foodCount = 0
     const ownLabel = session.world.player.cells.size === 1 ? 'YOU  ' : ''
     const trail = seconds - lastTrail > 0.11
-    for (const e of arena.index.query(
-      left - margin,
-      top - margin,
-      right + margin,
-      bottom + margin,
-    )) {
+    const visible = arena.index.query(left - margin, top - margin, right + margin, bottom + margin)
+    visible.push(...session.previewCells())
+    for (const raw of visible) {
+      const e = session.visualBody(raw)
       const { x: px, y: py } = session.positionOf(e, alpha)
       if (e.kind === 'food' || e.kind === 'pellet') {
         let sprite = foodSprites[foodCount++]
@@ -266,7 +264,8 @@ export async function mountArena(
               1,
               Math.max(
                 0,
-                (arena.tick - e.bornAt + alpha) / (simulationConfig.ticksPerSecond * 0.22),
+                (session.presentationTick(e) - e.bornAt + alpha) /
+                  (simulationConfig.ticksPerSecond * 0.22),
               ),
             )
           : 1

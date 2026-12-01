@@ -31,6 +31,10 @@ import {
   ARENA_PROTOCOL,
   guestName,
   isInputFrame,
+  unpackControls,
+  sameSteering,
+  hasInputAction,
+  OwnerDelta,
   validJoin,
   isSignal,
   type EventFrequency,
@@ -82,6 +86,11 @@ interface Seat {
   received: number
   ack: number
   lastTick: number
+  held: number
+  delta: OwnerDelta
+  lastTiming: number
+  skipped: number
+  lastSentTick: number
   steering: PlayerInput['steering']
   tokens: number
   refill: number
@@ -109,6 +118,10 @@ export function arenaRoom(
     private seats = new Map<string, Seat>()
     private commands = new Map<number, PlayerInput>()
     private standingsElapsed = 0
+    private timingStart = performance.now()
+    private timingTicks = 0
+    private timingMs = 0
+    private measuredTiming: { tickHz: number; tickMs: number } | undefined
     private privateRules?: ReturnType<LobbyDirectory['claimCreation']>
     private hostId: string | undefined
     static override async onAuth(_token: string, options: unknown) {
@@ -209,16 +222,16 @@ export function arenaRoom(
           if (seat?.ready && typeof value === 'boolean') seat.debug = value
         })
       this.onMessage('input', (client, value: unknown) => {
-        const s = this.seat(client)
-        if (
-          !s?.ready ||
-          !isInputFrame(value) ||
-          value.seq <= s.received ||
-          s.inputs.length >= net.maxInputQueue
-        )
-          return
-        s.received = value.seq
-        s.inputs.push(value)
+        const seat = this.seat(client)
+        if (seat?.ready && isInputFrame(value)) this.enqueue(seat, [value])
+      })
+      this.onMessage('controls', (client, value: unknown) => {
+        const seat = this.seat(client)
+        if (!seat?.ready) return
+        const inputs = unpackControls(value)
+        if (!inputs || seat.tokens < inputs.length - 1) return
+        seat.tokens -= inputs.length - 1
+        this.enqueue(seat, inputs)
       })
       this.onMessage('ping', (client, nonce: unknown) => {
         if (
@@ -264,8 +277,45 @@ export function arenaRoom(
         }
       }, period)
     }
+    private enqueue(seat: Seat, inputs: InputFrame[]) {
+      for (const input of inputs) {
+        if (input.seq <= seat.received) continue
+        if (seat.inputs.length >= net.maxInputQueue) {
+          // An ordered burst may contain old steering. Preserve action edges and the newest intent.
+          const obsolete = seat.inputs.findIndex((i) => !hasInputAction(i))
+          if (obsolete < 0) continue
+          seat.inputs.splice(obsolete, 1)
+        }
+        seat.received = input.seq
+        seat.inputs.push(input)
+      }
+    }
+    private queuedBytes(s: Seat) {
+      const socket = s.link?.ref
+      return socket && 'bufferedAmount' in socket && typeof socket.bufferedAmount === 'number'
+        ? socket.bufferedAmount
+        : 0
+    }
     private sendFrame(seat: Seat, cellRows?: CellRowCache) {
+      const queuedBytes = this.queuedBytes(seat)
+      if (queuedBytes > net.socketHardLimitBytes) {
+        seat.link?.leave(4001, 'Slow connection')
+        return
+      }
+      if (queuedBytes > net.socketHighWaterBytes) {
+        seat.skipped++
+        return
+      }
+      if (!seat.view.baseline && seat.lastSentTick === this.arena.tick) return
+      seat.lastSentTick = this.arena.tick
       const frame = seat.view.frame(this.arena, seat.player, seat.ack)
+      const now = performance.now()
+      frame.sentAt = now
+      if (seat.held) frame.heldTicks = seat.held
+      if (this.measuredTiming && now - seat.lastTiming >= 1000) {
+        frame.timing = { ...this.measuredTiming, queuedBytes, skipped: seat.skipped }
+        seat.lastTiming = now
+      }
       if (frame.baseline && eventTools && this.privateRules?.frequency !== 'off')
         frame.eventTools = true
       if (frame.baseline) seat.sentLooks.clear()
@@ -286,7 +336,7 @@ export function arenaRoom(
       frame.botCellsEaten = seat.botCellsEaten
       if (frame.baseline && botDiagnostics) frame.botDiagnostics = true
       if (frame.baseline && this.privateRules) this.sendRoomInfo(seat)
-      seat.link?.send('frame', encodeArenaFrame(frame, cellRows))
+      seat.link?.send('frame', encodeArenaFrame(frame, cellRows, seat.delta))
     }
     private sendRoomInfo(s: Seat) {
       if (this.privateRules && s.link)
@@ -314,14 +364,32 @@ export function arenaRoom(
       const start = performance.now()
       this.commands.clear()
       for (const s of this.seats.values()) {
+        // Credit identical ticks already simulated during a delivery gap. Never skip an action or turn.
+        let head = s.inputs[0]
+        while (
+          s.held > 0 &&
+          head &&
+          head.seq === s.ack + 1 &&
+          !hasInputAction(head) &&
+          sameSteering(head.steering, s.steering)
+        ) {
+          s.ack = head.seq
+          s.held--
+          s.lastTick = this.arena.tick
+          s.inputs.shift()
+          head = s.inputs[0]
+        }
         const input = s.inputs.shift()
         if (input) {
+          s.held = 0
           s.ack = input.seq
           s.steering = input.steering
           s.lastTick = this.arena.tick
           this.commands.set(s.player.id, input)
-        } else if (s.link && this.arena.tick - s.lastTick < ticksFor(net.inputTimeoutSeconds))
+        } else if (s.link && this.arena.tick - s.lastTick < ticksFor(net.inputTimeoutSeconds)) {
           this.commands.set(s.player.id, { steering: s.steering })
+          if (s.ack) s.held++
+        }
       }
       if (this.seats.size) {
         const born = this.bots.control(
@@ -360,6 +428,18 @@ export function arenaRoom(
         }
       }
       const duration = performance.now() - start
+      this.timingTicks++
+      this.timingMs += duration
+      const elapsed = performance.now() - this.timingStart
+      if (elapsed >= 1000) {
+        this.measuredTiming = {
+          tickHz: (1000 * this.timingTicks) / elapsed,
+          tickMs: this.timingMs / this.timingTicks,
+        }
+        this.timingStart += elapsed
+        this.timingTicks = 0
+        this.timingMs = 0
+      }
       ops?.ticks.record(duration)
       options.onTick?.(duration, this.arena)
     }
@@ -385,6 +465,7 @@ export function arenaRoom(
       shieldSpawn(this.arena, s.player, options.protectionSeconds ?? net.protectionSeconds)
       s.inputs.length = 0
       s.steering = idleInput.steering
+      s.held = 0
       s.ack = s.received
     }
     private spawnCue(player: Player) {
@@ -432,6 +513,11 @@ export function arenaRoom(
         received: 0,
         ack: 0,
         lastTick: this.arena.tick,
+        held: 0,
+        delta: new OwnerDelta(),
+        lastTiming: -Infinity,
+        skipped: 0,
+        lastSentTick: -1,
         steering: idleInput.steering,
         tokens: net.maxInputRate,
         refill: performance.now(),
@@ -460,7 +546,7 @@ export function arenaRoom(
           .sort((a, b) => b.mass - a.mass || a.id - b.id),
       }
       for (const seat of seats)
-        if (seat.ready) {
+        if (seat.ready && this.queuedBytes(seat) <= net.socketHighWaterBytes) {
           seat.link?.send('standings', standings)
           if (seat.debug)
             seat.link?.send('bot-debug', this.bots.observations(seat.view.visibleOwners))
@@ -474,6 +560,7 @@ export function arenaRoom(
       const effects = this.arena.events.slice(firstEvent)
       for (const peer of this.seats.values())
         if (peer !== s && peer.ready) peer.view.collect(this.arena, peer.player, effects)
+      s.held = 0
       s.link = null
       s.ready = false
       s.debug = false

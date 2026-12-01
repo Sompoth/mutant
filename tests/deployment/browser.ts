@@ -103,6 +103,19 @@ try {
     await expect(page.getByText('AI diagnostics', { exact: true })).toHaveCount(0)
     await expect(page.getByText('Event tools', { exact: true })).toHaveCount(0)
     await shot(page, label + '-online')
+    await page.getByRole('button', { name: 'Network diagnostics' }).click()
+    const diagnostics = page.getByRole('complementary', { name: 'Network diagnostics' })
+    for (const [key, unit] of [
+      ['WebSocket RTT', 'ms'],
+      ['Server ticks', 'Hz'],
+      ['Snapshot payload', 'B'],
+    ]) {
+      await expect(
+        diagnostics.locator('div').filter({ has: page.getByText(key!, { exact: true }) }),
+      ).toContainText(new RegExp('\\d+ ' + unit))
+    }
+    await shot(page, label + '-diagnostics')
+    await diagnostics.getByRole('button', { name: 'Close network diagnostics' }).click()
   }
   await a.getByRole('button', { name: 'Split cell' }).click()
   await expect(a.getByLabel('Owned cells')).toHaveText('2')
@@ -150,6 +163,7 @@ try {
       privateInvite: true,
       wrongPasswordRejected: true,
       split: true,
+      diagnosticsDesktopAndMobile: true,
       deathAndRespawn: true,
       screenshots: output,
       pageErrors: errors.length,

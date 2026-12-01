@@ -1,0 +1,81 @@
+import { useEffect, useState } from 'react'
+import type { ConnectionStatus } from '../game/session'
+
+const number = (v: number | null | undefined, unit: string, digits = 0) =>
+  v == null ? '—' : v.toFixed(digits) + ' ' + unit
+export function NetworkDiagnostics({
+  connection,
+  fps,
+}: {
+  connection: ConnectionStatus
+  fps: number
+}) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.code === 'F3' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault()
+        if (!e.repeat) setOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  const m = connection.state === 'live' ? connection.measurements : undefined
+  return (
+    <>
+      <button
+        className="network-toggle"
+        type="button"
+        aria-label="Network diagnostics"
+        aria-keyshortcuts="F3"
+        aria-expanded={open}
+        title="Network diagnostics (F3)"
+        onClick={() => setOpen(!open)}
+      >
+        Ping {number(connection.ping, 'ms')}
+      </button>
+      {open && (
+        <aside className="network-diagnostics hud-panel" aria-label="Network diagnostics">
+          <header>
+            <strong>Network diagnostics</strong>
+            <button aria-label="Close network diagnostics" onClick={() => setOpen(false)}>
+              ×
+            </button>
+          </header>
+          <dl>
+            {[
+              ['Client frames', number(fps || null, 'FPS')],
+              ['Frame time', number(m?.frameMs, 'ms', 1)],
+              ['WebSocket RTT', number(connection.ping, 'ms')],
+              ['Arrival jitter', number(m?.jitterMs, 'ms', 1)],
+              ['Server ticks', number(m?.tickHz, 'Hz', 1)],
+              ['Tick work', number(m?.tickMs, 'ms', 2)],
+              ['Snapshots', number(m?.snapshotHz, 'Hz', 1)],
+              ['Last interval', number(m?.intervalMs, 'ms', 1)],
+              [
+                'Inbound / outbound',
+                [m?.downBps, m?.upBps]
+                  .map((v) => number(v == null ? null : v / 1000, 'kB/s', 1))
+                  .join(' / '),
+              ],
+              ['Snapshot payload', number(m?.frameBytes, 'B')],
+              ['Pending inputs', m?.pending ?? '—'],
+              ['Correction', number(m?.correction, 'units', 1)],
+              ['Interpolation buffer', number(m?.bufferMs, 'ms')],
+              ['Buffer underruns', m?.underruns ?? '—'],
+              ['Socket queue', number(m?.queuedBytes, 'B')],
+              ['Server queue', number(m?.serverQueued, 'B')],
+              ['Skipped snapshots', m?.skipped ?? '—'],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </aside>
+      )}
+    </>
+  )
+}

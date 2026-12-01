@@ -19,6 +19,40 @@ async function waitTicks(page: Page, ticks: number) {
   await expect.poll(() => value(page, 'Arena tick'), poll).toBeGreaterThanOrEqual(start + ticks)
 }
 
+test('mouse steering survives buttons, a dialog and leaving the window until explicit keyboard release', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Pointer and desktop focus behavior')
+  await enter(page)
+  const surface = page.getByLabel('Local arena controls')
+  const box = await surface.boundingBox()
+  if (!box) throw Error('Arena surface missing')
+  const x = () => value(page, 'World X')
+  const start = await x()
+  await page.mouse.move(box.x + box.width * 0.74, box.y + box.height * 0.52)
+  await expect.poll(x, poll).toBeGreaterThan(start + 25)
+  const tools = page.getByRole('button', { name: 'Refill tools' })
+  await tools.hover()
+  const over = await x()
+  await expect.poll(x, poll).toBeGreaterThan(over + 25)
+  await tools.click()
+  const dialog = page.getByRole('dialog', { name: 'Refill tools' })
+  await expect(dialog).toBeVisible()
+  const opened = await x()
+  await page.mouse.move(-3, -3)
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await expect.poll(x, poll).toBeGreaterThan(opened + 25)
+  await page.keyboard.press('Escape')
+  await surface.focus()
+  await page.keyboard.down('ArrowRight')
+  await page.keyboard.up('ArrowRight')
+  await waitTicks(page, 14)
+  const stopped = await x()
+  await waitTicks(page, 8)
+  expect(await x()).toBe(stopped)
+})
+
 async function viewportFits(page: Page) {
   await expect
     .poll(
@@ -75,7 +109,7 @@ test('device steering feeds on the starter trail, consumes a dummy and brakes on
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await touch.detach()
   } else {
-    await page.mouse.move(8, 8)
+    await page.keyboard.press('ArrowRight')
   }
   const released = await value(page, 'World X')
   await waitTicks(page, 8)
@@ -121,11 +155,13 @@ test('splits, ejects and naturally merges through the keyboard and touch actions
     await page.keyboard.down('d')
     await expect.poll(() => value(page, 'World X'), poll).toBeGreaterThan(x + 20)
     await page.getByRole('spinbutton', { name: 'Seed' }).focus()
-    await waitTicks(page, 8)
     const focusedX = await value(page, 'World X')
-    await waitTicks(page, 8)
-    expect(await value(page, 'World X')).toBe(focusedX)
+    await expect.poll(() => value(page, 'World X'), poll).toBeGreaterThan(focusedX + 20)
     await page.keyboard.up('d')
+    await waitTicks(page, 8)
+    const releasedX = await value(page, 'World X')
+    await waitTicks(page, 8)
+    expect(await value(page, 'World X')).toBe(releasedX)
   }
 })
 

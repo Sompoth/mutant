@@ -69,7 +69,10 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
     peak = Math.max(peak, replica.pending)
     const copy = replica.world.arena.entities.get(remoteCell.id)!
     const render = replica.position(copy, 1)
-    expect(render.x).toBeLessThanOrEqual(copy.x + 0.0001)
+    // A stalled stream may extrapolate only the configured duration at the last observed speed.
+    expect(render.x).toBeLessThanOrEqual(
+      copy.x + (Math.abs(remoteCell.vx) * networkConfig.extrapolationMs) / 1000 + 0.05,
+    )
     if (render.x < copy.x) seenInterpolation = true
   }
   expect(peak).toBeGreaterThan(1)

@@ -32,7 +32,7 @@ In both modes, every second of a life drains 0.2% of the organism’s current to
 
 ## Evolution
 
-Peak mass unlocks each pack for purchase. The shop debits current mass once and equips the pack. Each pack can be purchased once per life. E cycles purchased packs with charges left. Q or the ability button uses one charge. Your organism returns to its ordinary form when the timer ends. A shared cooldown carries across switches. A reconnect preserves your selection and charges. A new life starts with empty packs.
+Peak mass unlocks each pack for the current life. Buying a pack equips it. You can refill it in play, including during an active ability or cooldown. Every purchase costs current mass and leaves at least 10 mass. E cycles purchased packs with charges left. Q or the ability button uses one charge. Your organism returns to its ordinary form when the timer ends. A shared cooldown carries across switches. A reconnect preserves your selection and charges. A new life starts with empty packs.
 
 | Pack           | Peak mass | Price in mass | Uses | Active time | Cooldown |
 | -------------- | --------: | ------------: | ---: | ----------: | -------: |
@@ -76,7 +76,7 @@ You start at mass 40. Follow the food trail to the right to grow and reach a sma
 
 | Control             | Action                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Mouse or arrow keys | Point to steer, or hold an arrow. Moving the pointer off the field or releasing the arrow lets the cell brake.            |
+| Mouse or arrow keys | Point to steer. Your last mouse aim stays active over controls and outside the window. Release an arrow to brake.         |
 | WASD                | Select **WASD** in the steering menu for keyboard movement.                                                               |
 | Touch               | Drag the joystick to steer. Lift your finger to brake.                                                                    |
 | Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup. |
@@ -84,6 +84,10 @@ You start at mass 40. Follow the food trail to the right to grow and reach a sma
 | Q or ability button | Activate your current species ability.                                                                                    |
 | E or **Cycle**      | Equip the next purchased pack with charges left. Open **Ability shop** to buy another pack.                               |
 | **Play again**      | Start another life in the same arena.                                                                                     |
+
+Open **Ability shop** during a life to buy or refill packs with current mass. Refills add charges without interrupting an active ability or its cooldown. Press **E** to cycle stocked packs and **Q** to use the equipped ability. In online play, **F3** or the ping button opens live network diagnostics.
+
+Absorption compares the two individual cells. The attacker needs at least 1.25 times the target’s mass. The center distance must be at most the attacker’s radius minus 35% of the target’s radius. A 125-mass cell can absorb a 100-mass cell when their centers are within about 36.9 world units, subject to protection and ability rules.
 
 In development, **Lab tools** can place food, dummies or a hazard ahead of your oldest cell, adjust total mass, show collision circles and spatial buckets, and reset the arena to a chosen seed. Starting another sandbox session also starts a fresh arena. [Stage 1 rules and verification](docs/stage-1.md)
 
@@ -112,6 +116,7 @@ During play, rank compares the total mass of living players and practice dummies
 | `pnpm profile:bots`                     | Run 15 simulated minutes with 40 AI and a repeatable seed. Reports survival, consumption, entity counts and tick times.     |
 | `pnpm load:arena`                       | Measure 10, 25 and 50 WebSocket guests with the regular AI population policy.                                               |
 | `pnpm profile:network`                  | Exercise the real SDK and predicted replica at four simulated round-trip latencies with jitter and reconnects.              |
+| `pnpm profile:latency`                  | Drive two independent Chromium clients at seven RTT settings with seeded jitter and ordered TCP loss-recovery stalls.       |
 | `pnpm profile:interest`                 | Measure subscriber frame construction and compare encoded cell bytes.                                                       |
 | `pnpm soak:arena`                       | Run a five-minute, 25-guest room with reconnect, replacement and post-GC checkpoints.                                       |
 | `pnpm lint`                             | Run ESLint, including React Hooks rules.                                                                                    |

@@ -95,6 +95,26 @@ describe('evolution and authoritative abilities', () => {
     expect(a.actionFailures.get(p.id)).toContain('spent')
     expect(a.massFlow.abilitySpent).toBe(12)
   })
+  it('refills a living owner during a cast and at exhaustion, charging mass exactly once per purchase', () => {
+    const { arena: a, p } = setup('predator')
+    step(a, p, { ability: true })
+    const deadline = p.abilityUntil,
+      cooldown = p.abilityReadyAt
+    a.setPlayerMass(p.id, 100)
+    const before = groupCenter(p).mass
+    step(a, p, { buyAbility: 'predator' })
+    expect(p.charges.predator).toBe(5)
+    expect(groupCenter(p).mass).toBeCloseTo(before - 12, 5)
+    expect([p.abilityUntil, p.abilityReadyAt]).toEqual([deadline, cooldown])
+    p.charges.predator = 0
+    a.setPlayerMass(p.id, 21)
+    step(a, p, { buyAbility: 'predator' })
+    expect(p.charges.predator).toBe(0)
+    a.setPlayerMass(p.id, 22)
+    step(a, p, { buyAbility: 'predator' })
+    expect(p.charges.predator).toBe(3)
+    expect(groupCenter(p).mass).toBe(10)
+  })
   it('caps dash displacement and carries its reflected heading through the rest of the burst', () => {
     const { arena: a, p } = setup('predator')
     step(a, p, { ability: true })
