@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { matchMaker } from '@colyseus/core'
 import { expect, it } from 'vitest'
 import { networkConfig, simulationConfig } from '@mutant-io/game-config'
 import { Arena, groupCenter, idleInput } from '@mutant-io/simulation'
@@ -12,6 +14,8 @@ import {
 import { ArenaReplica } from '../../client/src/network/replica.js'
 import { SnapshotClock } from '../../client/src/network/snapshot-clock.js'
 import { InterestView } from '../src/room-snapshot.js'
+import { createGameServer } from '../src/server.js'
+import { ArenaPeer } from './peer.js'
 
 it('preserves independent action edges when compressing and validating consecutive controls', () => {
   const first = { v: ARENA_PROTOCOL, seq: 7, ...idleInput, split: true }
@@ -124,5 +128,55 @@ it('suppresses settled remote geometry, preserves visible owners and re-announce
     const frame = view.frame(arena, self, 0)
     if (x === 9000) expect(frame.removed).toContain(cell.id)
     else expect(frame.bodies.map((body) => body.id)).toContain(cell.id)
+  }
+})
+
+it('defers one slow seat without losing its next delta and closes at the hard queue limit', async () => {
+  const world = new Arena(9, 0)
+  const game = createGameServer({
+    handleSignals: false,
+    arena: {
+      createWorld: () => world,
+      populationTarget: 0,
+      graceSeconds: 1,
+    },
+  })
+  const guests: ArenaPeer[] = []
+  try {
+    await game.multiplayer.listen(0, '127.0.0.1')
+    const address = game.httpServer.address()
+    if (!address || typeof address === 'string') throw Error('Missing test listener')
+    const endpoint = 'ws://127.0.0.1:' + address.port
+    const slow = await ArenaPeer.join(endpoint, 'Slow')
+    guests.push(slow)
+    const fast = await ArenaPeer.join(endpoint, 'Observer', slow.room.roomId)
+    guests.push(fast)
+    await expect.poll(() => slow.frame && fast.frame).toBeTruthy()
+    const socket = matchMaker
+      .getLocalRoomById(slow.room.roomId)
+      .clients.find((c) => c.sessionId === slow.room.sessionId)!.ref
+    let buffered = networkConfig.socketHighWaterBytes + 1
+    Object.defineProperty(socket, 'bufferedAmount', { configurable: true, get: () => buffered })
+    await delay(110)
+    const initial = slow.frames
+    for (const [i, player] of [...world.players.values()].entries()) {
+      const [cell] = player.cells
+      cell!.x = 5000 + i * 300
+      cell!.y = 5000
+      world.index.update(cell!)
+    }
+    const food = world.addFood({ x: 5100, y: 5140 })
+    await expect.poll(() => fast.bodies.has(food.id), { timeout: 4000 }).toBe(true)
+    expect(slow.frames).toBe(initial)
+    expect(slow.bodies.has(food.id)).toBe(false)
+    buffered = 0
+    await expect.poll(() => slow.bodies.has(food.id)).toBe(true)
+    const closed = new Promise<number>((resolve) => slow.room.onLeave.once(resolve))
+    buffered = networkConfig.socketHardLimitBytes + 1
+    expect(await closed).toBe(4001)
+    expect(fast.room.connection.isOpen).toBe(true)
+  } finally {
+    await Promise.all(guests.map((guest) => guest.leave()))
+    await game.multiplayer.gracefullyShutdown(false)
   }
 })

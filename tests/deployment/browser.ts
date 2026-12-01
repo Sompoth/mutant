@@ -117,8 +117,32 @@ try {
     await shot(page, label + '-diagnostics')
     await diagnostics.getByRole('button', { name: 'Close network diagnostics' }).click()
   }
+  const actorX = a.getByLabel('World X')
+  const startX = Number(await actorX.textContent())
+  const direction = startX < arenaConfig.size / 2 ? 1 : -1
+  const observer = b.locator('svg circle[aria-label="Release host"]')
+  await expect(observer).toBeAttached()
+  const remoteX = Number(await observer.getAttribute('cx'))
+  await a.getByLabel('Online arena controls').focus()
+  const key = direction > 0 ? 'ArrowRight' : 'ArrowLeft'
+  await a.keyboard.down(key)
+  try {
+    await expect
+      .poll(async () => direction * (Number(await actorX.textContent()) - startX))
+      .toBeGreaterThan(45)
+  } finally {
+    await a.keyboard.up(key)
+  }
+  await expect
+    .poll(async () => direction * (Number(await observer.getAttribute('cx')) - remoteX))
+    .toBeGreaterThan(0.2)
+  await a.getByRole('button', { name: 'Ability shop', exact: true }).click()
+  const shop = a.getByRole('region', { name: 'Ability shop' })
+  await expect(shop.getByRole('button', { name: 'Buy Rapid Dash' })).toBeVisible()
+  await shop.getByRole('button', { name: 'Close ability choices' }).click()
   await a.getByRole('button', { name: 'Split cell' }).click()
   await expect(a.getByLabel('Owned cells')).toHaveText('2')
+  await expect(observer).toHaveText(/2 cells/)
   for (const page of [a, b]) await page.getByRole('button', { name: 'Leave arena' }).click()
   for (const [page, label] of [
     [a, 'desktop'],
@@ -161,6 +185,9 @@ try {
       independentBrowserContexts: 2,
       secureSockets: sockets.length,
       privateInvite: true,
+      remoteMovement: true,
+      remoteSplit: true,
+      inPlayShop: true,
       wrongPasswordRejected: true,
       split: true,
       diagnosticsDesktopAndMobile: true,
