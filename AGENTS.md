@@ -1,6 +1,6 @@
 # Working on MUTANT.IO
 
-The local sandbox and public multiplayer rooms share one deterministic simulation. Check the requested stage and latest report before adding a feature. [Development plan](DEVELOPMENT_PLAN.md)
+The local sandbox and multiplayer rooms share one deterministic simulation. Check the requested stage and latest report before adding a feature. [Development plan](DEVELOPMENT_PLAN.md)
 
 ## Code ownership
 
@@ -25,6 +25,7 @@ The local sandbox and public multiplayer rooms share one deterministic simulatio
 - AI belongs to the room. Feed bounded, staggered decisions through ordinary player inputs. Apply the same physical rules and visibility constraints to every owner. Keep connected-human counts, reconnect reservations and living-AI counts distinct. Exercise visibility with two clients and run the seeded bot and mixed-room workloads when AI behavior or load changes. [AI verification](docs/stage-4.md)
 - Keep world event lifecycle, temporary entities and participant records in the host simulation. End and cancel through the same cleanup. Verify every phase on late join and reconnect, run `pnpm profile:events` and account for spawning, collection, expiry and drain. [World event rules](docs/stage-6.md)
 - Evolution belongs to a living owner. Resolve selection, ability costs, collisions and timers in the shared fixed-step simulation. Match visibility for human and AI opponents. Check every public stream, including effects and diagnostic data, when an ability changes visibility. [Species and visibility rules](docs/stage-5.md)
+- Keep private room credentials out of listings, invitations and logs. Track the host by an admitted seat, preserve the reservation on reconnect and transfer host only on permanent departure. Inventory and life statistics belong to the authoritative simulation. Verify purchases, exhaustion, expiry, host transfer and capacity through the ordinary guest flow. [Lobby and loadout rules](docs/stage-7.md)
 - Keep persistence behind a server adapter when progression is introduced. Preserve a local development path with ordinary open-source tooling.
 - Use pnpm and the committed lockfile. Check engine requirements, peer ranges and the relevant upstream release notes before changing a dependency. Keep the package manifest and lockfile in the same commit.
 - Drive animations and sounds from completed arena events. Read the event list after every fixed step, including catch-up steps. Keep cosmetic time, particles, audio and quality settings in the client. Preserve collision geometry and input behavior across presets.

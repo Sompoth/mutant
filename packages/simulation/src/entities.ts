@@ -50,6 +50,7 @@ export interface PlayerInput {
   split?: boolean
   eject?: boolean
   evolve?: Species
+  cycle?: boolean
   ability?: boolean
 }
 export const idleInput: Readonly<PlayerInput> = Object.freeze({
@@ -58,6 +59,7 @@ export const idleInput: Readonly<PlayerInput> = Object.freeze({
 
 export function neutralEvolution() {
   return {
+    charges: {} as Partial<Record<Species, number>>,
     species: null as Species | null,
     abilityStartedAt: 0,
     abilityUntil: 0,
@@ -77,6 +79,10 @@ export interface Player extends ReturnType<typeof neutralEvolution> {
   peakMass: number
   foodEaten: number
   cellsEaten: number
+  opponentsDefeated: number
+  partialLosses: number
+  bestRank: number | null
+  lastSpecies: Species | null
 }
 
 export const largestFittingMass = (rules.size / (2 * rules.radiusPerSqrtMass)) ** 2
@@ -97,6 +103,10 @@ export function confine(body: Disc) {
   const inset = Math.min(body.radius, rules.size / 2)
   body.x = Math.max(inset, Math.min(rules.size - inset, body.x))
   body.y = Math.max(inset, Math.min(rules.size - inset, body.y))
+}
+
+export function rankingMass(mass: number) {
+  return Math.round(mass * 100) / 100
 }
 
 export function groupCenter(player: Player) {

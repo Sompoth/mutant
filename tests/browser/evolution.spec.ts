@@ -22,7 +22,7 @@ for (const species of speciesChoices)
     try {
       await page.goto(origin)
       await page.getByLabel('Guest name').fill('Player')
-      await page.getByRole('button', { name: 'Play online' }).click()
+      await page.getByRole('button', { name: 'Quick Play' }).click()
       await expect(page.getByLabel('Owned cells')).toHaveText('1')
       await expect(
         page.locator('canvas[aria-label="Playable online specimen arena"]'),
@@ -43,7 +43,7 @@ for (const species of speciesChoices)
       world.index.update(r)
       world.addFood(c)
       world.addFood(c)
-      const choice = page.getByRole('region', { name: 'Choose your evolution' })
+      const choice = page.getByRole('region', { name: 'Ability shop' })
       await expect(choice).toBeVisible()
       if (species === 'predator') {
         const field = page.locator('canvas[aria-label="Playable online specimen arena"]')
@@ -63,7 +63,7 @@ for (const species of speciesChoices)
         ).toBe(true)
       }
       const rule = speciesRules[species]
-      await choice.getByRole('button', { name: 'Evolve into ' + rule.name }).click()
+      await choice.getByRole('button', { name: 'Buy ' + rule.ability.name }).click()
       await expect(choice).toHaveCount(0)
       const control = page.getByRole('button', { name: 'Use ' + rule.ability.name }),
         status = page.locator('#ability-status')
@@ -111,8 +111,11 @@ for (const species of speciesChoices)
           const first = world.tick
           await expect.poll(() => world.tick).toBeGreaterThan(first + 2)
           expect(player.cells.size).toBe(1)
-          r.y = c.y + 220
-          world.index.update(r)
+          if (species === 'spiky') expect(rival.cells.size).toBe(2)
+          for (const piece of rival.cells) {
+            piece.y = c.y + 240
+            world.index.update(piece)
+          }
         }
         await page.screenshot({ path: info.outputPath(species + '-arena.png') })
       }
@@ -131,6 +134,7 @@ for (const species of speciesChoices)
 
 test('uses the same life choice and ability controls in the offline practice arena', async ({
   page,
+  isMobile,
 }) => {
   await page.route('**/health', (route) => route.fulfill({ status: 503, body: 'Offline' }))
   await page.goto('/')
@@ -141,10 +145,10 @@ test('uses the same life choice and ability controls in the offline practice are
   await tools.click()
   await mass.fill('300')
   await mass.press('Enter')
-  const choice = page.getByRole('region', { name: 'Choose your evolution' })
+  const choice = page.getByRole('region', { name: 'Ability shop' })
   await expect(choice).toBeVisible()
   await tools.click()
-  await choice.getByRole('button', { name: 'Evolve into Titan' }).click()
+  await choice.getByRole('button', { name: 'Buy Energy Shield' }).click()
   const shield = page.getByRole('button', { name: 'Use Energy Shield' })
   await expect(shield).toBeVisible()
   await tools.click()
@@ -155,16 +159,25 @@ test('uses the same life choice and ability controls in the offline practice are
   await tools.click()
   await shield.click()
   await expect(page.locator('#ability-status')).toHaveText(/Active/)
-  const change = page.getByRole('button', { name: 'Switch ability', exact: true })
+  const change = page.getByRole('button', { name: 'Ability shop', exact: true })
   await change.click()
-  const menu = page.getByRole('region', { name: 'Switch ability' })
-  await expect(menu.getByRole('button', { name: 'Evolve into Phantom' })).toBeDisabled()
-  await expect(menu).toContainText('Requires 500 mass')
-  await expect(menu.getByRole('button', { name: 'Evolve into Predator' })).toBeEnabled()
-  await menu.getByRole('button', { name: 'Evolve into Predator' }).click()
+  const menu = page.getByRole('region', { name: 'Ability shop' })
+  await expect(menu.getByRole('button', { name: 'Buy Stealth' })).toBeDisabled()
+  await expect(menu).toContainText('Requires 500 peak mass')
+  await expect(menu.getByRole('button', { name: 'Buy Rapid Dash' })).toBeEnabled()
+  await menu.getByRole('button', { name: 'Buy Rapid Dash' }).click()
   await expect(page.getByRole('button', { name: 'Use Rapid Dash' })).toBeVisible()
   await expect(page.locator('#ability-status')).toContainText('Cooldown')
+  await page.keyboard.press('e')
+  await expect(shield).toBeVisible()
+  if (!isMobile) {
+    await page.getByLabel('Steering mode').selectOption('wasd')
+    await page.keyboard.press('e')
+  } else await page.getByRole('button', { name: 'Cycle purchased ability' }).tap()
+  const pellets = page.getByLabel('Ejected pellets', { exact: true })
+  await expect(page.getByRole('button', { name: 'Use Rapid Dash' })).toBeVisible()
   await tools.click()
+  await expect(pellets).toHaveText('0')
   await page.getByRole('button', { name: 'Reset arena' }).click()
   await expect(shield).toHaveCount(0)
   await expect(choice).toHaveCount(0)
@@ -172,13 +185,13 @@ test('uses the same life choice and ability controls in the offline practice are
   await mass.fill('300')
   await mass.press('Enter')
   await tools.click()
-  await choice.getByRole('button', { name: 'Evolve into Predator' }).click()
+  await choice.getByRole('button', { name: 'Buy Rapid Dash' }).click()
   await tools.click()
   await mass.fill('15')
   await mass.press('Enter')
   await tools.click()
-  await expect(page.locator('#ability-status')).toHaveText('Needs 16 mass')
+  await expect(page.locator('#ability-status')).toHaveText('Ready')
   await page.getByRole('button', { name: 'Use Rapid Dash' }).click()
-  await expect(page.locator('.field-notification')).toHaveText('Needs 16 mass')
+  await expect(page.locator('#ability-status')).toContainText(/Active|Cooldown/)
   expect(await page.pageErrors()).toEqual([])
 })

@@ -39,6 +39,21 @@ const gold = (a: Arena) =>
   [...a.entities.values()].filter((e): e is Food => e.kind === 'food' && e.eventId !== undefined)
 
 describe('world events on the host clock', () => {
+  it('uses the selected private-room event frequency on the authoritative clock', () => {
+    const standard = new Arena(51, 0),
+      frequent = new Arena(51, 0, 'frequent'),
+      off = new Arena(51, 0, 'off')
+    const deadline = frequent.worldEvents.state.until
+    expect(
+      Math.abs(deadline - standard.worldEvents.state.until * clock.frequentIntervalScale),
+    ).toBeLessThan(1)
+    frequent.tick = off.tick = deadline - 1
+    frequent.step()
+    off.step()
+    expect(frequent.worldEvents.state.phase).toBe('announced')
+    expect(off.worldEvents.state.phase).toBe('scheduled')
+    expect(off.worldEvents.trigger(off, 'golden-rain')).toBe(false)
+  })
   it('replays bounded, non-overlapping alternation every three to five minutes with the advertised warning and duration', () => {
     function cycle(seed: number) {
       const a = new Arena(seed, 0),

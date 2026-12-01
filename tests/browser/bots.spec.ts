@@ -6,7 +6,7 @@ test('one guest encounters moving AI, sees separate occupancy and can inspect vi
   test.setTimeout(45_000)
   await page.goto('/')
   await page.getByLabel('Guest name').fill('Observer')
-  await page.getByRole('button', { name: 'Play online' }).click()
+  await page.getByRole('button', { name: 'Quick Play' }).click()
   const stat = (label: string) => page.locator('output[aria-label="' + label + '"]')
   await expect(stat('Connected players')).toHaveText('1', { timeout: 15000 })
   const contacts = page.locator('svg circle[aria-label^="AI · "]')

@@ -82,7 +82,7 @@ export async function createObservationField(
       const r = basis * s.radius
       if (w !== previousW || h !== previousH) {
         const px = (compact ? [0.55, 0.21, 0.8][i]! : s.x) * w,
-          py = s.y * h
+          py = (compact && h > w ? [0.61, 0.74, 0.49][i]! : s.y) * h
         s.body.node.position.set(px, py)
         const dir = s.kind === 'vesicle' ? -1 : 1
         const lx = px + dir * (r * 1.28 + 20),

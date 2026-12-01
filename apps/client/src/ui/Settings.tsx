@@ -70,6 +70,37 @@ export function Settings({
         </label>
       </fieldset>
       <fieldset>
+        <legend>Controls and accessibility</legend>
+        <label>
+          Preferred steering
+          <select
+            value={prefs.controls}
+            onChange={(e) =>
+              settings.set({ controls: e.target.value === 'wasd' ? 'wasd' : 'pointer' })
+            }
+          >
+            <option value="pointer">Mouse</option>
+            <option value="wasd">WASD</option>
+          </select>
+        </label>
+        <label>
+          High contrast
+          <input
+            type="checkbox"
+            checked={prefs.contrast}
+            onChange={(e) => settings.set({ contrast: e.target.checked })}
+          />
+        </label>
+        <label>
+          Mute quick messages
+          <input
+            type="checkbox"
+            checked={prefs.muteSignals}
+            onChange={(e) => settings.set({ muteSignals: e.target.checked })}
+          />
+        </label>
+      </fieldset>
+      <fieldset>
         <legend>Sound</legend>
         {(['music', 'effects'] as const).map((key) => (
           <label key={key} className="volume-control">

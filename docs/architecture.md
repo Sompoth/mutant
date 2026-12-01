@@ -4,17 +4,17 @@ MUTANT.IO has one browser application and one Node server. The observation field
 
 ## Runtime boundaries
 
-| Owner           | Responsibility                                                                                                       |
-| --------------- | -------------------------------------------------------------------------------------------------------------------- |
-| React HUD       | Subscribes to the active session and dispatches player intentions.                                                   |
-| Game session    | Maps input to fixed steps, buffers discrete actions, follows owned cells and publishes HUD updates.                  |
-| Local session   | Hosts a seeded arena and the development lab tools in the browser.                                                   |
-| Online session  | Owns the Colyseus connection, acknowledged input history, remote samples and reconnect state.                        |
-| PixiJS renderer | Queries the visible area, presents interpolated positions and animates confirmed gameplay events.                    |
-| Node server     | Hosts public rooms, issues guest ownership, advances the simulation and sends private snapshots and public rankings. |
-| Shared packages | Define the wire contract, configuration, deterministic arena rules and reusable test fixtures.                       |
+| Owner           | Responsibility                                                                                                          |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| React HUD       | Subscribes to the active session and dispatches player intentions.                                                      |
+| Game session    | Maps input to fixed steps, buffers discrete actions, follows owned cells and publishes HUD updates.                     |
+| Local session   | Hosts a seeded arena and the development lab tools in the browser.                                                      |
+| Online session  | Owns the Colyseus connection, acknowledged input history, remote samples and reconnect state.                           |
+| PixiJS renderer | Queries the visible area, presents interpolated positions and animates confirmed gameplay events.                       |
+| Node server     | Hosts public and private rooms, admits guests, advances the simulation and sends private snapshots and public rankings. |
+| Shared packages | Define the wire contract, configuration, deterministic arena rules and reusable test fixtures.                          |
 
-The local host and each public room advance the same simulation at 30 ticks per second. Only the host resolves collisions, changes mass and advances gameplay timers. The online browser predicts owned movement, including pre-merge sibling separation. It reconciles from snapshots and interpolates remote bodies for rendering. The HUD samples the session roughly five times per second and updates on lifecycle events. [Wire protocol, visibility and recovery](stage-3.md)
+The local host and each multiplayer room advance the same simulation at 30 ticks per second. Only the host resolves collisions, changes mass and advances gameplay timers. The online browser predicts owned movement, including pre-merge sibling separation. It reconciles from snapshots and interpolates remote bodies for rendering. The HUD samples the session roughly five times per second and updates on lifecycle events. [Wire protocol, visibility and recovery](stage-3.md)
 
 ## Server-controlled opponents
 
@@ -26,7 +26,7 @@ The simulation records the position of the last cell lost by each owner. A respa
 
 ## Species and visibility
 
-The rule registry in `game-config` sets each species' passives, cost, targeting, cooldown, duration and interactions. The server and local arena consume the same evolution and ability intentions. The simulation derives per-species eligibility from each living owner’s peak mass. An owner can switch unlocked forms after an active effect ends. One absolute cooldown is shared across choices. Ability state, aim and cooldown use absolute simulation ticks. Disconnect cancels an active ability while preserving its cooldown during the reconnect window.
+The rule registry in `game-config` defines each ability pack's peak-mass gate, price, charge count, duration, cooldown and temporary traits. The server and local arena debit a purchase once, store the inventory per living owner, and apply the equipped form during its active interval. The simulation expires that interval and restores ordinary movement, visibility and collision rules. Disconnect cancels the active effect and retains the pack and its cooldown through a successful reconnect.
 
 Arena protocol v2 adds selection and activation inputs, visible species and ability intervals, and a subscriber-specific nearby-distortion bit. A phased owner's private frame still carries its cells. Opponents receive removals, and the room filters coordinates from bodies, events, interpolation history and AI diagnostics. The browser builds its minimap from admitted bodies. AI perception shares the room's visibility predicate. The renderer plays the authoritative dash from snapshots. [Evolution rules and verification](stage-5.md)
 
@@ -35,6 +35,12 @@ Arena protocol v2 adds selection and activation inputs, visible species and abil
 Each arena owns one fixed-tick event controller with a separate seeded random stream. It schedules a single region, advances its public phase and expires temporary food and force state. The same controller drives local sessions and online rooms. The spatial hash, regular collision pass and mass ledger resolve event interactions. AI uses the public region and its ordinary visibility-filtered decisions.
 
 Arena protocol v3 puts the current event phase, center and deadlines on every frame. Each recipient gets only their own collected mass, exposure and drain. Newly visible nutrients arrive in full. Known nutrients moved by gravity use compact ID and position updates within the same visibility filter. Joining and reconnecting use the same baseline. Development hosts validate event commands from ready seats. Production rooms omit the handler and the client controls. [Rules and verification](stage-6.md)
+
+## Lobby and room lifecycle
+
+The same HTTP listener serves discovery and one-use private admissions. The existing same-origin `/arena-net` proxy carries HTTP and WebSocket traffic. Colyseus still owns reservations, room ticks and reconnection. Public and private arenas use separate room types. The in-memory directory publishes connected humans, living AI and human capacity from active rooms. Host identity belongs to an admitted server seat. A nickname and presentation preferences live in the browser.
+
+Arena protocol v4 adds prepaid charges and authoritative per-life statistics to private owner snapshots, plus the E cycle input. Accepted quick messages reach visible peers for a bounded duration. The tutorial exercises the ordinary simulation through the local session. [Step 7 rules and verification](stage-7.md)
 
 ## Presentation outcomes
 

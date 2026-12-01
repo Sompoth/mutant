@@ -7,6 +7,7 @@ import {
 } from '@mutant-io/game-config'
 import {
   canEvolve,
+  purchaseFailure,
   eventRunning,
   type EventControl,
   type Participation,
@@ -23,13 +24,21 @@ import {
   type Point,
   type Steering,
 } from '@mutant-io/simulation'
-import type { RoomStandings, BotObservation } from '@mutant-io/shared'
+import type {
+  RoomStandings,
+  BotObservation,
+  ArenaSignal,
+  PrivateRoomInfo,
+  Signal,
+} from '@mutant-io/shared'
 import { regionAt, surveyArena } from './arena-hud'
 
 export type ControlMode = 'pointer' | 'wasd'
 export type Action = 'split' | 'eject'
 
 export interface ConnectionStatus {
+  privateRoom?: PrivateRoomInfo
+  signals?: ArenaSignal[]
   roomId: string
   state: 'joining' | 'live' | 'reconnecting' | 'lost'
   ping: number | null
@@ -47,6 +56,7 @@ export abstract class GameSession {
   network: ConnectionStatus | null = null
   protected standings: RoomStandings | null = null
   readonly guards = new Set<number>()
+  sendSignal?(signal: Signal): void
   abstract respawn(): void
   abstract eventControl(command: EventControl): void
   setBotDiagnostics?(open: boolean): void
@@ -63,6 +73,7 @@ export abstract class GameSession {
   private pending: Record<Action, number[]> = { split: [], eject: [] }
   private available = { split: 0, eject: 0 }
   private nextEvolution: Species | undefined
+  private nextCycle = false
   private nextAbility = false
   private inputTick = 0
   private heldEject = false
@@ -110,6 +121,14 @@ export abstract class GameSession {
     return {
       ...survey,
       species: player.species,
+      charges: { ...player.charges },
+      bestRank: player.bestRank,
+      partialLosses: player.partialLosses,
+      defeated: player.opponentsDefeated,
+      lastSpecies: player.lastSpecies,
+      purchaseFailures: Object.fromEntries(
+        speciesChoices.map((id) => [id, purchaseFailure(player, id, center.mass)]),
+      ),
       evolutionAvailable: !player.species && canEvolve(player),
       unlocked: speciesChoices.filter((id) => canEvolve(player, id)),
       worldEvent: arena.worldEvents.state,
@@ -129,9 +148,7 @@ export abstract class GameSession {
       eventTools: import.meta.env.DEV && (!this.network || this.network.supportsEventTools),
 
       ability: player.species ? speciesRules[player.species].ability : null,
-      abilityUnavailable: player.species
-        ? abilityFailure(player, arena.tick, center.mass)
-        : undefined,
+      abilityUnavailable: player.species ? abilityFailure(player, arena.tick) : undefined,
       abilityActive:
         Math.max(0, player.abilityUntil - arena.tick) / simulationConfig.ticksPerSecond,
       abilityCooldown:
@@ -207,7 +224,7 @@ export abstract class GameSession {
         death: 'Specimen lost',
         eject: 'Mass ejected',
         feed: '',
-        evolve: event.species ? speciesRules[event.species].name + ' evolved' : '',
+        evolve: event.species ? speciesRules[event.species].name + ' equipped' : '',
         'ability-start': event.species ? speciesRules[event.species].ability.name + ' active' : '',
         'ability-end': event.species ? speciesRules[event.species].ability.name + ' ended' : '',
       }
@@ -255,15 +272,18 @@ export abstract class GameSession {
   }
   evolve(species: Species) {
     const { player, arena } = this.world
-    if (!canEvolve(player, species))
-      return this.actionNotice('Requires ' + speciesRules[species].unlockMass + ' peak mass.')
+    const failure = purchaseFailure(player, species, groupCenter(player).mass)
+    if (failure) return this.actionNotice(failure)
     if (player.abilityUntil > arena.tick)
       return this.actionNotice('Switch after the active ability ends.')
     this.nextEvolution = species
   }
+  cycleAbility() {
+    this.nextCycle = true
+  }
   activateAbility() {
     const { player, arena } = this.world
-    const reason = abilityFailure(player, arena.tick, groupCenter(player).mass)
+    const reason = abilityFailure(player, arena.tick)
     if (reason) this.actionNotice(reason)
     else this.nextAbility = true
   }
@@ -291,6 +311,7 @@ export abstract class GameSession {
     this.heldEject = false
     this.nextEvolution = undefined
     this.nextAbility = false
+    this.nextCycle = false
   }
   frame(ms: number, width: number, height: number) {
     const { player } = this.world
@@ -318,12 +339,14 @@ export abstract class GameSession {
       this.advance({
         steering,
         ...(this.nextEvolution ? { evolve: this.nextEvolution } : {}),
+        ...(this.nextCycle ? { cycle: true } : {}),
         ...(this.nextAbility ? { ability: true } : {}),
         split: this.takeAction('split', player.splitAt),
         eject: this.takeAction('eject', player.ejectAt),
       })
       this.nextEvolution = undefined
       this.nextAbility = false
+      this.nextCycle = false
     })
     this.present(ms)
     this.follow(ms, width, height)

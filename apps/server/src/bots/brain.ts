@@ -4,6 +4,8 @@ import {
   botDifficulties,
   worldEventConfig as eventTuning,
   botProfiles,
+  speciesChoices,
+  type Species,
   type BotDifficulty,
   type BotPersonality,
 } from '@mutant-io/game-config'
@@ -11,8 +13,8 @@ import {
   groupCenter,
   eventRegion,
   absorptionRatio,
-  canEvolve,
   abilityFailure,
+  purchaseFailure,
   activeAbility,
   idleInput,
   ticksFor,
@@ -143,12 +145,12 @@ export class BotBrain {
       if (d < tuning.retirementRange) this.lastEncounter = arena.tick
       const rival = arena.players.get(other.owner)!
       if (activeAbility(rival, arena.tick)?.blocksDueling) continue
-      if (other.mass >= smallest * absorptionRatio(player)) {
+      if (other.mass >= smallest * absorptionRatio(player, arena.tick)) {
         const reach =
           (other.radius +
             lead.radius +
             tuning.attackReach *
-              (other.mass >= 2 * smallest * absorptionRatio(player)
+              (other.mass >= 2 * smallest * absorptionRatio(player, arena.tick)
                 ? tuning.splitThreatReach
                 : tuning.ordinaryThreatReach)) *
           this.profile.caution
@@ -160,7 +162,7 @@ export class BotBrain {
       }
       if (
         !passive &&
-        lead.mass >= other.mass * absorptionRatio(rival) &&
+        lead.mass >= other.mass * absorptionRatio(rival, arena.tick) &&
         canReachPrey(lead, other)
       ) {
         const value =
@@ -264,10 +266,14 @@ export class BotBrain {
               ? 'predator'
               : (player.species ?? 'predator')
             : 'titan'
-    const equip = canEvolve(player, preferred) ? preferred : (player.species ?? 'predator')
+    const candidates: (Species | null)[] = [preferred, player.species]
+    if (threat) candidates.push('spiky')
+    const equip = [...candidates, ...speciesChoices].find(
+      (id): id is Species => id !== null && !purchaseFailure(player, id, center.mass),
+    )
     if (
+      equip &&
       equip !== player.species &&
-      canEvolve(player, equip) &&
       (!player.species || player.abilityReadyAt <= arena.tick) &&
       !activeAbility(player, arena.tick)
     ) {
@@ -276,7 +282,7 @@ export class BotBrain {
       player.species &&
       !choice.input.split &&
       !choice.input.eject &&
-      !abilityFailure(player, arena.tick, center.mass)
+      !abilityFailure(player, arena.tick)
     ) {
       if (
         choice.activity === 'flee' ||
@@ -340,14 +346,16 @@ export class BotBrain {
       arena.tick >= player.splitAt &&
       lead.mass >= rules.minSplitMass &&
       lead.mass / 2 >=
-        prey.mass * absorptionRatio(arena.players.get(prey.owner)!) * tuning.splitSafety &&
+        prey.mass *
+          absorptionRatio(arena.players.get(prey.owner)!, arena.tick) *
+          tuning.splitSafety &&
       d > lead.radius + prey.radius &&
       d < lead.radius + tuning.attackReach &&
       !obstruction(lead, prey, hazards, lead.radius) &&
       !rivals.some(
         (r) =>
           r.id !== prey.id &&
-          r.mass >= (lead.mass / 2) * absorptionRatio(player) &&
+          r.mass >= (lead.mass / 2) * absorptionRatio(player, arena.tick) &&
           distance(r, prey) < tuning.attackReach + r.radius,
       ) &&
       arena.random() < this.profile.splitChance * this.skill.split

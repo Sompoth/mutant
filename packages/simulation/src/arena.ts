@@ -8,6 +8,7 @@ import {
 import {
   confine,
   groupCenter,
+  rankingMass,
   idleInput,
   neutralEvolution,
   largestFittingMass,
@@ -24,7 +25,15 @@ import {
 } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 import { moveCell, updateAim, separateSiblings } from './movement.js'
-import { canEvolve, activeAbility, isPhased, absorptionRatio, abilityFailure } from './evolution.js'
+import {
+  purchaseFailure,
+  nextPurchased,
+  activeForm,
+  activeAbility,
+  isPhased,
+  absorptionRatio,
+  abilityFailure,
+} from './evolution.js'
 import { WorldEvents } from './world-events.js'
 import { SpatialHash } from './spatial-hash.js'
 import type { ArenaEvent, ArenaEventKind } from './events.js'
@@ -52,19 +61,21 @@ export class Arena {
     expired: 0,
     departed: 0,
   }
+  private spikeContacts = new Map<number, Set<number>>()
   private nextId = 1
   private randomState: number
 
   constructor(
     readonly seed: number,
     readonly foodTarget: number = rules.foodTarget,
+    eventFrequency: 'standard' | 'frequent' | 'off' = 'standard',
   ) {
     if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
       throw new RangeError('Seed must be an unsigned 32-bit integer')
     if (!Number.isSafeInteger(foodTarget) || foodTarget < 0)
       throw new RangeError('Invalid food population')
     this.randomState = seed
-    this.worldEvents = new WorldEvents(seed)
+    this.worldEvents = new WorldEvents(seed, eventFrequency)
   }
   random() {
     this.randomState = (Math.imul(1664525, this.randomState) + 1013904223) >>> 0
@@ -163,6 +174,10 @@ export class Arena {
       peakMass: mass,
       foodEaten: 0,
       cellsEaten: 0,
+      opponentsDefeated: 0,
+      partialLosses: 0,
+      bestRank: null,
+      lastSpecies: null,
     }
     this.newCell(player, position, mass)
     this.players.set(player.id, player)
@@ -234,6 +249,10 @@ export class Arena {
         peakMass: rules.startMass,
         foodEaten: 0,
         cellsEaten: 0,
+        opponentsDefeated: 0,
+        partialLosses: 0,
+        bestRank: null,
+        lastSpecies: null,
         splitAt: this.tick,
         ejectAt: this.tick,
         aim: { x: 1, y: 0 },
@@ -270,6 +289,7 @@ export class Arena {
       const owner = this.players.get(body.owner)!
       owner.cells.delete(body)
       if (!owner.cells.size) {
+        this.spikeContacts.delete(owner.id)
         Object.assign(owner, neutralEvolution())
         owner.diedAt = this.tick
         this.deathPoints.set(owner.id, { x: body.x, y: body.y })
@@ -300,6 +320,7 @@ export class Arena {
   }
   cancelAbility(player: Player) {
     if (!player.abilityUntil) return
+    this.spikeContacts.delete(player.id)
     player.abilityUntil = 0
     const first = player.cells.values().next().value
     if (first) this.record('ability-end', first)
@@ -310,38 +331,44 @@ export class Arena {
     const aggressive = input.split || input.eject
     if (aggressive && activeAbility(player, this.tick)?.cancelsOnAggression)
       this.cancelAbility(player)
-    if (input.evolve !== undefined) {
-      if (!isSpecies(input.evolve) || !canEvolve(player, input.evolve)) {
-        this.actionFailures.set(player.id, 'That ability is still locked.')
+    const equip = input.evolve ?? (input.cycle ? nextPurchased(player) : undefined)
+    if (input.cycle && !equip)
+      this.actionFailures.set(player.id, 'Buy a pack with available charges.')
+    if (equip !== undefined) {
+      if (!isSpecies(equip)) return
+      const failure = purchaseFailure(player, equip, mass)
+      if (failure || (equip !== player.species && activeAbility(player, this.tick))) {
+        this.actionFailures.set(player.id, failure ?? 'Switch after the active ability ends.')
         return
       }
-      if (player.species !== input.evolve) {
-        if (activeAbility(player, this.tick)) {
-          this.actionFailures.set(player.id, 'Switch after the active ability ends.')
-          return
+      if (player.charges[equip] === undefined) {
+        const pack = speciesRules[equip].ability
+        for (const cell of player.cells) {
+          setMass(cell, cell.mass * (1 - pack.cost / mass))
+          this.index.update(cell)
         }
-        player.species = input.evolve
+        this.massFlow.abilitySpent += pack.cost
+        player.charges[equip] = pack.charges
+      }
+      if (player.species !== equip) {
+        player.species = player.lastSpecies = equip
         this.record('evolve', first)
       }
     }
     if (!input.ability) return
-    const failure = abilityFailure(player, this.tick, mass)
+    const failure = abilityFailure(player, this.tick)
     if (failure) {
       this.actionFailures.set(player.id, failure)
       return
     }
-    const ability = speciesRules[player.species!].ability
+    const equipped = player.species!
+    const ability = speciesRules[equipped].ability
     if (aggressive && ability.cancelsOnAggression) {
-      this.actionFailures.set(player.id, 'Release split and eject to phase.')
+      this.actionFailures.set(player.id, 'Release split and eject to use stealth.')
       return
     }
-    if (ability.cost) {
-      for (const cell of player.cells) {
-        setMass(cell, cell.mass * (1 - ability.cost / mass))
-        this.index.update(cell)
-      }
-      this.massFlow.abilitySpent += ability.cost
-    }
+    player.charges[equipped] = player.charges[equipped]! - 1
+    if (ability.effect === 'spikes') this.spikeContacts.set(player.id, new Set())
     player.protectedUntil = 0
     player.abilityAim = { ...player.aim }
     player.abilityStartedAt = this.tick
@@ -372,7 +399,7 @@ export class Arena {
       this.tick +
       ticksFor(
         (rules.mergeBase + Math.sqrt(cell.mass) * rules.mergePerSqrtMass) *
-          (player.species ? speciesRules[player.species].mergeTime : 1),
+          (activeForm(player, this.tick)?.mergeTime ?? 1),
       )
     setMass(cell, mass)
     this.index.update(cell)
@@ -382,8 +409,7 @@ export class Arena {
         cell,
         mass,
         angle + (i * 2 * Math.PI) / (count - 1),
-        rules.splitImpulse *
-          (voluntary && player.species ? speciesRules[player.species].splitImpulse : 1),
+        rules.splitImpulse * (voluntary ? (activeForm(player, this.tick)?.splitImpulse ?? 1) : 1),
       )
   }
   private split(player: Player) {
@@ -548,6 +574,33 @@ export class Arena {
         this.index.update(a)
       }
   }
+  private applySpikes() {
+    for (const [owner, hit] of this.spikeContacts) {
+      for (const cell of this.players.get(owner)!.cells) {
+        const r = cell.radius
+        for (const target of this.index.query(cell.x - r, cell.y - r, cell.x + r, cell.y + r)) {
+          if (
+            target.kind !== 'cell' ||
+            target.owner === owner ||
+            hit.has(target.owner) ||
+            target.mass < rules.minSplitMass ||
+            Math.hypot(cell.x - target.x, cell.y - target.y) > r + target.radius
+          )
+            continue
+          const rival = this.players.get(target.owner)!
+          if (
+            rival.cells.size >= rules.maxCells ||
+            rival.protectedUntil > this.tick ||
+            activeAbility(rival, this.tick)?.blocksDueling
+          )
+            continue
+          hit.add(rival.id)
+          this.divide(rival, target, 2, Math.atan2(target.y - cell.y, target.x - cell.x))
+          this.record('fracture', target, cell)
+        }
+      }
+    }
+  }
   private interact(cell: Cell) {
     const player = this.players.get(cell.owner)!
     if (isPhased(player, this.tick)) return
@@ -580,7 +633,7 @@ export class Arena {
           this.players.get(target.owner)!.protectedUntil > this.tick ||
           activeAbility(player, this.tick)?.blocksDueling ||
           activeAbility(this.players.get(target.owner), this.tick)?.blocksDueling ||
-          cell.mass < target.mass * absorptionRatio(this.players.get(target.owner)!))
+          cell.mass < target.mass * absorptionRatio(this.players.get(target.owner)!, this.tick))
       )
         continue
       if (
@@ -598,8 +651,14 @@ export class Arena {
       this.remove(target)
       setMass(cell, cell.mass + target.mass)
       this.record(target.kind === 'cell' ? 'consume' : 'feed', cell, target)
-      if (target.kind === 'cell' && !this.players.get(target.owner)!.cells.size)
-        this.record('death', target)
+      if (target.kind === 'cell') {
+        const rival = this.players.get(target.owner)!
+        if (rival.cells.size) rival.partialLosses++
+        else {
+          player.opponentsDefeated++
+          this.record('death', target)
+        }
+      }
       this.index.update(cell)
       if (target.kind === 'cell') player.cellsEaten++
       if (target.kind === 'food') player.foodEaten++
@@ -630,7 +689,7 @@ export class Arena {
             (cell.mass - rules.decayAboveMass) *
             rules.decayPerSecond *
             dt *
-            (player.species ? speciesRules[player.species].excessDecay : 1)
+            (activeForm(player, this.tick)?.excessDecay ?? 1)
           setMass(cell, cell.mass - loss)
           this.massFlow.decayed += loss
         }
@@ -642,12 +701,15 @@ export class Arena {
     this.worldEvents.moveFood(this)
     this.moveHazards()
     this.movePellets()
+    this.applySpikes()
     actors.sort((a, b) => b.mass - a.mass || a.id - b.id)
     for (const cell of actors) if (this.entities.has(cell.id)) this.interact(cell)
+    const ranked: { player: Player; mass: number }[] = []
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
       const { mass } = groupCenter(player)
       player.peakMass = Math.max(player.peakMass, mass)
+      let livingMass = mass
       if (
         (this.tick - player.bornAt) % simulationConfig.ticksPerSecond === 0 &&
         mass > rules.metabolicFloor
@@ -659,8 +721,14 @@ export class Arena {
           this.index.update(cell)
         }
         this.massFlow.decayed += loss
+        livingMass -= loss
       }
+      ranked.push({ player, mass: rankingMass(livingMass) })
     }
+    ranked.sort((a, b) => b.mass - a.mass || a.player.id - b.player.id)
+    ranked.forEach(({ player }, i) => {
+      player.bestRank = Math.min(player.bestRank ?? Infinity, i + 1)
+    })
     this.replaceHazards()
     const replenish = Math.min(rules.foodPerTick, this.foodTarget - this.foodCount)
     for (let i = 0; i < replenish; i++) this.addFood()

@@ -17,15 +17,24 @@ All defaults work without configuration. To change the client or server host, po
 
 ## Play online
 
-Open the observation field in two tabs or browsers. Enter guest names and choose **Play online** in each. The bottom bar shows the room ID, connected humans and living AI separately. Public arenas aim for 40 participants. AI opponents forage, hunt, flee and engage each other and guests. Their names start with **AI ·** on the field, minimap and leaderboard. In development, open **AI diagnostics** to see what nearby opponents are doing. New arrivals receive a three-second shield. Splitting or ejecting ends it early.
+Enter a guest name and choose **Quick Play**. **Public rooms** shows available arenas, human seats and living AI. Choose **Create private room** to host friends, then open **Room & invite** and copy the link. A friend opens the link, enters their guest name and supplies the room password if one was set. For a LAN playtest, set `CLIENT_HOST=0.0.0.0` in the root `.env`, restart the development servers and open the lobby using the host computer’s LAN address before copying an invitation. Hosted invitations use the current site address. **How to play** starts the skippable training basin. The bottom bar shows the room ID, connected humans and living AI separately. Public arenas aim for 40 participants. AI opponents forage, hunt, flee and engage each other and guests. Their names start with **AI ·** on the field, minimap and leaderboard. In development, open **AI diagnostics** to see what nearby opponents are doing. New arrivals receive a three-second shield. Splitting or ejecting ends it early.
 
-A dropped connection leaves your cells in play and vulnerable. Keep the tab open to reconnect within the default 12-second window. **Respawn** starts a new life at a random clear location at least 2,400 world units from where your last cell died. After a server restart or expired reservation, **Join new arena** starts fresh. The room capacity, snapshot rate, spawn shield and reconnection window are configurable in the root environment. Set `ROOM_POPULATION_TARGET` to a total participant target or to `0` for human-only rooms. `BOT_DIFFICULTY` accepts `easy`, `normal` or `hard`. [Room protocol](docs/stage-3.md) · [Opponent behavior and measurements](docs/stage-4.md)
+A dropped connection leaves your cells in play and vulnerable. Keep the tab open to reconnect within the default 12-second window. **Play again** starts a new life at a random clear location at least 2,400 world units from where your last cell died. After a server restart or expired reservation, **Join new arena** starts fresh. The room capacity, snapshot rate, spawn shield and reconnection window are configurable in the root environment. Set `ROOM_POPULATION_TARGET` to a total participant target or to `0` for human-only rooms. `BOT_DIFFICULTY` accepts `easy`, `normal` or `hard`. [Room protocol](docs/stage-3.md) · [Opponent behavior and measurements](docs/stage-4.md)
 
 In both modes, every second of a life drains 0.2% of the organism’s current total mass, down to 10. A 40-mass organism with no food retains about 35.5 after one minute. Cells above 240 also lose 0.4% of their excess per second. Splitting distributes ordinary metabolism across all your cells.
 
 ## Evolution
 
-Your highest total mass this life unlocks abilities. **Predator** unlocks Rapid Dash at **150 mass**, **Titan** unlocks Energy Shield at **300**, and **Phantom** unlocks Phase Shift at **500**. After choosing your first form, select **Switch ability** below your vitals to equip any unlocked form. Your unlocks survive mass loss. Switching preserves the current cooldown and becomes available when an active effect ends. Press **Q** or tap the named ability to use it. Respawning starts a new unlock track.
+Peak mass unlocks each pack for purchase. The shop debits current mass once and equips the pack. Each pack can be purchased once per life. E cycles purchased packs with charges left. Q or the ability button uses one charge. Your organism returns to its ordinary form when the timer ends. A shared cooldown carries across switches. A reconnect preserves your selection and charges. A new life starts with empty packs.
+
+| Pack           | Peak mass | Price in mass | Uses | Active time | Cooldown |
+| -------------- | --------: | ------------: | ---: | ----------: | -------: |
+| Rapid Dash     |       150 |            12 |    3 |       0.4 s |     12 s |
+| Energy Shield  |       300 |            20 |    2 |       2.5 s |     20 s |
+| Spiky Carapace |       400 |            28 |    2 |         3 s |     18 s |
+| Stealth        |       500 |            36 |    1 |         3 s |     18 s |
+
+Spiky splits one eligible cell per rival on contact during a cast. Shielded and phased rivals are protected. Stealth breaks early when you split or eject. [Room rules, controls and verification](docs/stage-7.md)
 
 ## World events
 
@@ -46,10 +55,10 @@ You start at mass 40. Follow the food trail to the right to grow and reach a sma
 | WASD                | Select **WASD** in the steering menu for keyboard movement.                                                               |
 | Touch               | Drag the joystick to steer. Lift your finger to brake.                                                                    |
 | Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup. |
-| W or **Eject**      | Tap to eject once, or hold the key to keep firing. In WASD mode, E ejects and W moves up.                                 |
+| W or **Eject**      | Tap to eject once, or hold the key to keep firing. In WASD mode, F ejects and W moves up.                                 |
 | Q or ability button | Activate your current species ability.                                                                                    |
-| **Switch ability**  | Open the unlocked forms and equip another ability.                                                                        |
-| **Respawn**         | Start another life in the same arena.                                                                                     |
+| E or **Cycle**      | Equip the next purchased pack with charges left. Open **Ability shop** to buy another pack.                               |
+| **Play again**      | Start another life in the same arena.                                                                                     |
 
 In development, **Lab tools** can place food, dummies or a hazard ahead of your oldest cell, adjust total mass, show collision circles and spatial buckets, and reset the arena to a chosen seed. Starting another sandbox session also starts a fresh arena. [Stage 1 rules and verification](docs/stage-1.md)
 

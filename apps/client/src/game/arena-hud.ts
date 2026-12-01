@@ -1,5 +1,9 @@
 import { arenaConfig, evolutionConfig } from '@mutant-io/game-config'
-import { groupCenter, isPhased, type Arena, type Player } from '@mutant-io/simulation'
+import { groupCenter, rankingMass, isPhased, type Arena, type Player } from '@mutant-io/simulation'
+
+export function usesLabel(charges: number) {
+  return charges + (charges === 1 ? ' use' : ' uses')
+}
 
 export function regionAt(x: number, y: number) {
   if (y < arenaConfig.size / 3) return 'Glass Shoals'
@@ -25,7 +29,7 @@ export function surveyArena(arena: Arena, local: Player) {
         id: p.id,
         local: p.id === local.id,
         name: p.id === local.id ? 'You' : 'Dummy ' + p.id.toString().padStart(2, '0'),
-        mass: center.mass,
+        mass: rankingMass(center.mass),
         x: center.x / arenaConfig.size,
         y: center.y / arenaConfig.size,
       }

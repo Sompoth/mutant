@@ -84,7 +84,7 @@ export class FieldFeedback {
   event(e: ArenaEvent, local: boolean) {
     if (this.settings.reduced) return
     const color = e.species
-        ? { predator: 0xff875d, titan: 0x91d6ff, phantom: 0xd6aaff }[e.species]
+        ? { predator: 0xff875d, titan: 0x91d6ff, spiky: 0xffcc62, phantom: 0xd6aaff }[e.species]
         : colors[e.kind],
       r = e.radius
     if (e.kind === 'feed' || e.kind === 'merge' || e.kind === 'consume') {

@@ -221,7 +221,7 @@ describe('authoritative public rooms over real WebSockets', () => {
       )
       await vi.waitFor(() => expect(source.x - start).toBeGreaterThan(155))
       expect(titan.cells.size).toBe(1)
-      expect(world.massFlow.abilitySpent).toBe(6)
+      expect(world.massFlow.abilitySpent).toBe(32)
     } finally {
       await attacker.leave()
       await defender.leave()
@@ -241,7 +241,7 @@ describe('authoritative public rooms over real WebSockets', () => {
       arena.index.update(near)
       arena.setPlayerMass(id, 150)
       owner.input({ ...idleInput, evolve: 'phantom' })
-      await vi.waitFor(() => expect(owner.notices.at(-1)).toMatch(/locked/))
+      await vi.waitFor(() => expect(owner.notices.at(-1)).toMatch(/500 peak mass/))
       owner.input({ ...idleInput, evolve: 'predator', ability: true })
       await vi.waitFor(() => expect(owner.frame!.self.abilityReadyAt).toBeGreaterThan(0))
       const cooldown = owner.frame!.self.abilityReadyAt
@@ -255,7 +255,7 @@ describe('authoritative public rooms over real WebSockets', () => {
       expect(owner.frame!.self.abilityReadyAt).toBe(cooldown)
       expect(owner.frame!.self.peakMass).toBe(300)
       expect(owner.notices.at(-1)).toMatch(/cooling/)
-      expect(arena.massFlow.abilitySpent).toBe(6)
+      expect(arena.massFlow.abilitySpent).toBe(32)
     } finally {
       await owner.leave()
       await observer.leave()
@@ -296,6 +296,7 @@ describe('authoritative public rooms over real WebSockets', () => {
       await vi.waitFor(() => expect(restored?.frame?.self.species).toBe('phantom'))
       expect(restored.frame!.self.abilityUntil).toBe(0)
       expect(restored.frame!.self.abilityReadyAt).toBe(cooldown)
+      expect(restored.frame!.self.charges.phantom).toBe(0)
       restored.input({ ...idleInput, ability: true })
       await vi.waitFor(() => expect(restored?.notices.at(-1)).toMatch(/cooling down/))
       expect(rival.notices).toEqual([])

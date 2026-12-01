@@ -1,13 +1,26 @@
 export type Quality = 'low' | 'medium' | 'high'
 export type MotionMode = 'system' | 'reduced' | 'full'
 export interface Preferences {
+  nickname: string
+  controls: 'pointer' | 'wasd'
+  contrast: boolean
+  muteSignals: boolean
   quality: Quality
   motion: MotionMode
   music: number
   effects: number
 }
 const storageKey = 'mutant.presentation.v1'
-const defaults: Preferences = { quality: 'high', motion: 'system', music: 0, effects: 55 }
+const defaults: Preferences = {
+  quality: 'high',
+  motion: 'system',
+  music: 0,
+  effects: 55,
+  nickname: '',
+  controls: 'pointer',
+  contrast: false,
+  muteSignals: false,
+}
 export const graphicsPresets = {
   low: { dpr: 1, motes: 0, particles: 12, trails: false, deform: false },
   medium: { dpr: 1.5, motes: 15, particles: 44, trails: false, deform: true },
@@ -22,6 +35,10 @@ function volume(value: unknown, fallback: number) {
 export function parsePreferences(raw: unknown): Preferences {
   const value = raw && typeof raw === 'object' ? (raw as Partial<Preferences>) : {}
   return {
+    nickname: typeof value.nickname === 'string' ? value.nickname.slice(0, 18) : '',
+    controls: value.controls === 'wasd' ? 'wasd' : 'pointer',
+    contrast: value.contrast === true,
+    muteSignals: value.muteSignals === true,
     quality:
       value.quality === 'low' || value.quality === 'medium' || value.quality === 'high'
         ? value.quality

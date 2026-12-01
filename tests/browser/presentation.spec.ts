@@ -62,7 +62,7 @@ test('captures the field, settings, live HUD and death at the stage gate sizes',
     await page.keyboard.up('ArrowRight')
     await fits(page)
     await page.screenshot({ path: info.outputPath(prefix + 'death.png') })
-    await death.getByRole('button', { name: 'Respawn' }).click()
+    await death.getByRole('button', { name: 'Play again' }).click()
     await expect(field(page)).toHaveText('Specimen spawned')
     await expect(page.getByLabel('Owned cells')).toHaveText('1')
   }

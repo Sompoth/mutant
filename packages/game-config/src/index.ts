@@ -73,6 +73,9 @@ export const networkConfig = Object.freeze({
   nearSpawnRange: 540,
   maxInputRate: 66,
   maxInputQueue: 12,
+  signalCooldownSeconds: 3,
+  signalDisplaySeconds: 4,
+  maxVisibleSignals: 3,
   inputTimeoutSeconds: 0.25,
   maxPredictionHistory: 48,
   interpolationMs: 110,
@@ -178,6 +181,10 @@ export type BotDifficulty = keyof typeof botDifficulties
 
 /** Local practice layout and developer tools, independent of the arena rules. */
 export const sandboxConfig = Object.freeze({
+  tutorialFoodCount: 24,
+  tutorialRingRadii: 2,
+  tutorialMoveDistance: 8,
+  tutorialMergeSeconds: 1,
   starterFood: 140,
   starterFoodRange: 540,
   preyMass: 18,

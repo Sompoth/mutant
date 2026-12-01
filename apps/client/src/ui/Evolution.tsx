@@ -1,4 +1,5 @@
 import { firstUnlockMass, speciesChoices, speciesRules, type Species } from '@mutant-io/game-config'
+import { usesLabel } from '../game/arena-hud'
 import type { GameSession } from '../game/session'
 import { Icon } from './Icons'
 
@@ -15,14 +16,10 @@ export function EvolutionChoice({
   return (
     <section className="evolution-choice hud-panel" aria-labelledby="evolution-heading">
       <header>
-        <h2 id="evolution-heading">{state.species ? 'Switch ability' : 'Choose your evolution'}</h2>
-        {state.species ? (
-          <button className="close-choice" onClick={close} aria-label="Close ability choices">
-            Close
-          </button>
-        ) : (
-          <span>Unlocks by peak mass</span>
-        )}
+        <h2 id="evolution-heading">Ability shop</h2>
+        <button className="close-choice" onClick={close} aria-label="Close ability choices">
+          Close
+        </button>
       </header>
       <div className="evolution-options">
         {speciesChoices.map((id) => {
@@ -31,28 +28,31 @@ export function EvolutionChoice({
             <button
               key={id}
               className={'species-card ' + id}
-              aria-label={'Evolve into ' + species.name}
+              aria-label={
+                (state.charges[id] === undefined ? 'Buy ' : 'Equip ') + species.ability.name
+              }
               aria-describedby={'trait-' + id + ' power-' + id + ' tier-' + id}
               disabled={
-                !state.unlocked.includes(id) || state.species === id || state.abilityActive > 0
+                !!state.purchaseFailures[id] || state.species === id || state.abilityActive > 0
               }
               onClick={() => choose(id)}
             >
               <span className="species-art" aria-hidden="true" />
-              <strong>{species.name}</strong>
+              <strong>{species.ability.name}</strong>
               <span className="trait" id={'trait-' + id}>
                 {species.description}
               </span>
               <span className="choice-ability" id={'power-' + id}>
-                {species.ability.name}
-                {species.ability.cost > 0 && <> · {species.ability.cost} mass</>}
+                {state.charges[id] === undefined
+                  ? species.ability.cost + ' mass · ' + usesLabel(species.ability.charges)
+                  : usesLabel(state.charges[id]) + ' left'}{' '}
+                · {species.ability.duration}s
               </span>
               <small className="unlock-tier" id={'tier-' + id}>
                 {state.species === id
                   ? 'Equipped'
-                  : (state.unlocked.includes(id) ? 'Unlocked · ' : 'Requires ') +
-                    species.unlockMass +
-                    ' mass'}
+                  : (state.purchaseFailures[id] ??
+                    (state.charges[id] === undefined ? 'Buy pack' : 'Equip'))}
               </small>
             </button>
           )
@@ -77,7 +77,7 @@ export function AbilityControl({
         title={'Ability locked until evolution at ' + firstUnlockMass + ' mass'}
       >
         <Icon name="lock" size={15} />
-        {'Evolve at ' + firstUnlockMass}
+        {'Shop at ' + firstUnlockMass}
       </span>
     )
   const active = state.abilityActive > 0
@@ -90,7 +90,7 @@ export function AbilityControl({
     <button
       className={'ability-control game-action hud-panel ' + state.species}
       aria-label={'Use ' + state.ability.name}
-      aria-describedby="ability-status"
+      aria-describedby="ability-status ability-charges"
       onClick={activate}
       title={state.ability.name + ' · ' + status}
     >
@@ -98,6 +98,7 @@ export function AbilityControl({
       <span>
         <strong>{state.ability.name}</strong>
         <small id="ability-status">{status}</small>
+        <small id="ability-charges">{usesLabel(state.charges[state.species] ?? 0)} left</small>
       </span>
       <kbd>Q</kbd>
     </button>

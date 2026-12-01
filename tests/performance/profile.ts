@@ -120,7 +120,7 @@ try {
         await page.getByRole('combobox', { name: 'Graphics quality' }).selectOption('low')
         await page.getByRole('button', { name: 'Close settings' }).click()
       }
-      await page.getByRole('button', { name: event ? 'Play online' : 'Play sandbox' }).click()
+      await page.getByRole('button', { name: event ? 'Quick Play' : 'Play sandbox' }).click()
       await expect(page.getByLabel('Frame rate', { exact: true })).toHaveText(/^[1-9]\d*$/)
       await expect(page.locator('.sandbox-tools, .event-tools')).toHaveCount(0)
       if (event) {

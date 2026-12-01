@@ -27,6 +27,10 @@ function owner(id: number): Player {
     peakMass: 0,
     foodEaten: 0,
     cellsEaten: 0,
+    opponentsDefeated: 0,
+    partialLosses: 0,
+    bestRank: null,
+    lastSpecies: null,
   }
 }
 interface Sample extends Point {

@@ -48,11 +48,13 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
       if (movementKey(e.code)) {
         keys.add(e.code)
         move()
+      } else if (e.code === 'KeyE') {
+        if (!e.repeat) session.cycleAbility()
       } else if (e.code === 'KeyQ') {
         if (!e.repeat) session.activateAbility()
       } else if (
         e.code === 'Space' ||
-        e.code === (session.controlMode === 'wasd' ? 'KeyE' : 'KeyW')
+        e.code === (session.controlMode === 'wasd' ? 'KeyF' : 'KeyW')
       ) {
         if (
           e.code === 'Space' &&
@@ -72,7 +74,7 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   window.addEventListener(
     'keyup',
     (e) => {
-      if (e.code === 'KeyE' || e.code === 'KeyW') session.holdEject(false)
+      if (e.code === 'KeyF' || e.code === 'KeyW') session.holdEject(false)
       if (keys.delete(e.code)) move()
     },
     options,

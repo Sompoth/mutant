@@ -2,6 +2,10 @@ import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
   ARENA_ROOM,
+  PRIVATE_ARENA,
+  type ArenaSignal,
+  type PrivateRoomInfo,
+  type Signal,
   type ArenaSnapshot,
   type RoomStandings,
   type BotObservation,
@@ -9,11 +13,13 @@ import {
 import { networkConfig as net } from '@mutant-io/game-config'
 import type { EventControl, Entity, PlayerInput } from '@mutant-io/simulation'
 import { GameSession } from '../game/session'
+import type { ArenaEntry } from './lobby'
 import { ArenaReplica } from './replica'
 
 export class OnlineSession extends GameSession {
   private room: Room | undefined
   private generation = 0
+  private connecting = false
   private debugOpen = false
   private graceSeconds: number = net.graceSeconds
   private pingAt = 0
@@ -24,6 +30,7 @@ export class OnlineSession extends GameSession {
   private sdk: Client
   constructor(
     private nickname: string,
+    private entry: ArenaEntry = { kind: 'quick' },
     private replica = new ArenaReplica(),
   ) {
     super(replica.world)
@@ -36,7 +43,7 @@ export class OnlineSession extends GameSession {
       distortion: false,
       state: 'joining',
       ping: null,
-      detail: 'Joining a public arena…',
+      detail: 'Connecting to the arena…',
       connected: 0,
       bots: 0,
       botCellsEaten: 0,
@@ -48,19 +55,38 @@ export class OnlineSession extends GameSession {
     this.publish()
   }
   async connect() {
+    if (this.connecting || this.room) return
+    this.connecting = true
     const generation = ++this.generation
     this.network!.state = 'joining'
-    this.network!.detail = 'Joining a public arena…'
+    this.network!.detail = 'Connecting to the arena…'
     this.publish()
     try {
-      const room = await this.sdk.joinOrCreate(ARENA_ROOM, {
-        v: ARENA_PROTOCOL,
-        nickname: this.nickname,
-      })
+      const join = { v: ARENA_PROTOCOL, nickname: this.nickname }
+      const e = this.entry
+      const room =
+        e.kind === 'quick'
+          ? await this.sdk.joinOrCreate(ARENA_ROOM, join)
+          : e.kind === 'create'
+            ? await this.sdk.create(PRIVATE_ARENA, { ...join, ticket: e.ticket })
+            : await this.sdk.joinById(
+                e.id,
+                e.kind === 'invite' ? { ...join, ticket: e.ticket } : join,
+              )
       this.attach(room, generation)
-    } catch {
-      if (this.generation === generation)
-        this.lost('The arena could not be reached. You can join a new room.')
+    } catch (error) {
+      if (this.generation === generation) {
+        const message = error instanceof Error ? error.message : ''
+        this.lost(
+          /full|locked/i.test(message)
+            ? 'This room is full. Choose another room.'
+            : /expired|not found|not defined|auth failed/i.test(message)
+              ? 'Room or admission expired. Reopen the invitation or choose a room.'
+              : 'The arena could not be reached. Check your connection and retry.',
+        )
+      }
+    } finally {
+      if (this.generation === generation) this.connecting = false
     }
   }
   private attach(room: Room, generation: number) {
@@ -72,8 +98,27 @@ export class OnlineSession extends GameSession {
     this.network!.roomId = room.roomId
     this.nextPing = 0
     this.pingNonce = 0
+    room.onMessage('room-info', (info: PrivateRoomInfo) => {
+      if (this.room === room) {
+        this.network!.privateRoom = info
+        this.publish()
+      }
+    })
+    room.onMessage('signal', (signal: ArenaSignal) => {
+      if (this.room !== room) return
+      this.network!.signals = [
+        ...(this.network!.signals ?? []).filter((s) => s.owner !== signal.owner),
+        signal,
+      ].slice(-net.maxVisibleSignals)
+      this.publish()
+    })
     room.onMessage('frame', (frame: ArenaSnapshot) => {
       if (this.room !== room || frame.v !== ARENA_PROTOCOL || !this.replica.apply(frame)) return
+      this.network!.signals = (this.network!.signals ?? []).filter(
+        (s) =>
+          s.until > frame.tick &&
+          (s.owner === frame.self.id || this.world.arena.players.has(s.owner)),
+      )
       this.network!.participation = frame.participation
       this.network!.distortion = frame.distortion
       this.network!.decisions = this.network!.decisions.filter((row) =>
@@ -168,6 +213,7 @@ export class OnlineSession extends GameSession {
   }
   dispose() {
     this.generation++
+    this.connecting = false
     clearTimeout(this.expiryTimer)
     clearTimeout(this.retryTimer)
     const room = this.room
@@ -201,6 +247,9 @@ export class OnlineSession extends GameSession {
   override eventControl(command: EventControl) {
     if (import.meta.env.DEV && this.network!.supportsEventTools && this.network!.state === 'live')
       this.room?.send('event-control', command)
+  }
+  override sendSignal(signal: Signal) {
+    if (this.network?.state === 'live') this.room?.send('signal', signal)
   }
   override respawn() {
     if (this.network!.state === 'live') this.room?.send('respawn', ARENA_PROTOCOL)

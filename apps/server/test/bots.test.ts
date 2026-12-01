@@ -303,6 +303,19 @@ it.each([
   },
 )
 
+it('chooses an affordable defensive pack when its preferred pack has run out', () => {
+  const arena = new Arena(33, 0),
+    p = arena.addPlayer(origin, 420)
+  arena.addPlayer({ x: origin.x + 220, y: origin.y }, 900)
+  p.species = 'titan'
+  p.charges.titan = 0
+  const choice = new BotBrain('Survivor', 'normal').think(arena, p)
+  expect(choice.evolve).toBe('spiky')
+  arena.step(new Map([[p.id, choice]]))
+  expect(p.charges.spiky).toBe(2)
+  expect(arena.massFlow.abilitySpent).toBe(28)
+})
+
 it('drops a previously observed target on the next decision when it phases', () => {
   const a = new Arena(44, 0),
     bot = a.addPlayer(origin, 650),

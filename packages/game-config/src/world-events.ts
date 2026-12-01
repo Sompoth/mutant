@@ -25,6 +25,7 @@ export const worldEventRules = {
   },
 } as const
 export const worldEventConfig = Object.freeze({
+  frequentIntervalScale: 0.5,
   minInterval: 180,
   maxInterval: 300,
   announcement: 15,

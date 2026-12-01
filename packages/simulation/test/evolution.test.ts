@@ -40,13 +40,13 @@ describe('evolution and authoritative abilities', () => {
     a.step()
     step(a, p, { evolve: 'predator' })
     expect(p.species).toBe('predator')
-    for (const id of ['titan', 'phantom'] as const) {
+    for (const id of ['titan', 'spiky', 'phantom'] as const) {
       a.setPlayerMass(p.id, speciesRules[id].unlockMass - 0.01)
       expect(canEvolve(p, id)).toBe(false)
       step(a, p, { evolve: id })
-      expect(a.actionFailures.get(p.id)).toMatch(/locked/)
+      expect(a.actionFailures.get(p.id)).toMatch(/peak mass/)
       a.setPlayerMass(p.id, speciesRules[id].unlockMass)
-      a.setPlayerMass(p.id, 42)
+      a.setPlayerMass(p.id, 48)
       step(a, p, { evolve: id })
       expect(p.species).toBe(id)
     }
@@ -60,14 +60,14 @@ describe('evolution and authoritative abilities', () => {
     expect(p.species).toBe('predator')
     expect(p.abilityReadyAt).toBe(ready)
     expect(a.actionFailures.get(p.id)).toMatch(/cooling/)
-    expect(a.massFlow.abilitySpent).toBe(0)
+    expect(a.massFlow.abilitySpent).toBe(96)
   })
-  it('charges one dash across living cells, fixes its heading, checks the floor and enforces cooldown', () => {
+  it('consumes prepaid dash charges, fixes the heading and enforces cooldown and exhaustion', () => {
     const { arena: a, p } = setup('predator')
     step(a, p, { split: true })
     const before = groupCenter(p).mass
     step(a, p, { ability: true, steering: right })
-    expect(groupCenter(p).mass).toBeCloseTo(before - speciesRules.predator.ability.cost, 8)
+    expect(groupCenter(p).mass).toBeCloseTo(before, 8)
     const first = lead(p),
       start = a.tick,
       ready = p.abilityReadyAt
@@ -80,14 +80,19 @@ describe('evolution and authoritative abilities', () => {
       if (a.tick >= start + ticksFor(burst.windup)) expect(first.x - x).toBeGreaterThan(0)
     }
     expect(p.abilityAim).toEqual({ x: 1, y: 0 })
-    expect(a.massFlow.abilitySpent).toBe(6)
+    expect(a.massFlow.abilitySpent).toBe(speciesRules.predator.ability.cost)
     while (a.tick < ready - 1) step(a, p)
     a.setPlayerMass(p.id, rules.metabolicFloor + 5)
     step(a, p, { ability: true })
-    expect(a.actionFailures.get(p.id)).toMatch(/needs/i)
-    expect(p.abilityReadyAt).toBe(ready)
-    a.setPlayerMass(p.id, 25)
+    expect(p.charges.predator).toBe(1)
+    while (a.tick < p.abilityReadyAt - 1) a.step()
     step(a, p, { ability: true })
+    expect(p.charges.predator).toBe(0)
+    while (a.tick < p.abilityReadyAt) a.step()
+    step(a, p, { ability: true })
+    expect(a.actionFailures.get(p.id)).toContain('No charges')
+    step(a, p, { evolve: 'predator' })
+    expect(a.actionFailures.get(p.id)).toContain('spent')
     expect(a.massFlow.abilitySpent).toBe(12)
   })
   it('caps straight-line dash displacement and stops at the arena edge', () => {
@@ -102,7 +107,7 @@ describe('evolution and authoritative abilities', () => {
     for (let i = 0; i < 21; i++) a.step()
     expect(lead(edge).x + lead(edge).radius).toBeLessThanOrEqual(rules.size)
   })
-  it('keeps the base attacker ratio and applies armor only to a defending Titan', () => {
+  it('uses normal absorption thresholds while any purchased pack is idle', () => {
     function duel(attacker: Species | null, defender: Species | null, mass: number) {
       const a = new Arena(3, 0),
         big = a.addPlayer(origin, 300),
@@ -120,8 +125,8 @@ describe('evolution and authoritative abilities', () => {
       a.step()
       return small.cells.size
     }
-    expect(duel(null, 'titan', 149)).toBe(1)
-    expect(duel(null, 'titan', 150)).toBe(0)
+    expect(duel(null, 'titan', 124)).toBe(1)
+    expect(duel(null, 'titan', 125)).toBe(0)
     expect(duel('titan', null, 124)).toBe(1)
     expect(duel('titan', null, 125)).toBe(0)
   })
@@ -220,27 +225,65 @@ describe('evolution and authoritative abilities', () => {
     const cooldown = p.abilityReadyAt
     a.step()
     expect(p.cells.size).toBe(1)
+    expect(p.partialLosses).toBe(1)
+    expect(p.diedAt).toBeNull()
     expect(p.species).toBe('predator')
     expect(p.abilityReadyAt).toBe(cooldown)
   })
-  it('gives species distinct movement, voluntary launch, merge and excess decay', () => {
-    const outcomes = (['neutral', 'predator', 'titan', 'phantom'] as const).map((species) => {
+  it('returns each pack to normal movement, split and decay when its duration ends', () => {
+    const outcomes = (['neutral', 'predator', 'titan', 'spiky', 'phantom'] as const).map((id) => {
       const a = new Arena(1, 0),
-        p = a.addPlayer(origin, speciesRules.phantom.unlockMass)
+        p = a.addPlayer(origin, 510)
+      if (id !== 'neutral') step(a, p, { evolve: id, ability: true })
+      for (let i = 0; i < ticksFor(4); i++) a.step()
+      expect(activeAbility(p, a.tick)).toBeUndefined()
       a.setPlayerMass(p.id, 360)
-      step(a, p, species === 'neutral' ? {} : { evolve: species })
+      const decayed = a.massFlow.decayed
       for (let i = 0; i < 22; i++) step(a, p, { steering: right })
-      const speed = lead(p).vx,
-        decay = a.massFlow.decayed
+      const speed = lead(p).vx
       step(a, p, { split: true })
-      return { speed, decay, impulse: [...p.cells][1]!.impulseX, merge: lead(p).mergeAt - a.tick }
+      return [
+        speed,
+        [...p.cells][1]!.impulseX,
+        lead(p).mergeAt - a.tick,
+        a.massFlow.decayed - decayed,
+      ]
     })
-    const [neutral, predator, titan, phantom] = outcomes
-    expect(predator!.speed / neutral!.speed).toBeCloseTo(1.08, 3)
-    expect(titan!.speed / neutral!.speed).toBeCloseTo(0.92, 3)
-    expect(phantom!.speed / neutral!.speed).toBeCloseTo(1.05, 3)
-    expect(predator!.decay).toBeGreaterThan(neutral!.decay)
-    expect(predator!.impulse / neutral!.impulse).toBeCloseTo(1.15)
-    expect(phantom!.merge / neutral!.merge).toBeCloseTo(0.75, 2)
+    for (const result of outcomes.slice(1))
+      result.forEach((value, i) => expect(value).toBeCloseTo(outcomes[0]![i]!, 5))
+  })
+  it('splits an eligible approaching rival once, conserves mass and respects shields and siblings', () => {
+    const { arena: a, p } = setup('spiky', 410)
+    const rival = a.addPlayer({ ...origin, x: origin.x + 140 }, 200)
+    const guarded = a.addPlayer({ ...origin, y: origin.y + 144 }, 300)
+    guarded.protectedUntil = 200
+    const before = groupCenter(rival).mass
+    step(a, p, { ability: true })
+    expect(p.charges.spiky).toBe(1)
+    expect(rival.cells.size).toBe(2)
+    expect(groupCenter(rival).mass).toBeCloseTo(before)
+    for (let i = 0; i < 12; i++) a.step()
+    expect(guarded.cells.size).toBe(1)
+    expect(rival.cells.size).toBe(2)
+    expect(p.cells.size).toBe(1)
+    expect(rival.partialLosses).toBe(0)
+  })
+  it('cycles owned, unspent packs without a purchase and resets inventory on replay', () => {
+    const { arena: a, p } = setup('predator', 510)
+    step(a, p, { evolve: 'titan' })
+    step(a, p, { cycle: true })
+    expect(p.species).toBe('predator')
+    step(a, p, { cycle: true, ability: true })
+    expect(p.species).toBe('titan')
+    expect(a.massFlow.abilitySpent).toBe(32)
+    const end = p.abilityUntil
+    while (a.tick < end) a.step()
+    const killer = a.addPlayer(origin, 1500)
+    a.step()
+    expect(killer.opponentsDefeated).toBe(1)
+    expect(p.lastSpecies).toBe('titan')
+    expect(p.charges).toEqual({})
+    expect(a.respawn(p.id)).toBe(true)
+    expect(p.lastSpecies).toBeNull()
   })
 })

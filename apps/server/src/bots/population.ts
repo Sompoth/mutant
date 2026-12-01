@@ -7,6 +7,7 @@ import {
 } from '@mutant-io/game-config'
 import {
   groupCenter,
+  rankingMass,
   isPhased,
   ticksFor,
   type Arena,
@@ -53,7 +54,7 @@ export class BotPopulation {
       .map((b) => ({
         id: b.player.id,
         name: b.name,
-        mass: Math.round(groupCenter(b.player).mass * 100) / 100,
+        mass: rankingMass(groupCenter(b.player).mass),
         bot: true,
       }))
   }

@@ -9,6 +9,7 @@ const anatomy = {
   phantom: { slot: 2, centerX: 294, centerY: 253, radius: 212, eyeX: 0.85 },
   protoform: { slot: 0, centerX: 313, centerY: 248, radius: 181, eyeX: 0.87 },
   vesicle: { slot: 1, centerX: 292, centerY: 252, radius: 178, eyeX: 0.82 },
+  spiky: { slot: 2, centerX: 255, centerY: 248, radius: 222, eyeX: 0 },
   phage: { slot: 2, centerX: 255, centerY: 248, radius: 222, eyeX: 0 },
 }
 function loadImage(url: string) {
@@ -44,6 +45,7 @@ export async function loadFieldArt() {
     phantom: frame(anatomy.phantom.slot, evolved),
     protoform: frame(anatomy.protoform.slot),
     vesicle: frame(anatomy.vesicle.slot),
+    spiky: frame(anatomy.spiky.slot),
     phage: frame(anatomy.phage.slot),
   }
   return {

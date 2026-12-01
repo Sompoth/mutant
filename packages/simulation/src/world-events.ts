@@ -68,7 +68,10 @@ export class WorldEvents {
   private speeds = new Map<number, number>()
   private participation = new Map<number, Participation & { lastExposure: number }>()
 
-  constructor(seed: number) {
+  constructor(
+    seed: number,
+    private frequency: 'standard' | 'frequent' | 'off' = 'standard',
+  ) {
     this.rng = (seed ^ 0x4b56f19d) >>> 0
     this.nextKind = this.random() < 0.5 ? 'golden-rain' : 'black-hole'
     this.state = this.schedule(0, 0)
@@ -78,7 +81,12 @@ export class WorldEvents {
     return this.rng / 4294967296
   }
   private interval() {
-    return ticksFor(timing.minInterval + this.random() * (timing.maxInterval - timing.minInterval))
+    return this.frequency === 'off'
+      ? Number.MAX_SAFE_INTEGER
+      : ticksFor(
+          (timing.minInterval + this.random() * (timing.maxInterval - timing.minInterval)) *
+            (this.frequency === 'frequent' ? timing.frequentIntervalScale : 1),
+        )
   }
   private schedule(tick: number, id: number): WorldEventState {
     this.nextAnnouncement = Math.max(tick + 1, this.nextAnnouncement || tick + this.interval())
@@ -103,6 +111,7 @@ export class WorldEvents {
   }
   trigger(arena: Arena, kind: WorldEventKind, preferred?: Point) {
     const old = this.state
+    if (this.frequency === 'off') return false
     if (old.phase !== 'scheduled' && old.phase !== 'cooldown') return false
     const inset = rules[kind].radius + timing.edgeMargin,
       span = arenaConfig.size - 2 * inset
@@ -294,7 +303,10 @@ export class WorldEvents {
     const hole = rules['black-hole']
     const distance = this.pull(
       cell,
-      Math.min(hole.maxPullSpeed, movementSpeed(cell.mass, owner) * hole.escapeSpeedFraction),
+      Math.min(
+        hole.maxPullSpeed,
+        movementSpeed(cell.mass, owner, arena.tick) * hole.escapeSpeedFraction,
+      ),
     )
     if (distance >= hole.radius) return
     const entry = this.record(owner.id)

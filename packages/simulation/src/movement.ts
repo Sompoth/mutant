@@ -1,13 +1,13 @@
-import { arenaConfig as rules, evolutionConfig, speciesRules } from '@mutant-io/game-config'
+import { arenaConfig as rules, evolutionConfig } from '@mutant-io/game-config'
+import { activeForm } from './evolution.js'
 import { confine, type Cell, type Player, type Point, type Steering } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 
 const speedAtUnitMass = rules.speedAtStartMass * rules.startMass ** rules.speedMassExponent
 
-export function movementSpeed(mass: number, player?: Player) {
+export function movementSpeed(mass: number, player?: Player, tick = 0) {
   return (
-    ((player?.species ? speciesRules[player.species].speed : 1) * speedAtUnitMass) /
-    mass ** rules.speedMassExponent
+    ((activeForm(player, tick)?.speed ?? 1) * speedAtUnitMass) / mass ** rules.speedMassExponent
   )
 }
 
@@ -25,8 +25,8 @@ export function aimVector(input: Steering, origin: Point): Point {
 }
 
 export function moveCell(cell: Cell, input: Steering, center: Point, player?: Player, tick = 0) {
-  const form = player?.species ? speciesRules[player.species] : undefined
-  const speed = movementSpeed(cell.mass, player)
+  const form = activeForm(player, tick)
+  const speed = movementSpeed(cell.mass, player, tick)
   if (
     player &&
     form?.ability.effect === 'dash' &&

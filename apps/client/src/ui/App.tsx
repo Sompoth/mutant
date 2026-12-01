@@ -8,13 +8,15 @@ import { Diagnostics } from './Diagnostics'
 import { FullscreenButton } from './FullscreenButton'
 import { Icon } from './Icons'
 import { useObservation } from './useObservation'
+import { Lobby } from './Lobby'
+import type { ArenaEntry } from '../network/lobby'
 import { Sandbox } from './Sandbox'
 
 const OnlineArena = lazy(() => import('./OnlineArena'))
 export function App() {
-  const [playing, setPlaying] = useState<'local' | 'online' | null>(null)
-  const [nickname, setNickname] = useState('')
+  const [playing, setPlaying] = useState<'local' | 'tutorial' | ArenaEntry | null>(null)
   const [settings] = useState(() => new PresentationSettings())
+  const prefs = useSyncExternalStore(settings.subscribe, settings.get)
   const [audio] = useState(() => new ArenaAudio(settings))
   const [settingsOpen, showSettings] = useState(false)
   useEffect(() => {
@@ -28,7 +30,7 @@ export function App() {
   }, [settings, audio])
   const health = useServerHealth()
   return (
-    <main className="field-app">
+    <main className="field-app" data-contrast={prefs.contrast ? 'high' : 'normal'}>
       <header className="top-bar flex items-center justify-between">
         <div className="brand-group flex items-center">
           <img className="brand-mark" src="/mutant-mark.svg" alt="" width="39" height="39" />
@@ -54,36 +56,41 @@ export function App() {
           </button>
         </div>
       </header>
-      {playing === 'online' ? (
+      {playing && typeof playing === 'object' ? (
         <Suspense
           fallback={
             <p className="arena-notice" role="status">
-              Opening public arena…
+              Opening arena…
             </p>
           }
         >
           <OnlineArena
-            nickname={nickname}
+            nickname={prefs.nickname}
+            entry={playing}
             settings={settings}
             audio={audio}
-            onExit={() => setPlaying(null)}
+            onExit={() => {
+              const url = new URL(location.href)
+              url.searchParams.delete('room')
+              history.replaceState(null, '', url)
+              setPlaying(null)
+            }}
           />
         </Suspense>
-      ) : playing === 'local' ? (
-        <Sandbox settings={settings} audio={audio} onExit={() => setPlaying(null)} />
+      ) : playing === 'local' || playing === 'tutorial' ? (
+        <Sandbox
+          tutorial={playing === 'tutorial'}
+          settings={settings}
+          audio={audio}
+          onExit={() => setPlaying(null)}
+        />
       ) : (
         <Observation
           health={health}
           settings={settings}
-          nickname={nickname}
-          setNickname={setNickname}
-          onOnline={() => {
+          onStart={(entry) => {
             audio.unlock()
-            setPlaying('online')
-          }}
-          onPlay={() => {
-            audio.unlock()
-            setPlaying('local')
+            setPlaying(entry)
           }}
         />
       )}
@@ -97,17 +104,11 @@ export function App() {
 function Observation({
   health,
   settings,
-  onPlay,
-  nickname,
-  setNickname,
-  onOnline,
+  onStart,
 }: {
   health: ServerHealth
   settings: PresentationSettings
-  onPlay: () => void
-  nickname: string
-  setNickname: (value: string) => void
-  onOnline: () => void
+  onStart: (entry: 'local' | 'tutorial' | ArenaEntry) => void
 }) {
   const [camera] = useState(() => new FieldCamera())
   const { zoom, x, y } = useSyncExternalStore(camera.subscribe, camera.get)
@@ -124,38 +125,19 @@ function Observation({
       <section className="hud" aria-label="Observation field">
         <div className="field-title">
           <div className="eyebrow">
-            <span className="live-indicator" aria-hidden="true"></span>Observation mode
+            <span className="live-indicator" aria-hidden="true"></span>Multiplayer lobby
           </div>
           <h1>Observation Field</h1>
           <div className="sector">
             <span>Sector 01</span>
             <i aria-hidden="true">/</i>Primordial Basin
           </div>
-          <form
-            className="field-entry"
-            onSubmit={(e) => {
-              e.preventDefault()
-              onOnline()
-            }}
-          >
-            <label htmlFor="guest-name">Guest name</label>
-            <input
-              id="guest-name"
-              value={nickname}
-              maxLength={18}
-              placeholder="Guest"
-              autoComplete="off"
-              onChange={(e) => setNickname(e.target.value)}
-            />
-            <div>
-              <button type="submit" className="enter-sandbox">
-                Play online
-              </button>
-              <button type="button" className="practice-entry" onClick={onPlay}>
-                Play sandbox
-              </button>
-            </div>
-          </form>
+          <Lobby
+            settings={settings}
+            online={onStart}
+            practice={() => onStart('local')}
+            tutorial={() => onStart('tutorial')}
+          />
         </div>
         {import.meta.env.DEV && <Diagnostics stats={stats} health={health} />}
         {failed && (

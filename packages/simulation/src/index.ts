@@ -1,6 +1,6 @@
 import { simulationConfig } from '@mutant-io/game-config'
 
-export { groupCenter, idleInput, radiusForMass, neutralEvolution } from './entities.js'
+export { groupCenter, rankingMass, idleInput, radiusForMass, neutralEvolution } from './entities.js'
 export type {
   Cell,
   Disc,

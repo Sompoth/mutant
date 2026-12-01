@@ -14,7 +14,9 @@ import {
   FixedStepClock,
   controlWorldEvent,
   groupCenter,
+  rankingMass,
   idleInput,
+  isPhased,
   ticksFor,
   type Player,
   type PlayerInput,
@@ -24,9 +26,12 @@ import {
   guestName,
   isInputFrame,
   validJoin,
+  isSignal,
+  type EventFrequency,
   type InputFrame,
   type RoomStandings,
 } from '@mutant-io/shared'
+import { LobbyDirectory } from './lobby.js'
 import { InterestView } from './room-snapshot.js'
 import { BotPopulation, shieldSpawn } from './bots/population.js'
 
@@ -42,8 +47,8 @@ export interface ArenaRoomOptions {
   createWorld?: () => Arena
   onTick?: (durationMs: number, world: Arena) => void
 }
-export function publicWorld(seed = randomInt(0x100000000)) {
-  const arena = new Arena(seed)
+export function publicWorld(seed = randomInt(0x100000000), frequency: EventFrequency = 'standard') {
+  const arena = new Arena(seed, arenaConfig.foodTarget, frequency)
   while (arena.foodCount < arena.foodTarget) arena.addFood()
   for (let i = 0; i < arenaConfig.hazardCount; i++) arena.addHazard(arena.randomPoint())
   return arena
@@ -52,6 +57,7 @@ interface Seat {
   player: Player
   name: string
   link: Client | null
+  signalAt: number
   ready: boolean
   debug: boolean
   botCellsEaten: number
@@ -64,7 +70,11 @@ interface Seat {
   tokens: number
   refill: number
 }
-export function arenaRoom(options: ArenaRoomOptions): new () => Room {
+export function arenaRoom(
+  options: ArenaRoomOptions,
+  lobby = new LobbyDirectory(),
+  privateArena = false,
+): new () => Room {
   const eventTools = options.eventTools === true && process.env.NODE_ENV !== 'production'
   const botDiagnostics = options.botDiagnostics === true && process.env.NODE_ENV !== 'production'
   return class PublicArena extends Room {
@@ -74,19 +84,65 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
     private seats = new Map<string, Seat>()
     private commands = new Map<number, PlayerInput>()
     private standingsElapsed = 0
+    private privateRules?: ReturnType<LobbyDirectory['claimCreation']>
+    private hostId: string | undefined
     static override async onAuth(_token: string, options: unknown) {
-      return validJoin(options)
+      if (!privateArena) return validJoin(options)
+      if (!options || typeof options !== 'object' || !('ticket' in options)) return false
+      const { ticket, ...join } = options
+      return validJoin(join) && lobby.hasTicket(ticket)
     }
-    override onCreate() {
-      this.arena = options.createWorld?.() ?? publicWorld()
-      this.maxClients = options.capacity ?? net.capacity
+    override async onCreate(join: { ticket?: string }) {
+      if (privateArena) {
+        this.privateRules = lobby.claimCreation(join?.ticket, this.roomId)
+        if (!this.privateRules) throw new Error('Private room creation requires a valid grant.')
+        await this.setPrivate(true)
+      }
+      this.arena = options.createWorld?.() ?? publicWorld(undefined, this.privateRules?.frequency)
+      this.maxClients = this.privateRules?.capacity ?? options.capacity ?? net.capacity
       this.bots = new BotPopulation(
         this.arena,
-        Math.min(this.maxClients, options.populationTarget ?? botConfig.targetPopulation),
+        this.privateRules?.bots === false
+          ? 0
+          : Math.min(this.maxClients, options.populationTarget ?? botConfig.targetPopulation),
         options.botDifficulty ?? botConfig.defaultDifficulty,
         options.protectionSeconds,
       )
+      lobby.register(
+        this.roomId,
+        () => ({
+          id: this.roomId,
+          name: this.privateRules?.name ?? 'Primordial Basin · ' + this.roomId,
+          region: lobby.region,
+          humans: [...this.seats.values()].filter((s) => s.link).length,
+          bots: this.bots.living,
+          capacity: this.maxClients,
+          full: this.locked || this.seats.size >= this.maxClients,
+        }),
+        this.privateRules,
+      )
       this.setPatchRate(null)
+      this.onMessage('signal', (client, value: unknown) => {
+        const s = this.seat(client)
+        if (
+          !s?.ready ||
+          !s.player.cells.size ||
+          !isSignal(value) ||
+          s.signalAt > this.arena.tick ||
+          isPhased(s.player, this.arena.tick)
+        )
+          return
+        s.signalAt = this.arena.tick + ticksFor(net.signalCooldownSeconds)
+        const message = {
+          owner: s.player.id,
+          name: s.name,
+          signal: value,
+          until: this.arena.tick + ticksFor(net.signalDisplaySeconds),
+        }
+        for (const peer of this.seats.values())
+          if (peer.ready && (peer === s || peer.view.visibleOwners.has(s.player.id)))
+            peer.link?.send('signal', message)
+      })
       this.onMessage('ready', (client, value: unknown) => {
         const s = this.seat(client)
         if (!s || s.ready || value !== ARENA_PROTOCOL) return
@@ -94,7 +150,7 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
         this.sendFrame(s)
         this.publishStandings()
       })
-      if (eventTools)
+      if (eventTools && this.privateRules?.frequency !== 'off')
         this.onMessage('event-control', (client, command: unknown) => {
           const seat = this.seat(client)
           if (
@@ -158,10 +214,23 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
     }
     private sendFrame(seat: Seat) {
       const frame = seat.view.frame(this.arena, seat.player, seat.ack)
-      if (frame.baseline && eventTools) frame.eventTools = true
+      if (frame.baseline && eventTools && this.privateRules?.frequency !== 'off')
+        frame.eventTools = true
       frame.botCellsEaten = seat.botCellsEaten
       if (frame.baseline && botDiagnostics) frame.botDiagnostics = true
+      if (frame.baseline && this.privateRules) this.sendRoomInfo(seat)
       seat.link?.send('frame', frame)
+    }
+    private sendRoomInfo(s: Seat) {
+      if (this.privateRules && s.link)
+        s.link.send('room-info', {
+          code: this.privateRules.code,
+          name: this.privateRules.name,
+          host: this.hostId === s.link.sessionId,
+        })
+    }
+    override onDispose() {
+      lobby.remove(this.roomId)
     }
     private seat(client: Client) {
       const s = this.seats.get(client.sessionId)
@@ -236,7 +305,9 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
       }
       for (const peer of this.seats.values()) peer.view.collect(this.arena, peer.player, [cue])
     }
-    override onJoin(client: Client, join: { nickname?: string }) {
+    override onJoin(client: Client, join: { nickname?: string; ticket?: string }) {
+      const grant = privateArena ? lobby.admit(join.ticket, this.roomId) : undefined
+      if (privateArena && !grant) throw new Error('Invalid or expired room admission.')
       const point = this.arena.findSpawn(this.spawnCenter(), net.nearSpawnRange)
       if (!point) throw new Error('Arena has no clear spawn location.')
       const player = this.arena.addPlayer(point)
@@ -244,6 +315,7 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
         player,
         name: guestName(join.nickname, player.id),
         link: client,
+        signalAt: 0,
         ready: false,
         debug: false,
         botCellsEaten: 0,
@@ -256,6 +328,7 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
         tokens: net.maxInputRate,
         refill: performance.now(),
       }
+      if (grant?.host) this.hostId = client.sessionId
       this.seats.set(client.sessionId, s)
       this.protect(s)
       this.spawnCue(s.player)
@@ -270,7 +343,7 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
           .map((s) => ({
             id: s.player.id,
             name: s.name,
-            mass: Math.round(groupCenter(s.player).mass * 100) / 100,
+            mass: rankingMass(groupCenter(s.player).mass),
           }))
           .concat(this.bots.rankings())
           .sort((a, b) => b.mass - a.mass || a.id - b.id),
@@ -312,6 +385,10 @@ export function arenaRoom(options: ArenaRoomOptions): new () => Room {
       }
       this.arena.removePlayer(s.player.id)
       this.seats.delete(client.sessionId)
+      if (this.hostId === client.sessionId) {
+        this.hostId = this.seats.keys().next().value
+        for (const peer of this.seats.values()) if (peer.ready) this.sendRoomInfo(peer)
+      }
       this.publishStandings()
     }
   }

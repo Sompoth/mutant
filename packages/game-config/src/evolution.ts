@@ -4,8 +4,8 @@ export const evolutionConfig = Object.freeze({
   dashStepRadiusFraction: 0.5,
 })
 
-export type Species = 'predator' | 'titan' | 'phantom'
-export type AbilityEffect = 'dash' | 'shield' | 'phase'
+export type Species = 'predator' | 'titan' | 'spiky' | 'phantom'
+export type AbilityEffect = 'dash' | 'shield' | 'spikes' | 'phase'
 interface SpeciesRules {
   name: string
   unlockMass: number
@@ -19,6 +19,7 @@ interface SpeciesRules {
     name: string
     effect: AbilityEffect
     target: 'aim' | 'self'
+    charges: number
     cost: number
     duration: number
     cooldown: number
@@ -32,7 +33,7 @@ export const speciesRules = {
   predator: {
     name: 'Predator',
     unlockMass: 150,
-    description: 'Move faster. Split farther.',
+    description: 'Surge forward along your aim.',
     speed: 1.08,
     splitImpulse: 1.15,
     mergeTime: 1,
@@ -42,7 +43,8 @@ export const speciesRules = {
       name: 'Rapid Dash',
       effect: 'dash',
       target: 'aim',
-      cost: 6,
+      cost: 12,
+      charges: 3,
       duration: 0.4,
       cooldown: 12,
       windup: 0.1,
@@ -54,7 +56,7 @@ export const speciesRules = {
   titan: {
     name: 'Titan',
     unlockMass: 300,
-    description: 'Armored. Shield blocks absorption.',
+    description: 'Block cell absorption in both directions.',
     speed: 0.92,
     splitImpulse: 1,
     mergeTime: 1,
@@ -64,9 +66,33 @@ export const speciesRules = {
       name: 'Energy Shield',
       effect: 'shield',
       target: 'self',
-      cost: 0,
+      cost: 20,
+      charges: 2,
       duration: 2.5,
       cooldown: 20,
+      windup: 0,
+      cancelsOnAggression: false,
+      blocksDueling: true,
+      intangible: false,
+    },
+  },
+  spiky: {
+    name: 'Spiky',
+    unlockMass: 400,
+    description: 'Split a rival on contact, once per rival per cast.',
+    speed: 1,
+    splitImpulse: 1,
+    mergeTime: 1,
+    excessDecay: 1,
+    defenderRatio: 1,
+    ability: {
+      name: 'Spiky Carapace',
+      effect: 'spikes',
+      target: 'self',
+      cost: 28,
+      charges: 2,
+      duration: 3,
+      cooldown: 18,
       windup: 0,
       cancelsOnAggression: false,
       blocksDueling: true,
@@ -76,17 +102,18 @@ export const speciesRules = {
   phantom: {
     name: 'Phantom',
     unlockMass: 500,
-    description: 'Merge sooner. Attacks break stealth.',
+    description: 'Hide and pass through rivals. Split or eject to reveal.',
     speed: 1.05,
     splitImpulse: 1,
     mergeTime: 0.75,
     excessDecay: 1,
     defenderRatio: 1,
     ability: {
-      name: 'Phase Shift',
+      name: 'Stealth',
       effect: 'phase',
       target: 'self',
-      cost: 0,
+      cost: 36,
+      charges: 1,
       duration: 3,
       cooldown: 18,
       windup: 0,

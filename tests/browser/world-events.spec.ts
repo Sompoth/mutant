@@ -28,7 +28,7 @@ for (const kind of ['golden-rain', 'black-hole'] as const) {
       let observer: ArenaPeer | undefined
       try {
         await page.goto(origin)
-        await page.getByRole('button', { name: 'Play online' }).click()
+        await page.getByRole('button', { name: 'Quick Play' }).click()
         await expect(
           page.locator('canvas[aria-label="Playable online specimen arena"]'),
         ).toBeVisible()
@@ -84,8 +84,8 @@ for (const kind of ['golden-rain', 'black-hole'] as const) {
           c.y = center.y
           a.index.update(c)
           a.setPlayerMass(owner.id, 510)
-          await page.getByRole('button', { name: 'Evolve into Phantom' }).click()
-          await page.getByRole('button', { name: 'Use Phase Shift' }).click()
+          await page.getByRole('button', { name: 'Buy Stealth' }).click()
+          await page.getByRole('button', { name: 'Use Stealth' }).click()
           await expect
             .poll(() => guest.frame?.distortion && !guest.bodies.has(c.id), {
               intervals: [40, 80, 100],

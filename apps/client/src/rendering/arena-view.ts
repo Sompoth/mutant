@@ -197,7 +197,13 @@ export async function mountArena(
         const player = e.kind === 'cell' ? arena.players.get(e.owner) : undefined
         if (!own && isPhased(player, arena.tick)) continue
         const kind =
-          e.kind === 'hazard' ? 'phage' : (player?.species ?? (own ? 'protoform' : 'vesicle'))
+          e.kind === 'hazard'
+            ? 'phage'
+            : player?.species && player.abilityUntil > arena.tick
+              ? player.species
+              : own
+                ? 'protoform'
+                : 'vesicle'
         let view = views.get(e.id)
         if (view && view.kind !== kind) {
           dropView(e.id, view)
@@ -249,7 +255,17 @@ export async function mountArena(
         }
         const effect = activeAbility(player, arena.tick)?.effect
         view.body.node.alpha = effect === 'phase' ? 0.32 : kind === 'phantom' ? 0.82 : 1
-        if (effect === 'shield') {
+        if (effect === 'spikes') {
+          for (let i = 0; i < 14; i++) {
+            const a = (i * 2 * Math.PI) / 14,
+              r = e.radius
+            overlay
+              .moveTo(px + r * Math.cos(a - 0.1), py + r * Math.sin(a - 0.1))
+              .lineTo(px + (r + 8 / zoom) * Math.cos(a), py + (r + 8 / zoom) * Math.sin(a))
+              .lineTo(px + r * Math.cos(a + 0.1), py + r * Math.sin(a + 0.1))
+              .fill(0xffcc62)
+          }
+        } else if (effect === 'shield') {
           const r = e.radius + 6 / zoom
           overlay
             .regularPoly(px, py, r, 8, Math.PI / 8)

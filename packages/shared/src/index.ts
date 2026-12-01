@@ -1,4 +1,5 @@
 export * from './multiplayer.js'
+export * from './lobby.js'
 export const HEALTH_PATH = '/health'
 export const PROTOCOL_VERSION = 1
 export const SERVER_SERVICE = 'mutant-io-server'

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { LocalSession } from '../game/local-session'
+import { RoomTools } from './RoomTools'
+import { signalLabels } from '@mutant-io/shared'
+import { LocalSession, trainingSteps } from '../game/local-session'
 import type { GameSession } from '../game/session'
 import { attachArenaInput } from '../input/arena-input'
 import { speciesRules } from '@mutant-io/game-config'
@@ -18,23 +20,34 @@ export function Sandbox({
   audio,
   supplied,
   retry,
+  tutorial = false,
 }: {
   onExit: () => void
   settings: PresentationSettings
   audio: ArenaAudio
   supplied?: GameSession
-  retry?: () => void
+  retry?: (() => void) | undefined
+  tutorial?: boolean
 }) {
-  const [session] = useState(() => supplied ?? new LocalSession())
+  const [session] = useState(() => supplied ?? new LocalSession(tutorial))
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const [switching, setSwitching] = useState(false)
+  const prefs = useSyncExternalStore(settings.subscribe, settings.get)
+  useEffect(() => {
+    session.setMode(prefs.controls)
+  }, [session, prefs.controls])
+  const training = tutorial && session instanceof LocalSession ? session.tutorialStep : null
+  const [dismissed, setDismissed] = useState(false)
+  const shopVisible =
+    (switching || (state.evolutionAvailable && !dismissed)) && (training === null || training === 4)
   const online = state.network
   const live = !online || online.state === 'live'
   const surface = useRef<HTMLDivElement>(null)
   const respawnButton = useRef<HTMLButtonElement>(null)
   const [engine, setEngine] = useState<'loading' | 'ready' | 'failed'>('loading')
   useEffect(() => {
-    if (!state.alive) respawnButton.current?.focus({ preventScroll: true })
+    if (!state.alive && !document.activeElement?.closest('.sandbox-tools[open], dialog[open]'))
+      respawnButton.current?.focus({ preventScroll: true })
   }, [state.alive])
   useEffect(() => {
     const host = surface.current
@@ -77,7 +90,13 @@ export function Sandbox({
         <div className="field-title arena-title">
           <div className="eyebrow">
             <span className="live-indicator" />
-            {online ? 'Public arena' : 'Local sandbox'}
+            {online
+              ? online.privateRoom
+                ? 'Private arena'
+                : 'Public arena'
+              : tutorial
+                ? 'Training basin'
+                : 'Local sandbox'}
           </div>
           <h1>{state.region}</h1>
           <dl className="arena-vitals" aria-label="Player statistics">
@@ -112,21 +131,34 @@ export function Sandbox({
             {state.shieldSeconds > 0
               ? 'Spawn shield · ' + state.shieldSeconds + 's'
               : state.alive
-                ? (state.species ? speciesRules[state.species].name : 'Protoform') +
+                ? (state.species && state.abilityActive > 0
+                    ? speciesRules[state.species].name
+                    : 'Protoform') +
                   ' · ' +
                   (state.cells > 1 ? 'Divided' : 'Single cell')
                 : 'Life ended'}
           </p>
-          {live && state.alive && state.species && (
+          {live && state.alive && (state.species || (dismissed && state.evolutionAvailable)) && (
             <button
               className="switch-ability hud-panel"
               aria-expanded={switching}
               onClick={() => setSwitching(!switching)}
             >
-              Switch ability
+              Ability shop
             </button>
           )}
-          <EventBanner state={state} audio={audio} live={live} />
+          {training !== null && (
+            <aside className="training-card hud-panel" aria-live="polite">
+              <strong>
+                {training < 6 ? 'Tutorial · ' + (training + 1) + '/6' : 'Tutorial complete'}
+              </strong>
+              <p>{trainingSteps[training]}</p>
+              <button className="practice-entry" onClick={onExit}>
+                {training < 6 ? 'Skip tutorial' : 'Return to lobby'}
+              </button>
+            </aside>
+          )}
+          {!tutorial && <EventBanner state={state} audio={audio} live={live} />}
           {live && state.distortion && (
             <p role="status" className="distortion-cue">
               Nearby distortion
@@ -138,12 +170,22 @@ export function Sandbox({
             <button className="exit-field hud-panel" onClick={onExit}>
               {online ? 'Leave arena' : 'Exit sandbox'}
             </button>
-            {import.meta.env.DEV && session instanceof LocalSession && (
+            {import.meta.env.DEV && !tutorial && session instanceof LocalSession && (
               <SandboxTools session={session} />
             )}
           </div>
-          <Leaderboard state={state} />
-          {import.meta.env.DEV && live && state.eventTools && <EventTools session={session} />}
+          {live && online && (
+            <RoomTools
+              network={online}
+              session={session}
+              muted={prefs.muteSignals}
+              mute={() => settings.set({ muteSignals: !prefs.muteSignals })}
+            />
+          )}
+          {!tutorial && <Leaderboard state={state} />}
+          {import.meta.env.DEV && !tutorial && live && state.eventTools && (
+            <EventTools session={session} />
+          )}
           {import.meta.env.DEV && live && online?.supportsBotDiagnostics && (
             <details
               className="bot-debug hud-panel"
@@ -165,6 +207,15 @@ export function Sandbox({
           )}
         </div>
         <Minimap state={state} />
+        {live && online && !prefs.muteSignals && (
+          <ul className="arena-signals" aria-live="polite">
+            {online.signals?.map((s) => (
+              <li key={s.owner}>
+                <strong>{s.name}</strong> · {signalLabels[s.signal]}
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="field-notification" role="status">
           {state.notice}
         </div>
@@ -183,13 +234,13 @@ export function Sandbox({
                   : 'Connection interrupted'}
             </h2>
             <p>{online.detail}</p>
-            {online.state === 'lost' && (
+            {online.state === 'lost' && retry && (
               <button className="enter-sandbox" onClick={retry}>
                 Join new arena
               </button>
             )}
             <button className="practice-entry" onClick={onExit}>
-              Return to field
+              Return to lobby
             </button>
           </div>
         )}
@@ -203,7 +254,7 @@ export function Sandbox({
                     aria-label="Steering mode"
                     value={state.mode}
                     onChange={(e) => {
-                      session.setMode(e.target.value === 'wasd' ? 'wasd' : 'pointer')
+                      settings.set({ controls: e.target.value === 'wasd' ? 'wasd' : 'pointer' })
                       surface.current?.focus()
                     }}
                   >
@@ -218,10 +269,13 @@ export function Sandbox({
                 </p>
               </div>
               <Joystick session={session} />
-              {(state.evolutionAvailable || (state.species && switching)) && (
+              {shopVisible && (
                 <EvolutionChoice
                   state={state}
-                  close={() => setSwitching(false)}
+                  close={() => {
+                    setSwitching(false)
+                    setDismissed(true)
+                  }}
                   choose={(id) => {
                     setSwitching(false)
                     session.evolve(id)
@@ -266,9 +320,21 @@ export function Sandbox({
                   {state.ejectCooldown > 0 ? (
                     <span className="action-timer">{state.ejectCooldown.toFixed(1)}s</span>
                   ) : (
-                    <kbd>{state.mode === 'wasd' ? 'E' : 'W'}</kbd>
+                    <kbd>{state.mode === 'wasd' ? 'F' : 'W'}</kbd>
                   )}
                 </button>
+                {state.species && (
+                  <button
+                    className="game-action hud-panel cycle-pack"
+                    aria-label="Cycle purchased ability"
+                    onClick={() => {
+                      session.cycleAbility()
+                      surface.current?.focus()
+                    }}
+                  >
+                    Cycle <kbd>E</kbd>
+                  </button>
+                )}
                 <AbilityControl
                   state={state}
                   activate={() => {
@@ -307,17 +373,37 @@ export function Sandbox({
                       : state.consumed}
                   </dd>
                 </div>
+                <div>
+                  <dt>Opponents consumed</dt>
+                  <dd>{state.defeated}</dd>
+                </div>
+                <div>
+                  <dt>Partial cell losses</dt>
+                  <dd>{state.partialLosses}</dd>
+                </div>
+                <div>
+                  <dt>Best rank</dt>
+                  <dd>{state.bestRank ? '#' + state.bestRank : '—'}</dd>
+                </div>
+                <div>
+                  <dt>Last evolution</dt>
+                  <dd>{state.lastSpecies ? speciesRules[state.lastSpecies].name : 'Protoform'}</dd>
+                </div>
               </dl>
               <button
                 className="enter-sandbox"
                 ref={respawnButton}
                 onClick={() => {
                   setSwitching(false)
+                  setDismissed(false)
                   session.respawn()
                   surface.current?.focus({ preventScroll: true })
                 }}
               >
-                Respawn
+                Play again
+              </button>
+              <button className="practice-entry" onClick={onExit}>
+                Return to lobby
               </button>
               {state.message.startsWith('No clear') && <p role="status">{state.message}</p>}
             </div>

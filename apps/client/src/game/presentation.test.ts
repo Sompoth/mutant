@@ -6,7 +6,9 @@ import { LocalSession } from './local-session'
 
 describe('client presentation', () => {
   it('accepts valid preferences and recovers from corrupt or old storage', () => {
+    const guest = { nickname: '', controls: 'pointer', contrast: false, muteSignals: false }
     expect(parsePreferences(null)).toEqual({
+      ...guest,
       quality: 'high',
       motion: 'system',
       music: 0,
@@ -14,10 +16,10 @@ describe('client presentation', () => {
     })
     expect(
       parsePreferences({ quality: 'broken', motion: 'full', music: Infinity, effects: 200 }),
-    ).toEqual({ quality: 'high', motion: 'full', music: 0, effects: 100 })
+    ).toEqual({ ...guest, quality: 'high', motion: 'full', music: 0, effects: 100 })
     expect(
       parsePreferences({ quality: 'low', motion: 'reduced', music: 34.6, effects: 0 }),
-    ).toEqual({ quality: 'low', motion: 'reduced', music: 35, effects: 0 })
+    ).toEqual({ ...guest, quality: 'low', motion: 'reduced', music: 35, effects: 0 })
   })
   it('ranks living owners by actual total mass and maps the region from world position', () => {
     const arena = new Arena(3, 0),
@@ -35,6 +37,15 @@ describe('client presentation', () => {
       'Violet Shelf',
       'Primordial Basin',
     ])
+  })
+  it('uses the same displayed precision and owner tie-break for current and lifetime rank', () => {
+    const arena = new Arena(4, 0)
+    const first = arena.addPlayer({ x: 400, y: 400 }, 40)
+    const second = arena.addPlayer({ x: 900, y: 900 }, 40.004)
+    arena.step()
+    expect(first.bestRank).toBe(1)
+    expect(second.bestRank).toBe(surveyArena(arena, second).rank)
+    expect(second.bestRank).toBe(2)
   })
   it('delivers local effects on committed ticks and stops delivery after unsubscribe', () => {
     const session = new LocalSession(),

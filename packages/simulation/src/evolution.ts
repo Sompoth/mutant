@@ -1,4 +1,10 @@
-import { arenaConfig, firstUnlockMass, speciesRules, type Species } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  firstUnlockMass,
+  speciesChoices,
+  speciesRules,
+  type Species,
+} from '@mutant-io/game-config'
 import type { Player } from './entities.js'
 
 export function canEvolve(player: Player, species?: Species) {
@@ -16,21 +22,41 @@ export function activeAbility(player: Player | undefined, tick: number) {
 export function isPhased(player: Player | undefined, tick: number) {
   return activeAbility(player, tick)?.intangible === true
 }
-export function absorptionRatio(defender: Player) {
-  return (
-    arenaConfig.consumeRatio * (defender.species ? speciesRules[defender.species].defenderRatio : 1)
-  )
+export function nextPurchased(player: Player) {
+  const start = player.species ? speciesChoices.indexOf(player.species) + 1 : 0
+  for (let n = 0; n < speciesChoices.length; n++) {
+    const id = speciesChoices[(start + n) % speciesChoices.length]!
+    if ((player.charges[id] ?? 0) > 0) return id
+  }
+  return undefined
 }
-export function abilityFailure(player: Player, tick: number, mass: number) {
+export function purchaseFailure(player: Player, id: Species, mass: number) {
+  if (!canEvolve(player, id)) return 'Requires ' + speciesRules[id].unlockMass + ' peak mass.'
+  if (player.charges[id] === 0) return 'Pack spent for this life.'
+  if (
+    player.charges[id] === undefined &&
+    mass - speciesRules[id].ability.cost < arenaConfig.metabolicFloor
+  )
+    return (
+      'Needs ' + (arenaConfig.metabolicFloor + speciesRules[id].ability.cost) + ' current mass.'
+    )
+  return undefined
+}
+export function activeForm(player: Player | undefined, tick: number) {
+  return player?.species && player.abilityUntil > tick ? speciesRules[player.species] : undefined
+}
+export function absorptionRatio(defender: Player, tick: number) {
+  return arenaConfig.consumeRatio * (activeForm(defender, tick)?.defenderRatio ?? 1)
+}
+export function abilityFailure(player: Player, tick: number) {
   if (!player.cells.size) return 'Respawn to use an ability.'
   if (!player.species)
     return canEvolve(player)
-      ? 'Choose a species first.'
+      ? 'Purchase an ability pack first.'
       : 'Evolution unlocks at ' + firstUnlockMass + ' mass.'
   const a = speciesRules[player.species].ability
   if (player.abilityUntil > tick) return a.name + ' is already active.'
   if (player.abilityReadyAt > tick) return a.name + ' is cooling down.'
-  if (a.cost && mass - a.cost < arenaConfig.metabolicFloor)
-    return 'Needs ' + (a.cost + arenaConfig.metabolicFloor) + ' mass'
+  if (!player.charges[player.species]) return 'No charges left this life.'
   return undefined
 }

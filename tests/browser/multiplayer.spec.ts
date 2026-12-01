@@ -36,7 +36,12 @@ test('two guests share food, movement, division, recombination, consumption, res
     async function enter(tab: Page, name: string) {
       await tab.goto(origin)
       await tab.getByLabel('Guest name').fill(name)
-      await tab.getByRole('button', { name: 'Play online' }).click()
+      if (tab === spectator) {
+        await tab.getByRole('button', { name: 'Public rooms' }).click()
+        const browser = tab.getByRole('dialog', { name: 'Public rooms' })
+        await expect(browser).toContainText('1/50 humans · 0 AI')
+        await browser.getByRole('button', { name: 'Join', exact: true }).click()
+      } else await tab.getByRole('button', { name: 'Quick Play' }).click()
       await expect(out(tab, 'Owned cells')).toHaveText('1', { timeout: 15000 })
       await expect
         .poll(async () => Number(await out(tab, 'Player mass').textContent()))
@@ -90,7 +95,10 @@ test('two guests share food, movement, division, recombination, consumption, res
       .toBeLessThan(2)
     expect(aster!.cellsEaten).toBe(1)
     await expect(neighbour).toHaveCount(0)
-    await death.getByRole('button', { name: 'Respawn' }).click()
+    await expect(death).toContainText('Best rank')
+    await expect(death).toContainText('Opponents consumed')
+    await expect(death.getByRole('button', { name: 'Play again' })).toBeFocused()
+    await death.getByRole('button', { name: 'Play again' }).click()
     await expect(death).toHaveCount(0)
     await expect(out(spectator, 'Owned cells')).toHaveText('1')
     const rebirth = groupCenter(lumen!)
