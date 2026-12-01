@@ -1,4 +1,5 @@
 import os from 'node:os'
+import { installBrowserProbe } from './browser-probe.js'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
 import { preview, type PreviewServer } from 'vite'
 import { requestedWorldEvent } from './event-option.js'
@@ -18,11 +19,23 @@ async function measure(page: Page) {
       : 'Canvas or masked renderer'
     const frames = Number(output.dataset.frames),
       elapsed = Number(output.dataset.elapsedMs)
+    const probe = window.arenaProbe
+    if (probe) canvas.setAttribute('data-profile', '')
+    const draws = probe?.draws ?? 0,
+      commits = probe?.commits ?? 0,
+      sockets = probe?.socketMs.length ?? 0,
+      gpuSamples = probe?.gpuDrawMs.length ?? 0
     const intervals: number[] = []
+    let maxParticles = 0,
+      maxDrawn = 0,
+      maxPool = 0
     const start = await new Promise<number>((resolve) => requestAnimationFrame(resolve))
     let previous = start
-    while (previous - start < 4000) {
+    while (previous - start < (probe ? 4000 : 8000)) {
       const now = await new Promise<number>((resolve) => requestAnimationFrame(resolve))
+      maxParticles = Math.max(maxParticles, probe?.scene?.particles ?? 0)
+      maxDrawn = Math.max(maxDrawn, probe?.scene?.drawn ?? 0)
+      maxPool = Math.max(maxPool, probe?.scene?.pool ?? 0)
       intervals.push(now - previous)
       previous = now
     }
@@ -33,7 +46,9 @@ async function measure(page: Page) {
     if (frameCount <= 0 || measuredMs <= 0) throw new Error('Renderer stopped during measurement')
     const rafDuration = intervals.reduce((a, b) => a + b, 0)
     intervals.sort((a, b) => a - b)
-    return {
+    const p95 = (list: number[]) =>
+      list.length ? +list.sort((a, b) => a - b)[Math.floor(list.length * 0.95)]!.toFixed(3) : null
+    const timing = {
       gpu,
       frames: frameCount,
       measuredMs: Math.round(measuredMs),
@@ -41,9 +56,62 @@ async function measure(page: Page) {
       browserFps: +((intervals.length * 1000) / rafDuration).toFixed(1),
       p95FrameMs: +intervals[Math.floor(intervals.length * 0.95)]!.toFixed(1),
     }
+    if (!probe) return timing
+    return {
+      ...timing,
+      drawsPerFrame: +((probe.draws - draws) / frameCount).toFixed(1),
+      textureBaseMiB: +(probe.textureBytes / 2 ** 20).toFixed(2),
+      shaderCalls: probe.shaderCalls,
+      shaderDispatchMs: +probe.shaderMs.toFixed(2),
+      gpuDrawSamples: probe.gpuDrawMs.length - gpuSamples,
+      gpuDrawP95Ms: p95(probe.gpuDrawMs.slice(gpuSamples)),
+      reactCommits: probe.commits - commits,
+      socketMessages: probe.socketMs.length - sockets,
+      decodeAndDispatchP95Ms: p95(probe.socketMs.slice(sockets)),
+      replicaOrWorldEntities: probe.scene?.entities,
+      maxDrawn,
+      maxParticles,
+      maxPool,
+    }
   })
 }
 
+async function startTrace(page: Page) {
+  const cdp = await page.context().newCDPSession(page)
+  const collections: number[] = []
+  cdp.on('Tracing.dataCollected', (data) => {
+    for (const e of data.value)
+      if (e.name === 'MinorGC' || e.name === 'MajorGC') collections.push(Number(e.dur ?? 0) / 1000)
+  })
+  await cdp.send('HeapProfiler.startSampling', {
+    samplingInterval: 32768,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  })
+  await cdp.send('Tracing.start', {
+    categories: 'v8,devtools.timeline',
+    transferMode: 'ReportEvents',
+  })
+  return async () => {
+    const traceEnd = new Promise<void>((resolve) =>
+      cdp.once('Tracing.tracingComplete', () => resolve()),
+    )
+    await cdp.send('Tracing.end')
+    await traceEnd
+    const heap = await cdp.send('Runtime.getHeapUsage')
+    const sampled = await cdp.send('HeapProfiler.stopSampling')
+    const allocMiB = sampled.profile.samples.reduce((n, s) => n + s.size, 0) / 2 ** 20
+    await cdp.detach()
+    return {
+      heapMiB: +(heap.usedSize / 2 ** 20).toFixed(1),
+      sampledAllocatedMiB: +allocMiB.toFixed(2),
+      gcCount: collections.length,
+      gcMs: +collections.reduce((a, b) => a + b, 0).toFixed(1),
+    }
+  }
+}
+
+const timingOnly = process.argv.includes('--timing-only')
 const event = requestedWorldEvent(process.argv)
 let liveWorld: Arena | undefined
 const game = createGameServer({
@@ -112,6 +180,12 @@ try {
     })
     try {
       page.setDefaultTimeout(15_000)
+      // tsx annotates locally named functions. Playwright executes these callbacks in a fresh realm.
+      await page.addInitScript({
+        content:
+          'globalThis.__name = (value) => value;' +
+          (timingOnly ? '' : '(' + installBrowserProbe.toString() + ')();'),
+      })
       await page.goto(origin)
       await expect(page.getByText('Server online', { exact: true })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Diagnostics', exact: true })).toHaveCount(0)
@@ -133,7 +207,9 @@ try {
         while (arena.tick < warm) arena.step()
         await expect(page.getByLabel('World event', { exact: true })).toContainText('Active')
       }
+      const finishTrace = timingOnly ? undefined : await startTrace(page)
       await page.keyboard.down('ArrowRight')
+      await page.keyboard.press('3')
       const result = await Promise.race([
         measure(page),
         new Promise<never>((_, reject) => {
@@ -141,9 +217,19 @@ try {
         }),
       ])
       await page.keyboard.up('ArrowRight')
+      const trace = await finishTrace?.()
       if ((await page.pageErrors()).length)
         throw new Error('Uncaught browser error during profiling')
-      console.log(JSON.stringify({ width, height, dpr, ...result }))
+      console.log(
+        JSON.stringify({
+          width,
+          height,
+          dpr,
+          ...result,
+          timingOnly,
+          ...trace,
+        }),
+      )
       if (event) await page.getByRole('button', { name: 'Leave arena' }).click()
     } finally {
       await page.close()

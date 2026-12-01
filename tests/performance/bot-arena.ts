@@ -24,6 +24,20 @@ const inputs = new Map<number, PlayerInput>(),
   activity: Record<string, number> = {},
   events: Record<string, number> = {}
 const evolutionAges: number[] = []
+const exposure: Record<string, number> = {},
+  defeats: Record<string, number> = {},
+  selected: Record<string, number> = {}
+const toolCasts: Record<string, number> = {},
+  splitWindow = new Map<number, number>()
+const lastSplit = new Map<number, number>()
+const mergeWait: number[] = [],
+  growth: number[] = [],
+  shares: number[] = []
+const eventOwners = new Set<string>()
+let splitStarts = 0,
+  successfulSplits = 0,
+  protectedDeaths = 0,
+  guardedBotSeconds = 0
 const equippedLife = new Map<number, number>()
 let formSwitches = 0
 const castsBySpecies: Record<string, number> = {}
@@ -49,9 +63,42 @@ for (let i = 0; i < seconds * simulationConfig.ticksPerSecond; i++) {
   const count = population.decisionsThisTick
   decisions += count
   maxDecisions = Math.max(maxDecisions, count)
-  for (const event of world.events) {
+  for (const [index, event] of world.events.entries()) {
     events[event.kind] = (events[event.kind] ?? 0) + 1
+    const owner = world.players.get(event.owner)!
+    if (event.kind === 'split') {
+      // One command may divide several cells. Count it once per owner/tick.
+      if (splitWindow.get(owner.id) !== world.tick) splitStarts++
+      splitWindow.set(owner.id, world.tick)
+      lastSplit.set(owner.id, world.tick)
+    }
+    if (event.kind === 'merge') {
+      const child = world.entities.get(event.cellId)
+      if (child?.kind === 'cell' && lastSplit.has(owner.id))
+        mergeWait.push((world.tick - lastSplit.get(owner.id)!) / simulationConfig.ticksPerSecond)
+      lastSplit.delete(owner.id)
+    }
+    if (event.kind === 'consume' && event.victimOwner !== undefined) {
+      const last = splitWindow.get(owner.id)
+      if (last !== undefined && world.tick - last <= simulationConfig.ticksPerSecond * 2) {
+        successfulSplits++
+        splitWindow.delete(owner.id)
+      }
+      const next = world.events[index + 1]
+      if (next?.kind === 'death' && next.cellId === event.sourceId) {
+        const species = owner.species ?? 'protoform'
+        defeats[species] = (defeats[species] ?? 0) + 1
+      }
+    }
+    if (event.kind === 'death') {
+      splitWindow.delete(owner.id)
+      lastSplit.delete(owner.id)
+      if (owner.protectedUntil > world.tick) protectedDeaths++
+    }
+    if (event.tool) toolCasts[event.tool] = (toolCasts[event.tool] ?? 0) + 1
     if (event.kind === 'evolve') {
+      const form = event.species!
+      selected[form] = (selected[form] ?? 0) + 1
       const bornAt = world.players.get(event.owner)!.bornAt
       if (equippedLife.get(event.owner) === bornAt) formSwitches++
       else {
@@ -67,18 +114,35 @@ for (let i = 0; i < seconds * simulationConfig.ticksPerSecond; i++) {
       )
   }
   if (world.tick % simulationConfig.ticksPerSecond === 0) {
-    let cells = 0
+    let cells = 0,
+      totalMass = 0,
+      largestMass = 0
     for (const { player, brain } of population.members.values()) {
       peakMass = Math.max(peakMass, player.peakMass)
       if (!player.cells.size) continue
       cells += player.cells.size
       activity[brain.decision.activity] = (activity[brain.decision.activity] ?? 0) + 1
-      const center = groupCenter(player)
+      const center = groupCenter(player),
+        species = player.species ?? 'protoform'
+      exposure[species] = (exposure[species] ?? 0) + 1
+      totalMass += center.mass
+      largestMass = Math.max(largestMass, center.mass)
+      if (player.protectedUntil > world.tick) guardedBotSeconds++
+      const age = world.tick - player.bornAt
+      if (age >= 30 * simulationConfig.ticksPerSecond && age < 31 * simulationConfig.ticksPerSecond)
+        growth.push(
+          ((center.mass - arenaConfig.startMass) / (age / simulationConfig.ticksPerSecond)) * 60,
+        )
+      const report = world.worldEvents.report(player.id)
+      if (report && (report.goldCollected || report.exposureTicks))
+        eventOwners.add(world.worldEvents.state.id + '/' + player.id)
       digest.update(
         [world.tick, player.id, center.x, center.y, center.mass, player.cells.size].join(',') +
           '\n',
       )
     }
+    if (totalMass > 0 && population.members.size === population.target)
+      shares.push(largestMass / totalMass)
     peakCells = Math.max(peakCells, cells)
     if (population.members.size === population.target) {
       minLiving = Math.min(minLiving, population.living)
@@ -90,6 +154,7 @@ const wallSeconds = (performance.now() - start) / 1000
 timings.sort((a, b) => a - b)
 lives.sort((a, b) => a - b)
 evolutionAges.sort((a, b) => a - b)
+for (const series of [growth, mergeWait, shares]) series.sort((a, b) => a - b)
 const endMass = [...world.entities.values()].reduce((n, e) => n + e.mass, 0)
 const { spawned, adjusted, decayed, expired, departed, abilitySpent } = world.massFlow
 const error = endMass - (spawned + adjusted - decayed - expired - departed - abilitySpent)
@@ -113,6 +178,22 @@ console.log(
       events,
       castsBySpecies,
       formSwitches,
+      evolvedLives: evolutionAges.length,
+      speciesSelections: selected,
+      speciesBotSeconds: exposure,
+      defeatsByEquippedSpecies: defeats,
+      toolCasts,
+      splitStarts,
+      successfulSplits,
+      mergeSamples: mergeWait.length,
+      medianSplitToMergeSeconds: round(percentile(mergeWait, 0.5)),
+      growthSamples: growth.length,
+      medianNetMassPerMinuteAt30s: round(percentile(growth, 0.5)),
+      protectedDeaths,
+      guardedBotSeconds,
+      participatingEventOwners: eventOwners.size,
+      medianLeaderMassShare: round(percentile(shares, 0.5)),
+      p95LeaderMassShare: round(percentile(shares, 0.95)),
       medianEvolutionSeconds: evolutionAges.length ? round(percentile(evolutionAges, 0.5)) : null,
       completedLives: lives.length,
       medianCompletedLifeSeconds: round(percentile(lives, 0.5)),

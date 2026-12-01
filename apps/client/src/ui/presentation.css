@@ -1385,3 +1385,119 @@
     padding: 9px;
   }
 }
+.counter-tools {
+  position: absolute;
+  z-index: 3;
+  pointer-events: auto;
+  display: flex;
+  gap: 4px;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.counter-tool {
+  --tool-ink: #94e5ff;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 9px;
+  color: #e5eff1;
+  border: 1px solid #49616d;
+  border-radius: 5px;
+  background: #101e2cde;
+}
+.counter-tool.dust {
+  --tool-ink: #e1b4ff;
+}
+.counter-tool.wave {
+  --tool-ink: #9cf4d2;
+}
+.counter-tool svg,
+.counter-tool kbd {
+  color: var(--tool-ink);
+}
+.counter-tool span {
+  font-size: 11px;
+}
+.counter-tool kbd {
+  font-size: 10px;
+  min-width: 1.4em;
+}
+.counter-tool:disabled {
+  color: #a8b5c2;
+  background: #17202bea;
+}
+.counter-tool:enabled:hover,
+.counter-tool:focus-visible {
+  border-color: var(--tool-ink);
+}
+.reveal-status {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #f3cfff;
+  background: #1a1027d9;
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+.arena-hud:has(.counter-tools) .merge-state {
+  bottom: calc(100% + 62px);
+}
+.arena-hud:has(.counter-tools) .field-notification {
+  bottom: 157px;
+}
+.tool-reference {
+  margin: 12px 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.tool-reference summary {
+  cursor: pointer;
+  color: #a7e8dd;
+}
+.tool-reference p {
+  max-width: 42ch;
+  margin: 6px 0;
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .counter-tools {
+    left: auto;
+    right: var(--field-right);
+    bottom: 110px;
+    transform: none;
+  }
+  .counter-tool {
+    grid-template-columns: 1fr auto;
+    gap: 2px;
+    min-height: 44px;
+    min-width: 48px;
+    padding: 3px 4px;
+  }
+  .counter-tool span {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    font-size: 9px;
+  }
+  .counter-tool svg {
+    justify-self: center;
+  }
+  .arena-hud:has(.counter-tools) .radar {
+    bottom: 164px;
+  }
+  .arena-hud:has(.counter-tools) .merge-state {
+    bottom: calc(100% + 3px);
+    left: 0;
+    right: auto;
+    margin: 0;
+  }
+  .arena-hud:has(.counter-tools) .field-notification {
+    bottom: 174px;
+    left: var(--field-right);
+    transform: none;
+    white-space: normal;
+    max-width: calc(100% - 120px);
+  }
+}

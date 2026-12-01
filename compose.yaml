@@ -26,6 +26,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://mutant:${DB_PASSWORD:-mutant_local}@db:5432/mutant
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       ARENA_REGION: ${ARENA_REGION:-}
       ROOM_CAPACITY: ${ROOM_CAPACITY:-50}

@@ -1,12 +1,13 @@
 import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
+  decodeArenaFrame,
+  type ArenaWireFrame,
   ARENA_ROOM,
   PRIVATE_ARENA,
   type ArenaSignal,
   type PrivateRoomInfo,
   type Signal,
-  type ArenaSnapshot,
   type RoomStandings,
   type BotObservation,
 } from '@mutant-io/shared'
@@ -119,8 +120,10 @@ export class OnlineSession extends GameSession {
       ].slice(-net.maxVisibleSignals)
       this.publish()
     })
-    room.onMessage('frame', (frame: ArenaSnapshot) => {
-      if (this.room !== room || frame.v !== ARENA_PROTOCOL || !this.replica.apply(frame)) return
+    room.onMessage('frame', (wire: ArenaWireFrame) => {
+      if (wire.v !== ARENA_PROTOCOL) return
+      const frame = decodeArenaFrame(wire)
+      if (this.room !== room || !this.replica.apply(frame)) return
       this.network!.signals = (this.network!.signals ?? []).filter(
         (s) =>
           s.until > frame.tick &&

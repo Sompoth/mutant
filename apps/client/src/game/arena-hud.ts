@@ -1,5 +1,5 @@
 import { arenaConfig, evolutionConfig } from '@mutant-io/game-config'
-import { groupCenter, rankingMass, isPhased, type Arena, type Player } from '@mutant-io/simulation'
+import { groupCenter, rankingMass, isHidden, type Arena, type Player } from '@mutant-io/simulation'
 
 export function usesLabel(charges: number) {
   return charges + (charges === 1 ? ' use' : ' uses')
@@ -16,7 +16,7 @@ export function surveyArena(arena: Arena, local: Player) {
   const entries = Array.from(arena.players.values())
     .filter((p) => {
       if (!p.cells.size) return false
-      if (p === local || !isPhased(p, arena.tick)) return true
+      if (p === local || !isHidden(p, arena.tick)) return true
       for (const c of p.cells)
         for (const own of local.cells)
           if (Math.hypot(c.x - own.x, c.y - own.y) <= evolutionConfig.distortionRadius)

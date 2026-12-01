@@ -1,0 +1,33 @@
+/** Surface-to-surface ranges in world units. Each tool has its own cooldown in seconds. */
+export const counterToolIds = ['disruptor', 'dust', 'wave'] as const
+export type CounterTool = (typeof counterToolIds)[number]
+export const counterTools = {
+  disruptor: {
+    name: 'Disruptor',
+    key: '1',
+    range: 620,
+    cooldown: 6,
+    beamRadius: 7,
+    description: 'Aim and fire. The first rival hit loses an active shield or spiky carapace.',
+  },
+  dust: {
+    name: 'Reveal Dust',
+    key: '2',
+    range: 290,
+    cooldown: 12,
+    revealSeconds: 1.5,
+    description: 'Expose nearby stealthed rivals to everyone for 1.5 seconds.',
+  },
+  wave: {
+    name: 'Repulse Wave',
+    key: '3',
+    range: 265,
+    cooldown: 9,
+    impulse: 680,
+    maxImpulse: 760,
+    description: 'Push nearby rival cells away. Closer cells travel farther.',
+  },
+} as const
+export function isCounterTool(value: unknown): value is CounterTool {
+  return counterToolIds.some((id) => id === value)
+}

@@ -8,7 +8,7 @@ import {
 import {
   groupCenter,
   rankingMass,
-  isPhased,
+  isHidden,
   ticksFor,
   type Arena,
   type Player,
@@ -62,7 +62,7 @@ export class BotPopulation {
     const rows: BotObservation[] = []
     for (const id of visible) {
       const bot = this.members.get(id)
-      if (bot && !isPhased(bot.player, this.arena.tick))
+      if (bot && !isHidden(bot.player, this.arena.tick))
         rows.push({
           id,
           personality: bot.brain.personality,

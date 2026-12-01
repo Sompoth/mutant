@@ -22,6 +22,10 @@ export function activeAbility(player: Player | undefined, tick: number) {
 export function isPhased(player: Player | undefined, tick: number) {
   return activeAbility(player, tick)?.intangible === true
 }
+/** Dust makes an active Phantom visible while its physical phase continues. */
+export function isHidden(player: Player | undefined, tick: number) {
+  return isPhased(player, tick) && (player?.revealedUntil ?? 0) <= tick
+}
 export function nextPurchased(player: Player) {
   const start = player.species ? speciesChoices.indexOf(player.species) + 1 : 0
   for (let n = 0; n < speciesChoices.length; n++) {

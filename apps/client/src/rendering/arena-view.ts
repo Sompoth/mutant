@@ -1,5 +1,5 @@
 import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
-import { activeAbility, isPhased } from '@mutant-io/simulation'
+import { activeAbility, isHidden } from '@mutant-io/simulation'
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
@@ -100,6 +100,7 @@ export async function mountArena(
     const kick = {
       evolve: 0.18,
       'ability-start': 0.09,
+      tool: 0.05,
       'ability-end': 0.025,
       split: 0.14,
       merge: 0.1,
@@ -200,7 +201,7 @@ export async function mountArena(
       } else {
         const own = e.kind === 'cell' && e.owner === session.world.player.id
         const player = e.kind === 'cell' ? arena.players.get(e.owner) : undefined
-        if (!own && isPhased(player, arena.tick)) continue
+        if (!own && isHidden(player, arena.tick)) continue
         const kind =
           e.kind === 'hazard'
             ? 'phage'
@@ -259,7 +260,9 @@ export async function mountArena(
           view.body.node.scale.set(1)
         }
         const effect = activeAbility(player, arena.tick)?.effect
-        view.body.node.alpha = effect === 'phase' ? 0.32 : kind === 'phantom' ? 0.82 : 1
+        const revealed = effect === 'phase' && (player?.revealedUntil ?? 0) > arena.tick
+        view.body.node.alpha = effect === 'phase' && !revealed ? 0.32 : 1
+        if (revealed) overlay.circle(px, py, e.radius + 5).stroke({ width: 2.5, color: 0xe2adff })
         const look = e.kind === 'cell' ? session.appearances.get(e.owner) : undefined
         if (look && e.kind === 'cell' && !effect) {
           const born = spawnTimes.get(e.owner)
@@ -340,5 +343,18 @@ export async function mountArena(
     if (trail) lastTrail = seconds
     for (let i = foodCount; i < foodSprites.length; i++) foodSprites[i]!.visible = false
     for (const [id, view] of views) if (view.frame !== frame) dropView(id, view)
+    if (app.canvas.hasAttribute('data-profile')) {
+      app.canvas.dispatchEvent(
+        new CustomEvent('arena-profile', {
+          bubbles: true,
+          detail: {
+            entities: arena.entities.size,
+            drawn: foodCount + views.size,
+            particles: fx.node.children.filter((p) => p.visible).length,
+            pool: fx.node.children.length,
+          },
+        }),
+      )
+    }
   })
 }

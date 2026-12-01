@@ -1,5 +1,6 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /workspace
+COPY patches/ ./patches/
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN npm install --global "$(node -p "require('./package.json').packageManager.split('+')[0]")" && pnpm fetch --frozen-lockfile
 COPY . .
@@ -7,6 +8,7 @@ RUN pnpm install --offline --frozen-lockfile && pnpm build
 
 FROM build AS server-bundle
 WORKDIR /bundle
+COPY patches/ ./patches/
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/server/package.json ./apps/server/
 COPY packages/shared/package.json ./packages/shared/

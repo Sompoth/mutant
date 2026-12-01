@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { ArenaAudio } from '../audio/arena-audio'
 import type { MotionMode, PresentationSettings, Quality } from '../game/preferences'
+import { counterToolIds, counterTools } from '@mutant-io/game-config'
 import { Icon } from './Icons'
 
 export function Settings({
@@ -100,6 +101,17 @@ export function Settings({
           />
         </label>
       </fieldset>
+      <details className="tool-reference">
+        <summary>Counter-tool controls</summary>
+        {counterToolIds.map((id) => (
+          <p key={id}>
+            <strong>
+              {counterTools[id].key} · {counterTools[id].name}
+            </strong>{' '}
+            {counterTools[id].description}
+          </p>
+        ))}
+      </details>
       <fieldset>
         <legend>Sound</legend>
         {(['music', 'effects'] as const).map((key) => (

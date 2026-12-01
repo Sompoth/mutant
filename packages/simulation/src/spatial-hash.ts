@@ -56,17 +56,24 @@ export class SpatialHash<T extends Disc> {
     })
     this.membership.delete(body.id)
   }
-  query(left: number, top: number, right: number, bottom: number): T[] {
-    const found = new Set<T>()
+  private scan(left: number, top: number, right: number, bottom: number, add: (body: T) => void) {
     this.visit(this.range(left, top, right, bottom), (key) => {
       const bucket = this.buckets.get(key)
       if (!bucket) return
       for (const body of bucket) {
         const r = body.radius
         if (body.x + r >= left && body.x - r <= right && body.y + r >= top && body.y - r <= bottom)
-          found.add(body)
+          add(body)
       }
     })
+  }
+  /** Network subscribers deduplicate directly into their interest map. Physics still visits sorted IDs. */
+  queryInto(found: Map<number, T>, left: number, top: number, right: number, bottom: number) {
+    this.scan(left, top, right, bottom, (body) => found.set(body.id, body))
+  }
+  query(left: number, top: number, right: number, bottom: number): T[] {
+    const found = new Set<T>()
+    this.scan(left, top, right, bottom, (body) => found.add(body))
     return [...found].sort((a, b) => a.id - b.id)
   }
 }

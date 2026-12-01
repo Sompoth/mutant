@@ -4,6 +4,7 @@ import {
   botDifficulties,
   worldEventConfig as eventTuning,
   botProfiles,
+  counterTools,
   speciesChoices,
   type Species,
   type BotDifficulty,
@@ -289,6 +290,34 @@ export class BotBrain {
         (player.species === 'predator' && choice.activity === 'hunt')
       )
         choice.input.ability = true
+    }
+    if (!choice.input.ability && !activeAbility(player, arena.tick)) {
+      const ready = (id: keyof typeof counterTools) => (player.toolReadyAt[id] ?? 0) <= arena.tick
+      const defended = rivals.find((cell) => {
+        const effect = activeAbility(arena.players.get(cell.owner), arena.tick)?.effect
+        return (
+          (effect === 'shield' || effect === 'spikes') &&
+          distance(lead, cell) <= lead.radius + cell.radius + counterTools.disruptor.range
+        )
+      })
+      if (
+        threat &&
+        ready('wave') &&
+        distance(lead, threat) <= lead.radius + threat.radius + counterTools.wave.range
+      ) {
+        choice.input.tool = 'wave'
+      } else if (defended && !threat && ready('disruptor')) {
+        choice.input.steering = { mode: 'target', x: defended.x, y: defended.y }
+        choice.input.tool = 'disruptor'
+      } else if (
+        this.decision.activity === 'hunt' &&
+        this.decision.targetId !== undefined &&
+        !rivals.some((cell) => cell.id === this.decision.targetId) &&
+        ready('dust')
+      ) {
+        // A lost observation prompts a blind sweep. The brain receives no hidden position.
+        choice.input.tool = 'dust'
+      }
     }
     this.decision = choice
     this.memoryUntil = arena.tick + ticksFor(tuning.targetMemorySeconds)

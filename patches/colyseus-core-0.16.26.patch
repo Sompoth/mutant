@@ -1,0 +1,16 @@
+diff --git a/build/utils/Utils.js b/build/utils/Utils.js
+--- a/build/utils/Utils.js
++++ b/build/utils/Utils.js
+@@ -48,3 +48,3 @@
+ function generateId(length = 9) {
+-  return (0, import_nanoid.default)(length);
++  return (0, import_nanoid.nanoid)(length);
+ }
+diff --git a/build/utils/Utils.mjs b/build/utils/Utils.mjs
+--- a/build/utils/Utils.mjs
++++ b/build/utils/Utils.mjs
+@@ -1,3 +1,3 @@
+ // packages/core/src/utils/Utils.ts
+-import nanoid from "nanoid";
++import { nanoid } from "nanoid";
+ import { EventEmitter } from "events";

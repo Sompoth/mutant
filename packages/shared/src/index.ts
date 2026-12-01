@@ -1,4 +1,5 @@
 export * from './multiplayer.js'
+export * from './frame-codec.js'
 export * from './lobby.js'
 export * from './progression.js'
 export const HEALTH_PATH = '/health'

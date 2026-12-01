@@ -4,6 +4,7 @@ import {
   worldEventRules,
   speciesRules,
   isSpecies,
+  type CounterTool,
 } from '@mutant-io/game-config'
 import {
   confine,
@@ -34,6 +35,7 @@ import {
   absorptionRatio,
   abilityFailure,
 } from './evolution.js'
+import { castCounterTool } from './counter-tools.js'
 import { WorldEvents } from './world-events.js'
 import { SpatialHash } from './spatial-hash.js'
 import type { ArenaEvent, ArenaEventKind } from './events.js'
@@ -322,6 +324,7 @@ export class Arena {
     if (!player.abilityUntil) return
     this.spikeContacts.delete(player.id)
     player.abilityUntil = 0
+    player.revealedUntil = 0
     const first = player.cells.values().next().value
     if (first) this.record('ability-end', first)
   }
@@ -670,12 +673,14 @@ export class Arena {
     this.tick++
     this.worldEvents.advance(this)
     const actors: Cell[] = []
+    const casts: { player: Player; tool: CounterTool }[] = []
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
       const input = inputs?.get(player.id) ?? idleInput
       const center = groupCenter(player)
       updateAim(player, input.steering, center)
       this.evolutionInput(player, input, center.mass)
+      if (input.tool) casts.push({ player, tool: input.tool })
       if (input.split || input.eject) player.protectedUntil = 0
       if (input.split) this.split(player)
       if (input.eject) this.eject(player)
@@ -698,6 +703,8 @@ export class Arena {
       this.siblings(player)
       actors.push(...player.cells)
     }
+    for (const cast of casts.sort((a, b) => a.player.id - b.player.id))
+      castCounterTool(this, cast.player, cast.tool)
     this.worldEvents.moveFood(this)
     this.moveHazards()
     this.movePellets()

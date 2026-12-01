@@ -24,7 +24,7 @@ PostgreSQL runs locally in Docker. The server applies migrations and seeds the c
 
 ## Play online
 
-Enter a guest name and choose **Quick Play**. **Public rooms** shows available arenas, human seats and living AI. Choose **Create private room** to host friends, then open **Room & invite** and copy the link. A friend opens the link, enters their guest name and supplies the room password if one was set. For a LAN playtest, set `CLIENT_HOST=0.0.0.0` in the root `.env`, restart the development servers and open the lobby using the host computer’s LAN address before copying an invitation. Hosted invitations use the current site address. **How to play** starts the skippable training basin. The bottom bar shows the room ID, connected humans and living AI separately. Public arenas aim for 40 participants. AI opponents forage, hunt, flee and engage each other and guests. Their names start with **AI ·** on the field, minimap and leaderboard. In development, open **AI diagnostics** to see what nearby opponents are doing. New arrivals receive a three-second shield. Splitting or ejecting ends it early.
+Enter a guest name and choose **Quick Play**. **Public rooms** shows available arenas, human seats and living AI. Choose **Create private room** to host friends, then open **Room & invite** and copy the link. A friend opens the link, enters their guest name and supplies the room password if one was set. For a LAN playtest, set `CLIENT_HOST=0.0.0.0` in the root `.env`, restart the development servers and open the lobby using the host computer’s LAN address before copying an invitation. Hosted invitations use the current site address. **How to play** starts the skippable training basin. The bottom bar shows the room ID, connected humans and living AI separately. Public arenas aim for 40 participants. AI opponents forage, hunt, flee and engage each other and guests. Their names start with **AI ·** on the field, minimap and leaderboard. In development, open **AI diagnostics** to see what nearby opponents are doing. New arrivals receive a three-second shield. Splitting, ejecting, activating an ability or firing a counter-tool ends it early.
 
 A dropped connection leaves your cells in play and vulnerable. Keep the tab open to reconnect within the default 12-second window. **Play again** starts a new life at a random clear location at least 2,400 world units from where your last cell died. After a server restart or expired reservation, **Join new arena** starts fresh. The room capacity, snapshot rate, spawn shield and reconnection window are configurable in the root environment. Set `ROOM_POPULATION_TARGET` to a total participant target or to `0` for human-only rooms. `BOT_DIFFICULTY` accepts `easy`, `normal` or `hard`. [Room protocol](docs/stage-3.md) · [Opponent behavior and measurements](docs/stage-4.md)
 
@@ -41,7 +41,19 @@ Peak mass unlocks each pack for purchase. The shop debits current mass once and 
 | Spiky Carapace |       400 |            28 |    2 |         3 s |     18 s |
 | Stealth        |       500 |            36 |    1 |         3 s |     18 s |
 
-Spiky splits one eligible cell per rival on contact during a cast. Shielded and phased rivals are protected. Stealth breaks early when you split or eject. [Room rules, controls and verification](docs/stage-7.md)
+Spiky splits one eligible cell per rival on contact during a cast. Shielded and phased rivals are protected. Stealth breaks early when you split, eject or use a counter-tool. [Room rules, controls and verification](docs/stage-7.md)
+
+## Counter-tools
+
+Every living player has all three tools from spawn. Aim with your usual steering, then press a number or tap the matching HUD button. Each tool has its own cooldown. Open **Settings → Counter-tool controls** for the descriptions during play.
+
+| Shortcut | Tool         | Effect                                                                                                                                                                        | Ready again |
+| -------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| **1**    | Disruptor    | Fires an aimed trace up to 620 units past your largest cell. The first physical rival blocks the shot. Hitting an active Energy Shield or Spiky Carapace ends it immediately. | 6 s         |
+| **2**    | Reveal Dust  | A pulse exposes nearby phased opponents to everyone for up to 1.5 s. Revealed Phantoms stay intangible. Range 290 units.                                                      | 12 s        |
+| **3**    | Repulse Wave | Pushes rival cells outward within 265 units. The impulse is stronger near the caster.                                                                                         | 9 s         |
+
+Pulse range is measured between cell edges. Spawn protection resists all three tools. Equipment, remaining charges and the original ability cooldown survive disruption. [Balance observations](BALANCE_LOG.md)
 
 ## World events
 
@@ -93,6 +105,9 @@ During play, rank compares the total mass of living players and practice dummies
 | `pnpm profile:events`                   | Run 120 event cycles with cleanup assertions and post-GC heap sampling.                                                     |
 | `pnpm profile:bots`                     | Run 15 simulated minutes with 40 AI and a repeatable seed. Reports survival, consumption, entity counts and tick times.     |
 | `pnpm load:arena`                       | Measure 10, 25 and 50 WebSocket guests with the regular AI population policy.                                               |
+| `pnpm profile:network`                  | Exercise the real SDK and predicted replica at four simulated round-trip latencies with jitter and reconnects.              |
+| `pnpm profile:interest`                 | Measure subscriber frame construction and compare encoded cell bytes.                                                       |
+| `pnpm soak:arena`                       | Run a five-minute, 25-guest room with reconnect, replacement and post-GC checkpoints.                                       |
 | `pnpm lint`                             | Run ESLint, including React Hooks rules.                                                                                    |
 | `pnpm typecheck`                        | Check application code, packages, tests and runner configs under strict TypeScript.                                         |
 | `pnpm format` / `pnpm format:check`     | Apply or verify Prettier formatting.                                                                                        |

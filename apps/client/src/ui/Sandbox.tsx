@@ -293,6 +293,35 @@ export function Sandbox({
                   }}
                 />
               )}
+              <div className="counter-tools" role="group" aria-label="Counter-tools">
+                {state.toolSlots.map((tool) => {
+                  const { id, remaining } = tool
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={'counter-tool ' + id}
+                      aria-label={tool.name}
+                      aria-keyshortcuts={tool.key}
+                      disabled={remaining > 0}
+                      title={tool.name + ' (' + tool.key + '). ' + tool.description}
+                      onClick={() => {
+                        session.useTool(id)
+                        surface.current?.focus({ preventScroll: true })
+                      }}
+                    >
+                      <Icon name={id} size={18} />
+                      <span>{tool.name}</span>
+                      <kbd>{remaining ? remaining + 's' : tool.key}</kbd>
+                    </button>
+                  )
+                })}
+              </div>
+              {state.revealed && (
+                <div className="reveal-status" role="status">
+                  Stealth revealed
+                </div>
+              )}
               <div className="arena-actions">
                 {state.cells > 1 && (
                   <span className="merge-state">

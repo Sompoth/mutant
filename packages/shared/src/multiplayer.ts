@@ -1,6 +1,7 @@
 import {
   arenaConfig,
   isSpecies,
+  isCounterTool,
   type Appearance,
   type Species,
   type BotDifficulty,
@@ -16,7 +17,7 @@ import type {
   Steering,
 } from '@mutant-io/simulation'
 
-export const ARENA_PROTOCOL = 5
+export const ARENA_PROTOCOL = 6
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -69,6 +70,7 @@ export interface ArenaSnapshot {
   forms: {
     id: number
     species: Species
+    revealedUntil: number
     abilityStartedAt: number
     abilityUntil: number
     abilityAim?: { x: number; y: number }
@@ -113,12 +115,13 @@ function steering(value: unknown): value is Steering {
 export function isInputFrame(value: unknown): value is InputFrame {
   return (
     record(value) &&
-    keys(value, ['v', 'seq', 'steering', 'split', 'eject', 'evolve', 'cycle', 'ability']) &&
+    keys(value, ['v', 'seq', 'steering', 'split', 'eject', 'evolve', 'cycle', 'ability', 'tool']) &&
     value.v === ARENA_PROTOCOL &&
     typeof value.seq === 'number' &&
     Number.isSafeInteger(value.seq) &&
     value.seq > 0 &&
     steering(value.steering) &&
+    (value.tool === undefined || isCounterTool(value.tool)) &&
     (value.cycle === undefined || typeof value.cycle === 'boolean') &&
     (value.evolve === undefined || isSpecies(value.evolve)) &&
     (value.ability === undefined || typeof value.ability === 'boolean') &&

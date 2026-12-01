@@ -2,12 +2,15 @@ import os from 'node:os'
 import { performance, monitorEventLoopDelay } from 'node:perf_hooks'
 import type { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
+import { publicWorld } from '../../apps/server/src/arena-room.js'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { testDatabase } from '../../apps/server/test/database.js'
 import { requestedWorldEvent } from './event-option.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
 import {
   botConfig,
+  counterToolIds,
+  speciesChoices,
   networkConfig,
   simulationConfig,
   worldEventConfig,
@@ -17,10 +20,18 @@ import { FixedStepClock, groupCenter, type Arena } from '@mutant-io/simulation'
 const seconds = Number(process.argv.find((a) => a.startsWith('--seconds='))?.split('=')[1] ?? 15)
 if (!Number.isInteger(seconds) || seconds < 3 || seconds > 600)
   throw new Error('Use --seconds=3 through --seconds=600.')
+const counts = (process.argv.find((a) => a.startsWith('--counts='))?.slice(9) ?? '10,25,50')
+  .split(',')
+  .map(Number)
+if (counts.some((n) => !Number.isInteger(n) || n < 2 || n > 100))
+  throw Error('Use 2–100 guests per room.')
+const churn = process.argv.includes('--churn')
+const actions: Record<string, number> = {}
 const requestedEvent = requestedWorldEvent(process.argv)
 const round = (value: number) => Number(value.toFixed(2))
 const mib = (bytes: number) => round(bytes / 1048576)
-const samples: number[] = []
+const samples: number[] = [],
+  snapshots: number[] = []
 let measuring = false,
   latest: Arena | undefined
 const database = process.argv.includes('--cosmetics') ? await testDatabase() : undefined
@@ -28,9 +39,20 @@ const server = createGameServer({
   ...(database ? { progression: database.service } : {}),
   handleSignals: false,
   arena: {
+    createWorld: () => publicWorld(1701),
+    onSnapshotBatch: (ms) => {
+      if (measuring) snapshots.push(ms)
+    },
+    capacity: Math.max(networkConfig.capacity, ...counts),
     onTick: (ms, world) => {
       latest = world
-      if (measuring) samples.push(ms)
+      if (measuring) {
+        samples.push(ms)
+        for (const e of world.events) {
+          const key = e.tool ?? e.kind
+          actions[key] = (actions[key] ?? 0) + 1
+        }
+      }
     },
   },
 })
@@ -74,6 +96,9 @@ async function measure(count: number, endpoint: string) {
       if (performance.now() > timeout) throw new Error('Guests did not enter one room')
       await delay(25)
     }
+    // Seed a subset above the unlock thresholds; purchasing and all subsequent actions use the SDK.
+    for (const [i, p] of peers.entries())
+      if (i % 3 === 0) latest?.setPlayerMass(p.frame!.self.id, 580)
     let cycle = 0,
       sent = 0,
       lastPulse = performance.now()
@@ -81,7 +106,8 @@ async function measure(count: number, endpoint: string) {
     const driveInputs = () => {
       cycle++
       for (const [i, peer] of peers.entries()) {
-        if (peer.frame?.self.diedAt != null) {
+        if (!peer.room.connection.isOpen || !peer.frame) continue
+        if (peer.frame.self.diedAt != null) {
           if ((cycle + i) % 30 === 0) peer.respawn()
           continue
         }
@@ -91,7 +117,12 @@ async function measure(count: number, endpoint: string) {
           (cycle + i) % 140 < 12
             ? { mode: 'idle' as const }
             : { mode: 'direction' as const, x: Math.cos(theta), y: Math.sin(theta) }
+        const tool = counterToolIds[(i + Math.floor(cycle / 65)) % counterToolIds.length]!
         peer.input({
+          ...((cycle + i) % 65 === 2 ? { tool } : {}),
+          ...(i % 3 === 0 && (cycle + i) % 120 === 8
+            ? { evolve: speciesChoices[i % 4]!, ability: true }
+            : {}),
           steering,
           split: (cycle + i * 5) % 240 === 40,
           eject: (cycle + i * 3) % 80 === 10,
@@ -131,10 +162,45 @@ async function measure(count: number, endpoint: string) {
     const start = performance.now(),
       initialRss = process.memoryUsage().rss
     const cpu = process.cpuUsage()
+    for (const key of Object.keys(actions)) delete actions[key]
+    snapshots.length = 0
     samples.length = 0
     loop.enable()
     measuring = true
-    await delay(seconds * 1000)
+    let retiredFrames = 0,
+      reconnects = 0,
+      replacements = 0
+    const checkpoints: { seconds: number; heapMiB: number; entities: number; owners: number }[] = []
+    if (churn) {
+      const end = start + seconds * 1000
+      while (performance.now() < end) {
+        await delay(Math.min(15000, end - performance.now()))
+        const index = 1 + ((reconnects + replacements) % (count - 1))
+        const peer = peers[index]!,
+          room = peers[0]!.room.roomId
+        if (performance.now() + 1000 < end) {
+          if ((reconnects + replacements) % 2 === 0) {
+            const token = peer.room.reconnectionToken
+            await peer.interrupt()
+            await delay(150)
+            peers[index] = await ArenaPeer.reconnect(endpoint, token)
+            reconnects++
+          } else {
+            await peer.leave()
+            peers[index] = await ArenaPeer.join(endpoint, 'Replacement', room)
+            replacements++
+          }
+          retiredFrames += peer.frames
+        }
+        global.gc?.()
+        checkpoints.push({
+          seconds: round((performance.now() - start) / 1000),
+          heapMiB: mib(process.memoryUsage().heapUsed),
+          entities: latest!.entities.size,
+          owners: latest!.players.size,
+        })
+      }
+    } else await delay(seconds * 1000)
     measuring = false
     loop.disable()
     const elapsed = (performance.now() - start) / 1000,
@@ -151,8 +217,9 @@ async function measure(count: number, endpoint: string) {
       peers.some((p) => !p.room.connection.isOpen)
     )
       throw new Error('Incomplete room sample')
-    const frames = peers.reduce((n, p) => n + p.frames, 0) - initialFrames
+    const frames = retiredFrames + peers.reduce((n, p) => n + p.frames, 0) - initialFrames
     samples.sort((a, b) => a - b)
+    snapshots.sort((a, b) => a - b)
     const entities = {
       food: world.foodCount,
       hazards: world.hazards.size,
@@ -184,6 +251,14 @@ async function measure(count: number, endpoint: string) {
         tickHz: round(samples.length / elapsed),
         tickP50Ms: round(samples[Math.floor(samples.length * 0.5)]!),
         tickP95Ms: round(samples[Math.floor(samples.length * 0.95)]!),
+        snapshotBatchP95Ms: round(snapshots[Math.floor(snapshots.length * 0.95)] ?? 0),
+        tickP99Ms: round(samples[Math.floor(samples.length * 0.99)]!),
+        overruns: samples.filter((v) => v > 1000 / simulationConfig.ticksPerSecond).length,
+        actions,
+        reconnects,
+        replacements,
+        connectionFailures: 0,
+        ...(churn ? { postGc: Boolean(global.gc), checkpoints } : {}),
         tickMaxMs: round(samples.at(-1)!),
         framesPerClientHz: round(frames / elapsed / count),
         inputsPerSecond: round((sent - initialSent) / elapsed),
@@ -215,11 +290,12 @@ try {
       logicalCpus: os.cpus().length,
       ramGiB: round(os.totalmem() / 2 ** 30),
       transport: 'loopback, real SDK clients and server in one process',
+      seed: 1701,
       tickHz: simulationConfig.ticksPerSecond,
       snapshotHz: networkConfig.snapshotHz,
     }),
   )
-  for (const count of [10, 25, 50]) await measure(count, 'ws://127.0.0.1:' + addr.port)
+  for (const count of counts) await measure(count, 'ws://127.0.0.1:' + addr.port)
 } finally {
   await server.multiplayer.gracefullyShutdown(false)
   await database?.close()

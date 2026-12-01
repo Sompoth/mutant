@@ -33,6 +33,8 @@ import {
   validJoin,
   isSignal,
   type EventFrequency,
+  encodeArenaFrame,
+  type CellRowCache,
   type InputFrame,
   type RoomStandings,
 } from '@mutant-io/shared'
@@ -50,6 +52,7 @@ export interface ArenaRoomOptions {
   protectionSeconds?: number
   snapshotHz?: number
   createWorld?: () => Arena
+  onSnapshotBatch?: (durationMs: number) => void
   onTick?: (durationMs: number, world: Arena) => void
 }
 export function publicWorld(seed = randomInt(0x100000000), frequency: EventFrequency = 'standard') {
@@ -232,15 +235,18 @@ export function arenaRoom(
       )
       const period = 1000 / (options.snapshotHz ?? net.snapshotHz)
       this.clock.setInterval(() => {
-        for (const s of this.seats.values()) if (s.ready && s.link) this.sendFrame(s)
+        const start = options.onSnapshotBatch ? performance.now() : 0
+        const cellRows: CellRowCache = new WeakMap()
+        for (const s of this.seats.values()) if (s.ready && s.link) this.sendFrame(s, cellRows)
         this.standingsElapsed += period
         if (this.standingsElapsed >= net.standingsMs) {
           this.standingsElapsed = 0
           this.publishStandings()
         }
+        options.onSnapshotBatch?.(performance.now() - start)
       }, period)
     }
-    private sendFrame(seat: Seat) {
+    private sendFrame(seat: Seat, cellRows?: CellRowCache) {
       const frame = seat.view.frame(this.arena, seat.player, seat.ack)
       if (frame.baseline && eventTools && this.privateRules?.frequency !== 'off')
         frame.eventTools = true
@@ -262,7 +268,7 @@ export function arenaRoom(
       frame.botCellsEaten = seat.botCellsEaten
       if (frame.baseline && botDiagnostics) frame.botDiagnostics = true
       if (frame.baseline && this.privateRules) this.sendRoomInfo(seat)
-      seat.link?.send('frame', frame)
+      seat.link?.send('frame', encodeArenaFrame(frame, cellRows))
     }
     private sendRoomInfo(s: Seat) {
       if (this.privateRules && s.link)

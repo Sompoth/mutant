@@ -16,4 +16,6 @@ Golden Rain uses procedurally drawn gold diamonds, an outlined field and falling
 
 The 12 Stage 8 cosmetics use original procedural line and dot patterns, text glyphs and the existing specimen atlas. The collection thumbnails and arena renderer share the normalized artwork definitions in `cosmetic-marks.ts`. Membrane rotation, moving trails and spawn marks are presentation effects. The shop also uses these designs in the development-only offer previews.
 
+The three counter-tool shortcuts use original inline vector icons. The Disruptor tracer, Reveal Dust motes and Repulse Wave ring use the existing pooled light textures. A short locally synthesized triangle-wave cue accompanies a confirmed cast. Reduced motion retains cooldown text and the reveal outline.
+
 The concept boards embedded in the project guides supplied visual direction. The shipped habitat and organism atlas use separate project-generated artwork. The font license files accompany the distribution.

@@ -1,3 +1,4 @@
+import { counterToolIds, counterTools } from '@mutant-io/game-config'
 import type { GameSession } from '../game/session'
 
 function editing(target: EventTarget | null) {
@@ -66,7 +67,14 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
           session.action(e.code === 'Space' ? 'split' : 'eject')
           if (e.code !== 'Space') session.holdEject(true)
         }
-      } else return
+      } else {
+        const tool = counterToolIds.find(
+          (id) =>
+            e.code === 'Digit' + counterTools[id].key || e.code === 'Numpad' + counterTools[id].key,
+        )
+        if (!tool) return
+        if (!e.repeat) session.useTool(tool)
+      }
       e.preventDefault()
     },
     options,

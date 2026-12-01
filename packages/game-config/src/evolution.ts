@@ -102,7 +102,7 @@ export const speciesRules = {
   phantom: {
     name: 'Phantom',
     unlockMass: 500,
-    description: 'Hide and pass through rivals. Split or eject to reveal.',
+    description: 'Hide and pass through rivals. Attacking ends stealth. Dust reveals you briefly.',
     speed: 1.05,
     splitImpulse: 1,
     mergeTime: 0.75,

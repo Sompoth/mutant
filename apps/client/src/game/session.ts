@@ -2,6 +2,9 @@ import {
   arenaConfig as rules,
   simulationConfig,
   speciesRules,
+  counterTools,
+  counterToolIds,
+  type CounterTool,
   speciesChoices,
   type Appearance,
   type Species,
@@ -13,7 +16,7 @@ import {
   type EventControl,
   type Participation,
   abilityFailure,
-  isPhased,
+  isHidden,
   type Arena,
   type Player,
   type Entity,
@@ -78,6 +81,7 @@ export abstract class GameSession {
   private nextEvolution: Species | undefined
   private nextCycle = false
   private nextAbility = false
+  private pendingTools: CounterTool[] = []
   private inputTick = 0
   private heldEject = false
   private urgent = false
@@ -125,6 +129,15 @@ export abstract class GameSession {
       ...survey,
       species: player.species,
       charges: { ...player.charges },
+      toolSlots: counterToolIds.map((id) => ({
+        id,
+        ...counterTools[id],
+        remaining: Math.max(
+          0,
+          Math.ceil(((player.toolReadyAt[id] ?? 0) - arena.tick) / simulationConfig.ticksPerSecond),
+        ),
+      })),
+      revealed: player.revealedUntil > arena.tick,
       bestRank: player.bestRank,
       partialLosses: player.partialLosses,
       defeated: player.opponentsDefeated,
@@ -214,7 +227,7 @@ export abstract class GameSession {
   protected dispatch(event: ArenaEvent) {
     if (
       event.owner !== this.world.player.id &&
-      isPhased(this.world.arena.players.get(event.owner), this.world.arena.tick)
+      isHidden(this.world.arena.players.get(event.owner), this.world.arena.tick)
     )
       return
     if (event.owner === this.world.player.id) {
@@ -227,6 +240,14 @@ export abstract class GameSession {
         death: 'Specimen lost',
         eject: 'Mass ejected',
         feed: '',
+        tool:
+          event.disrupted === 'shield'
+            ? 'Energy Shield disrupted'
+            : event.disrupted === 'spikes'
+              ? 'Spiky Carapace disrupted'
+              : event.tool
+                ? counterTools[event.tool].name + ' used'
+                : '',
         evolve: event.species ? speciesRules[event.species].name + ' equipped' : '',
         'ability-start': event.species ? speciesRules[event.species].ability.name + ' active' : '',
         'ability-end': event.species ? speciesRules[event.species].ability.name + ' ended' : '',
@@ -284,6 +305,13 @@ export abstract class GameSession {
   cycleAbility() {
     this.nextCycle = true
   }
+  useTool(tool: CounterTool) {
+    const { player, arena } = this.world
+    if (!player.cells.size) return
+    if ((player.toolReadyAt[tool] ?? 0) > arena.tick)
+      return this.actionNotice(counterTools[tool].name + ' is cooling down.')
+    if (!this.pendingTools.includes(tool)) this.pendingTools.push(tool)
+  }
   activateAbility() {
     const { player, arena } = this.world
     const reason = abilityFailure(player, arena.tick)
@@ -312,6 +340,7 @@ export abstract class GameSession {
     this.direction(0, 0)
     this.pending.split.length = this.pending.eject.length = 0
     this.heldEject = false
+    this.pendingTools.length = 0
     this.nextEvolution = undefined
     this.nextAbility = false
     this.nextCycle = false
@@ -339,7 +368,9 @@ export abstract class GameSession {
           }
         : this.steering
       this.inputTick++
+      const tool = this.pendingTools.shift()
       this.advance({
+        ...(tool ? { tool } : {}),
         steering,
         ...(this.nextEvolution ? { evolve: this.nextEvolution } : {}),
         ...(this.nextCycle ? { cycle: true } : {}),

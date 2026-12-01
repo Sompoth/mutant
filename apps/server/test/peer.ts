@@ -3,6 +3,8 @@ import type { SaveStatus } from '@mutant-io/shared'
 import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
+  decodeArenaFrame,
+  type ArenaWireFrame,
   ARENA_ROOM,
   type ArenaSnapshot,
   type RoomStandings,
@@ -22,7 +24,9 @@ export class ArenaPeer {
   private readonly visibleOwners = new Set<number>()
   private seq = 0
   private constructor(readonly room: Room) {
-    room.onMessage('frame', (frame: ArenaSnapshot) => {
+    room.onMessage('frame', (wire: ArenaWireFrame) => {
+      if (wire.v !== ARENA_PROTOCOL) return
+      const frame = decodeArenaFrame(wire)
       if (frame.baseline) {
         this.bodies.clear()
         this.looks.clear()

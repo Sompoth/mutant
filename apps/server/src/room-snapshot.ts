@@ -1,7 +1,7 @@
 import { networkConfig as net, arenaConfig, evolutionConfig } from '@mutant-io/game-config'
 import {
   groupCenter,
-  isPhased,
+  isHidden,
   type Arena,
   type ArenaEvent,
   type Entity,
@@ -21,7 +21,7 @@ export function visibleTo(
   if (
     body.kind === 'cell' &&
     body.owner !== owner &&
-    isPhased(arena.players.get(body.owner), arena.tick)
+    isHidden(arena.players.get(body.owner), arena.tick)
   )
     return false
   return (
@@ -34,7 +34,9 @@ export class InterestView {
   constructor(private readonly reconnectSeconds: number = net.graceSeconds) {}
   readonly visibleOwners = new Set<number>()
   private lastFrameTick = -1
-  private known = new Set<number>()
+  private known = new Map<number, Entity>()
+  private next = new Map<number, Entity>()
+  private restingHazards = new Map<number, Point>()
   private center: Point = { x: 0, y: 0 }
   baseline = true
   readonly events: ArenaEvent[] = []
@@ -42,7 +44,7 @@ export class InterestView {
     if (!events.length) return
     const { center, extent } = this.area(player)
     for (const event of events) {
-      if (event.owner !== player.id && isPhased(arena.players.get(event.owner), arena.tick))
+      if (event.owner !== player.id && isHidden(arena.players.get(event.owner), arena.tick))
         continue
       if (this.events.length >= net.maxEventsPerFrame) break
       if (
@@ -71,19 +73,23 @@ export class InterestView {
   }
   frame(arena: Arena, player: Player, ack: number): ArenaSnapshot {
     const { center, extent } = this.area(player)
-    const nearby = new Map<number, Entity>()
+    const nearby = this.next
+    nearby.clear()
     let distortion = false
-    for (const body of arena.index.query(
+    arena.index.queryInto(
+      nearby,
       center.x - extent,
       center.y - extent,
       center.x + extent,
       center.y + extent,
-    )) {
-      if (visibleTo(arena, body, player.id, center, extent)) nearby.set(body.id, body)
-      else if (
+    )
+    for (const body of nearby.values()) {
+      if (visibleTo(arena, body, player.id, center, extent)) continue
+      nearby.delete(body.id)
+      if (
         !distortion &&
         body.kind === 'cell' &&
-        isPhased(arena.players.get(body.owner), arena.tick)
+        isHidden(arena.players.get(body.owner), arena.tick)
       ) {
         for (const own of player.cells)
           if (Math.hypot(body.x - own.x, body.y - own.y) <= evolutionConfig.distortionRadius) {
@@ -98,6 +104,14 @@ export class InterestView {
       guards = new Set<number>()
     this.visibleOwners.clear()
     for (const body of nearby.values()) {
+      if (body.kind === 'hazard') {
+        const last = this.restingHazards.get(body.id)
+        if (body.vx || body.vy) this.restingHazards.delete(body.id)
+        else {
+          if (!this.baseline && last?.x === body.x && last.y === body.y) continue
+          this.restingHazards.set(body.id, { x: body.x, y: body.y })
+        }
+      }
       if (body.kind === 'cell') this.visibleOwners.add(body.owner)
       if (body.kind === 'food' && !this.baseline && this.known.has(body.id)) {
         if ((body.movedAt ?? -1) > this.lastFrameTick) movedFood.push([body.id, body.x, body.y])
@@ -121,8 +135,14 @@ export class InterestView {
       if (body.kind === 'cell' && (arena.players.get(body.owner)?.protectedUntil ?? 0) > arena.tick)
         guards.add(body.owner)
     }
-    const removed = Array.from(this.known).filter((id) => !nearby.has(id))
-    this.known = new Set(nearby.keys())
+    const removed: number[] = []
+    for (const id of this.known.keys())
+      if (!nearby.has(id)) {
+        removed.push(id)
+        this.restingHazards.delete(id)
+      }
+    this.next = this.known
+    this.known = nearby
     const { cells: _cells, ...self } = player
     void _cells
     const forms: ArenaSnapshot['forms'] = []
@@ -132,6 +152,7 @@ export class InterestView {
         forms.push({
           id,
           species: p.species,
+          revealedUntil: p.revealedUntil,
           abilityStartedAt: p.abilityStartedAt,
           abilityUntil: p.abilityUntil,
           ...(p.species === 'predator' && p.abilityUntil > arena.tick
@@ -142,7 +163,7 @@ export class InterestView {
     const events: ArenaEvent[] = []
     for (const event of this.events.splice(0)) {
       if (event.owner !== player.id) {
-        if (isPhased(arena.players.get(event.owner), arena.tick)) continue
+        if (isHidden(arena.players.get(event.owner), arena.tick)) continue
         if (event.kind === 'ability-end' && event.species === 'phantom') {
           const body = nearby.get(event.cellId)
           if (body) events.push({ ...event, x: body.x, y: body.y, fromX: body.x, fromY: body.y })

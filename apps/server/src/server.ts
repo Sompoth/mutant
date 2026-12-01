@@ -1,5 +1,5 @@
-import { createServer } from 'node:http'
-import { Server } from '@colyseus/core'
+import { createServer, type IncomingMessage } from 'node:http'
+import { ArenaServer, browserOriginAllowed, configuredOrigin } from './request-origin.js'
 import { WebSocketTransport } from '@colyseus/ws-transport'
 import type { ProgressionService } from './progression/service.js'
 import { handleHttpRequest } from './http.js'
@@ -13,8 +13,13 @@ export function createGameServer(options: {
   arena?: ArenaRoomOptions
   progression?: ProgressionService
 }) {
+  const publicOrigin = configuredOrigin(process.env.PUBLIC_ORIGIN)
   const lobby = new LobbyDirectory()
   const httpServer = createServer((req, res) => {
+    if (!browserOriginAllowed(req.headers, publicOrigin)) {
+      res.writeHead(403).end()
+      return
+    }
     if (req.url?.startsWith('/account/')) {
       if (options.progression) void options.progression.handle(req, res)
       else {
@@ -24,14 +29,17 @@ export function createGameServer(options: {
     } else if (req.url?.startsWith('/lobby/')) void lobby.handle(req, res)
     else handleHttpRequest(req, res)
   })
-  const multiplayer = new Server({
+  const multiplayer = new ArenaServer({
     transport: new WebSocketTransport({
       server: httpServer,
+      verifyClient: ({ req }: { req: IncomingMessage }) =>
+        browserOriginAllowed(req.headers, publicOrigin),
       maxPayload: networkConfig.maxInboundBytes,
     }),
     gracefullyShutdown: options.handleSignals,
     greet: false,
   })
+  multiplayer.publicOrigin = publicOrigin
   multiplayer.define(ARENA_ROOM, arenaRoom(options.arena ?? {}, lobby, false, options.progression))
   multiplayer.define(
     PRIVATE_ARENA,

@@ -1,4 +1,4 @@
-import { arenaConfig as rules, type Species } from '@mutant-io/game-config'
+import { arenaConfig as rules, type Species, type CounterTool } from '@mutant-io/game-config'
 
 export interface Point {
   x: number
@@ -52,6 +52,7 @@ export interface PlayerInput {
   evolve?: Species
   cycle?: boolean
   ability?: boolean
+  tool?: CounterTool
 }
 export const idleInput: Readonly<PlayerInput> = Object.freeze({
   steering: Object.freeze({ mode: 'idle' as const }),
@@ -64,6 +65,8 @@ export function neutralEvolution() {
     abilityStartedAt: 0,
     abilityUntil: 0,
     abilityReadyAt: 0,
+    revealedUntil: 0,
+    toolReadyAt: {} as Partial<Record<CounterTool, number>>,
     abilityAim: { x: 1, y: 0 },
   }
 }
