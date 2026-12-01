@@ -2,7 +2,7 @@
 
 Online players saw their own movement and manual splits immediately but waited for the server for every other interaction. At the reported 354 ms RTT, food vanished after the cell had passed it, and hazard splits, ejections, abilities and counter-tools appeared late. A cell that visibly covered a smaller rival sometimes did not absorb it. This change predicts those interactions locally for presentation, keeps every outcome on the server, and adds bounded server-side lag compensation for rival absorption.
 
-**Status:** implemented and verified locally. **Not yet deployed.** Production activation awaits owner approval. [Deployment](#deployment-and-rollback)
+**Status:** deployed to https://playmutant.io on December 1, 2026 as revision `bc1bf6f70ed5b08fb40b80cd9c80d0da404d664f` (protocol 9) with owner approval, and verified with live guests. [Deployment](#deployment-and-rollback)
 
 ## Root causes
 
@@ -148,12 +148,15 @@ These match the previous release, with no rubber-banding. Each run also complete
 
 ## Deployment and rollback
 
-Nothing has been deployed. The local tag `rollback/interaction-prediction-v8` points to the live release `0598e00ddadcb92e0299b7f6db2baea22bff5a54`, whose bundle exists locally and on the host. The change has no database migration. After approval, the [runbook](docs/deployment.md) applies:
+The owner approved deployment on December 1, 2026. The release was built on the workstation from commit `bc1bf6f70ed5b08fb40b80cd9c80d0da404d664f` with `deploy/build-release.ps1`. Locally and again on the host, all five bundle checksums and both image revision labels matched. Preflight showed live release `0598e00`, zero connected humans, zero rooms, 69 GB of free disk and 3,090 MiB of available memory. `backup.sh` wrote `/opt/mutant-io/backups/20261201T203351Z-FAYftV`, and its database dump and receipt archive passed checksum verification. `activate.sh` completed with healthy PostgreSQL, server and Caddy containers, and `current-release` now records `bc1bf6f`. There was no database migration. The VPS size, DNS and firewall were not changed.
 
-1. Commit.
-2. Build with `deploy/build-release.ps1`.
-3. Transfer the bundle.
-4. Run `backup.sh`.
-5. Run `activate.sh`.
+| Live check                                                             | Result                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`, `/health`, `/ready`                                               | HTTP 200                                                                                                                                                                                                                              |
+| `tests/deployment/online.ts`                                           | 2 secure guests, separate identities, reconnect, server-confirmed Reveal Dust, 30.06 ticks/s, 20.16 frames/s                                                                                                                          |
+| `tests/deployment/browser.ts`                                          | 2 independent Chromium 159 contexts over WSS: private invite, wrong-password refusal, remote movement and split, in-play shop, F3 on desktop and mobile, death and respawn, 0 page errors                                             |
+| [`tests/deployment/interactions.ts`](tests/deployment/interactions.ts) | Two guests in a private room without AI at 389 ms WebSocket RTT: 3 nutrients eaten, ejections and a split; F3 reported 5 predictions confirmed, 0 rejected, 0 pending, 588 ms smoothed confirmation, 0.0 correction and 0 page errors |
 
-Then verify two live clients at https://playmutant.io. Rolling back means running `0598e00`'s `activate.sh` against the same database and volumes. The VPS size, DNS and firewall are untouched.
+In the first live attempt, the guest was eaten by an AI after four seconds in a 23-bot public room, before reaching any food. That was ordinary play. The check now uses a private room without AI. Local feedback timing cannot be read from the production bundle, which ships no probe; the workstation matrix above measures it on the same code.
+
+**Rollback:** the tag `rollback/interaction-prediction-v8` points to `0598e00ddadcb92e0299b7f6db2baea22bff5a54`, whose verified bundle remains in `/opt/mutant-io/releases`. Run that release's `activate.sh` and then verify readiness, join and reconnect. Both images change together, because protocols 8 and 9 are incompatible. The schema is unchanged, so the same database and volumes apply. The pre-deployment backup above is available if recovery is ever needed.
