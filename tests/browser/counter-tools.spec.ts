@@ -22,10 +22,12 @@ test('uses every counter-tool from the arena controls with independent cooldowns
     const tool = counterTools[id],
       button = tools.getByRole('button', { name: tool.name, exact: true })
     await expect(button).toBeEnabled()
+    await expect(button).toContainText('1 use')
     if (isMobile) await button.tap()
     else await page.keyboard.press(tool.key)
     await expect(button).toBeDisabled()
     await expect(button).toContainText(/\d+s/)
+    await expect(button).toContainText('0 uses')
   }
   expect(
     await page.evaluate(
@@ -36,6 +38,58 @@ test('uses every counter-tool from the arena controls with independent cooldowns
   ).toBe(true)
   expect(await page.pageErrors()).toEqual([])
 })
+
+for (const mode of ['sandbox', 'private arena'] as const)
+  test('refills counter-tools with mass through ' + mode, async ({ page, isMobile }, info) => {
+    await page.goto('/')
+    if (mode === 'sandbox') {
+      await page.getByRole('button', { name: 'Play sandbox' }).click()
+    } else {
+      await page.getByLabel('Guest name').fill('Shopper')
+      await page.getByRole('button', { name: 'Create private room' }).click()
+      await page.getByLabel('AI opponents').uncheck()
+      await page.getByLabel('World events').selectOption('off')
+      await page.getByRole('button', { name: 'Create arena' }).click()
+    }
+    const refill = page.getByRole('button', { name: 'Refill tools' })
+    const tools = page.getByRole('group', { name: 'Counter-tools' })
+    const dust = tools.getByRole('button', { name: 'Reveal Dust', exact: true })
+    await expect(dust).toContainText('1 use')
+    if (isMobile) await dust.tap()
+    else await page.keyboard.press('2')
+    await expect(dust).toContainText('0 uses')
+    await refill.click()
+    const shop = page.getByRole('dialog', { name: 'Refill tools' })
+    const buy = shop.getByRole('button', { name: 'Buy Reveal Dust pack' })
+    await expect(shop).toBeVisible()
+    await expect(buy).toContainText('2 uses')
+    await expect(buy).toContainText('8 mass')
+    await expect(shop.locator('#refill-stock-dust')).toHaveText('0 uses left')
+    await page.keyboard.press('1')
+    await expect(shop.locator('#refill-stock-disruptor')).toHaveText('1 use left')
+    const balance = shop.getByLabel('Available to spend')
+    const before = parseInt((await balance.textContent())!)
+    if (isMobile) await buy.tap()
+    else await buy.click()
+    await expect(shop.locator('#refill-stock-dust')).toHaveText('2 uses left')
+    await expect
+      .poll(async () => parseInt((await balance.textContent())!))
+      .toBeLessThanOrEqual(before - counterTools.dust.pack.cost)
+    if (isMobile) await buy.tap()
+    else await buy.press('Enter')
+    await expect(shop.locator('#refill-stock-dust')).toHaveText('4 uses left')
+    await expect(shop.locator('#refill-stock-wave')).toHaveText('1 use left')
+    if (mode === 'sandbox') {
+      await expect(shop.getByRole('button', { name: 'Buy Repulse Wave pack' })).toBeDisabled()
+      await page.screenshot({ path: info.outputPath('counter-tool-refills.png') })
+    }
+    if (isMobile) await page.touchscreen.tap(4, 4)
+    else await page.keyboard.press('Escape')
+    await expect(shop).toHaveCount(0)
+    await expect(dust).toContainText('4 uses')
+    await expect(tools.getByRole('button', { name: 'Disruptor' })).toBeEnabled()
+    expect(await page.pageErrors()).toEqual([])
+  })
 
 // Compare the rendered pixels with the same field before the keypress. HUD cooldowns alone
 // cannot establish that a bolt leaves the cell or that a pulse travels across the canvas.

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { arenaConfig as rules } from '@mutant-io/game-config'
+import { arenaConfig as rules, counterTools, counterToolStartingUses } from '@mutant-io/game-config'
 import { groupCenter } from '@mutant-io/simulation'
 import { LocalSession } from './local-session'
 
@@ -62,6 +62,30 @@ it('buffers a second quick split, repeats held eject and clears pending presses 
   const released = ejections
   for (let i = 0; i < 18; i++) session.frame(34, 800, 600)
   expect(ejections).toBe(released)
+})
+
+it('queues each explicit refill once and clears pending purchases on reset', () => {
+  const session = new LocalSession()
+  session.setMass(60)
+  session.buyTool('dust')
+  session.buyTool('wave')
+  session.buyTool('dust')
+  session.frame(150, 800, 600)
+  const { player, arena } = session.world
+  expect(player.toolCharges).toEqual({
+    dust: counterToolStartingUses + 2 * counterTools.dust.pack.uses,
+    wave: counterToolStartingUses + counterTools.wave.pack.uses,
+    disruptor: counterToolStartingUses,
+  })
+  expect(arena.massFlow.toolSpent).toBe(
+    2 * counterTools.dust.pack.cost + counterTools.wave.pack.cost,
+  )
+  expect(player.toolReadyAt).toEqual({})
+  session.buyTool('disruptor')
+  session.reset(77)
+  session.frame(150, 800, 600)
+  expect(session.world.arena.massFlow.toolSpent).toBe(0)
+  expect(session.world.player.toolCharges.disruptor).toBe(counterToolStartingUses)
 })
 
 it('reports the purchase floor and retains prepaid charges after mass loss', () => {

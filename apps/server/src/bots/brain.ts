@@ -16,6 +16,7 @@ import {
   absorptionRatio,
   abilityFailure,
   purchaseFailure,
+  packMassFailure,
   activeAbility,
   idleInput,
   ticksFor,
@@ -292,7 +293,10 @@ export class BotBrain {
         choice.input.ability = true
     }
     if (!choice.input.ability && !activeAbility(player, arena.tick)) {
-      const ready = (id: keyof typeof counterTools) => (player.toolReadyAt[id] ?? 0) <= arena.tick
+      const ready = (id: keyof typeof counterTools) =>
+        (player.toolReadyAt[id] ?? 0) <= arena.tick &&
+        (player.toolCharges[id] > 0 ||
+          (!choice.input.evolve && !packMassFailure(center.mass, counterTools[id].pack.cost)))
       const defended = rivals.find((cell) => {
         const effect = activeAbility(arena.players.get(cell.owner), arena.tick)?.effect
         return (
@@ -318,6 +322,8 @@ export class BotBrain {
         // A lost observation prompts a blind sweep. The brain receives no hidden position.
         choice.input.tool = 'dust'
       }
+      const tool = choice.input.tool
+      if (tool && player.toolCharges[tool] === 0) choice.input.buyTool = tool
     }
     this.decision = choice
     this.memoryUntil = arena.tick + ticksFor(tuning.targetMemorySeconds)

@@ -53,12 +53,13 @@ export interface PlayerInput {
   cycle?: boolean
   ability?: boolean
   tool?: CounterTool
+  buyTool?: CounterTool
 }
 export const idleInput: Readonly<PlayerInput> = Object.freeze({
   steering: Object.freeze({ mode: 'idle' as const }),
 })
 
-export function neutralEvolution() {
+export function neutralEvolution(startingUses = 0) {
   return {
     charges: {} as Partial<Record<Species, number>>,
     species: null as Species | null,
@@ -67,6 +68,11 @@ export function neutralEvolution() {
     abilityReadyAt: 0,
     revealedUntil: 0,
     toolReadyAt: {} as Partial<Record<CounterTool, number>>,
+    toolCharges: {
+      disruptor: startingUses,
+      dust: startingUses,
+      wave: startingUses,
+    } satisfies Record<CounterTool, number>,
     abilityAim: { x: 1, y: 0 },
   }
 }

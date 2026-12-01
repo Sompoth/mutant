@@ -30,7 +30,7 @@ function stock(a: Arena) {
 function ledger(a: Arena) {
   const f = a.massFlow
   expect(stock(a)).toBeCloseTo(
-    f.spawned + f.adjusted - f.expired - f.decayed - f.abilitySpent - f.departed,
+    f.spawned + f.adjusted - f.expired - f.decayed - f.abilitySpent - f.toolSpent - f.departed,
     7,
   )
 }

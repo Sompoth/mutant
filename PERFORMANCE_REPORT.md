@@ -50,6 +50,12 @@ The first crowded run exposed fan-out as a limiting cost. At 50 guests it delive
 - The server packs frequently repeated cell fields into a lossless tuple after applying the recipient's visibility rules. Recipients using the same underlying cell share its encoded row within one snapshot batch. A 50-subscriber paired test encoded identical visible states with the actual Colyseus serializer. The object form consumed **484,996 bytes** and the tuple form consumed **214,796 bytes**, a **55.7% reduction** for this fixture.
 - In the clustered interest fixture, 250 complete batches after 50 warm-ups took 17.80 ms median and 42.18 ms p95. The initial implementation measured 34.35 ms median and 79.97 ms p95 under other concurrent work. These times cover visibility and frame construction. [Interest benchmark](tests/performance/interest.ts)
 
+### Counter-tool inventory
+
+The three private charge counts added 38 bytes per subscriber in the 50-subscriber fixture. One batch measured 486,896 bytes with object cells and 216,696 with tuple cells. Over 250 batches, frame construction took 4.93 ms median and 7.66 ms p95. [Interest benchmark](tests/performance/interest.ts)
+
+With refills enabled, 25 loopback SDK guests and 15 bot seats ran for 15.01 seconds on seed 1701. The host advanced at 29.91 ticks/s, with 1.11 ms p95 simulation time and 9.64 ms p95 snapshot batches. Guests received 20.05 frames/s each, and all 25 stayed connected. [Room workload](tests/performance/arena-load.ts)
+
 ## Browser rendering and allocation
 
 Each sample follows movement for approximately four seconds after the renderer starts. Online high runs use one independent game client, no bots, active Golden Rain and a wave cast. Local low runs use the full seeded sandbox with practice dummies. Desktop DPR is 1. The 390 × 844 viewport uses device DPR 2 and the preset's renderer cap. “Resident” counts the local world or received replica. “Drawn” is peak admitted food/pellets and organism views, including the render margin.

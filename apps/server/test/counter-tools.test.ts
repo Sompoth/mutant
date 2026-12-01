@@ -1,11 +1,77 @@
 import { expect, it, vi } from 'vitest'
 import { Arena, idleInput } from '@mutant-io/simulation'
-import { arenaConfig, networkConfig } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  counterTools,
+  counterToolStartingUses,
+  networkConfig,
+} from '@mutant-io/game-config'
 import { decodeArenaFrame, encodeArenaFrame, isInputFrame, ARENA_PROTOCOL } from '@mutant-io/shared'
 import { InterestView } from '../src/room-snapshot.js'
 import { ArenaPeer } from './peer.js'
 import { createGameServer } from '../src/server.js'
 import { browserOriginAllowed, configuredOrigin } from '../src/request-origin.js'
+
+it('charges one refill per sequence and restores only the buyer’s inventory on reconnect', async () => {
+  const world = new Arena(94, 0, 'off')
+  const game = createGameServer({
+    handleSignals: false,
+    arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+  })
+  const peers: ArenaPeer[] = []
+  try {
+    await game.multiplayer.listen(0, '127.0.0.1')
+    const address = game.httpServer.address()
+    if (!address || typeof address === 'string') throw Error('Missing listener')
+    const endpoint = 'ws://127.0.0.1:' + address.port
+    const buyer = await ArenaPeer.join(endpoint, 'Buyer')
+    peers.push(buyer)
+    const observer = await ArenaPeer.join(endpoint, 'Observer', buyer.room.roomId)
+    peers.push(observer)
+    await vi.waitFor(() => expect(buyer.frame && observer.frame).toBeTruthy())
+    const id = buyer.frame!.self.id
+    const rival = [...world.players.get(observer.frame!.self.id)!.cells][0]!
+    const own = [...world.players.get(id)!.cells][0]!
+    rival.x = own.x + (own.x > arenaConfig.size / 2 ? -200 : 200)
+    rival.y = own.y
+    world.index.update(rival)
+    world.setPlayerMass(id, 160)
+    buyer.input({ ...idleInput, evolve: 'predator' })
+    await vi.waitFor(() => expect(observer.frame!.forms.some((form) => form.id === id)).toBe(true))
+    const refill = { ...idleInput, buyTool: 'disruptor' } as const
+    const seq = buyer.input(refill)
+    buyer.room.send('input', { v: ARENA_PROTOCOL, seq, ...refill })
+    const { cost, uses } = counterTools.disruptor.pack
+    await vi.waitFor(() => {
+      expect(buyer.frame!.self.toolCharges.disruptor).toBe(counterToolStartingUses + uses)
+      expect(observer.bodies.has(own.id)).toBe(true)
+    })
+    expect(world.massFlow.toolSpent).toBe(cost)
+    expect(observer.frame!.self.toolCharges.disruptor).toBe(counterToolStartingUses)
+    expect(observer.frame!.forms.find((form) => form.id === id)).not.toHaveProperty('toolCharges')
+    expect(observer.bodies.get(own.id)).not.toHaveProperty('toolCharges')
+    buyer.input({ ...idleInput, tool: 'disruptor' })
+    await vi.waitFor(() => expect(buyer.frame!.self.toolCharges.disruptor).toBe(uses))
+    const ready = buyer.frame!.self.toolReadyAt.disruptor
+    const token = buyer.room.reconnectionToken
+    await vi.waitFor(() => expect(observer.standings.connected).toBe(2), { timeout: 2500 })
+    await buyer.interrupt()
+    await vi.waitFor(() => expect(observer.standings.connected).toBe(1), { timeout: 2500 })
+    const returned = await ArenaPeer.reconnect(endpoint, token)
+    peers.push(returned)
+    await vi.waitFor(() => {
+      expect(returned.frame?.self.id).toBe(id)
+      expect(returned.frame?.self.toolCharges.disruptor).toBe(uses)
+      expect(returned.frame?.self.toolReadyAt.disruptor).toBe(ready)
+    })
+    returned.input(refill)
+    await vi.waitFor(() => expect(returned.frame!.self.toolCharges.disruptor).toBe(uses * 2))
+    expect(world.massFlow.toolSpent).toBe(2 * cost)
+  } finally {
+    await Promise.all(peers.map((peer) => peer.leave()))
+    await game.multiplayer.gracefullyShutdown(false)
+  }
+})
 
 it('sends revealed cells to an independent subscriber only inside the reveal window', async () => {
   const world = new Arena(98, 0)

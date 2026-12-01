@@ -15,6 +15,7 @@ export type {
 } from './entities.js'
 export * from './arena.js'
 export * from './evolution.js'
+export { counterToolFailure } from './counter-tools.js'
 export * from './world-events.js'
 export { toolInView, type ArenaEvent, type ArenaEventKind } from './events.js'
 export * from './fixed-step.js'

@@ -6,6 +6,8 @@ const idle = { v: ARENA_PROTOCOL, seq: 1, steering: { mode: 'idle' } }
 describe('public input boundary', () => {
   it('accepts bounded intentions and a safe sequence', () => {
     expect(isInputFrame(idle)).toBe(true)
+    expect(isInputFrame({ ...idle, buyTool: 'dust' })).toBe(true)
+    expect(isInputFrame({ ...idle, buyTool: 'wave', tool: 'wave' })).toBe(true)
     expect(
       isInputFrame({
         ...idle,
@@ -18,6 +20,11 @@ describe('public input boundary', () => {
     ).toBe(true)
   })
   it.each([
+    { ...idle, v: ARENA_PROTOCOL - 1, buyTool: 'dust' },
+    { ...idle, buyTool: 'unknown' },
+    { ...idle, buyTool: { id: 'wave', cost: 0 } },
+    { ...idle, buyTool: 'dust', uses: 2 },
+    { ...idle, toolCharges: { disruptor: 3 } },
     { ...idle, ability: 'yes' },
     { ...idle, evolve: 'hybrid' },
     { ...idle, abilityUntil: 100 },
@@ -41,5 +48,6 @@ describe('public input boundary', () => {
     expect(guestName('✨', 3)).toBe('Guest 3')
     expect(validJoin({ v: ARENA_PROTOCOL, nickname: 'a'.repeat(65) })).toBe(false)
     expect(validJoin({ v: ARENA_PROTOCOL, sessionId: 'someone else' })).toBe(false)
+    expect(validJoin({ v: ARENA_PROTOCOL - 1 })).toBe(false)
   })
 })

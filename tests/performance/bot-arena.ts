@@ -156,8 +156,9 @@ lives.sort((a, b) => a - b)
 evolutionAges.sort((a, b) => a - b)
 for (const series of [growth, mergeWait, shares]) series.sort((a, b) => a - b)
 const endMass = [...world.entities.values()].reduce((n, e) => n + e.mass, 0)
-const { spawned, adjusted, decayed, expired, departed, abilitySpent } = world.massFlow
-const error = endMass - (spawned + adjusted - decayed - expired - departed - abilitySpent)
+const { spawned, adjusted, decayed, expired, departed, abilitySpent, toolSpent } = world.massFlow
+const error =
+  endMass - (spawned + adjusted - decayed - expired - departed - abilitySpent - toolSpent)
 if (Math.abs(error) > 1e-5 || maxDecisions > botConfig.maxDecisionsPerTick)
   throw Error('Arena budget exceeded')
 console.log(
@@ -183,6 +184,7 @@ console.log(
       speciesBotSeconds: exposure,
       defeatsByEquippedSpecies: defeats,
       toolCasts,
+      toolMassSpent: toolSpent,
       splitStarts,
       successfulSplits,
       mergeSamples: mergeWait.length,

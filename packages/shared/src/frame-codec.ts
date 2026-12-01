@@ -1,7 +1,7 @@
 import type { Cell, Entity } from '@mutant-io/simulation'
 import type { ArenaSnapshot } from './multiplayer.js'
 
-/** Frequently repeated cell fields use fixed positions in MessagePack protocol v6. */
+/** Frequently repeated cell fields use fixed positions in arena MessagePack frames. */
 type CellRow = [
   id: number,
   owner: number,

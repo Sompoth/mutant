@@ -34,16 +34,15 @@ export function nextPurchased(player: Player) {
   }
   return undefined
 }
+export function packMassFailure(mass: number, cost: number) {
+  if (mass - cost < arenaConfig.metabolicFloor)
+    return 'Needs ' + (arenaConfig.metabolicFloor + cost) + ' current mass.'
+  return undefined
+}
 export function purchaseFailure(player: Player, id: Species, mass: number) {
   if (!canEvolve(player, id)) return 'Requires ' + speciesRules[id].unlockMass + ' peak mass.'
   if (player.charges[id] === 0) return 'Pack spent for this life.'
-  if (
-    player.charges[id] === undefined &&
-    mass - speciesRules[id].ability.cost < arenaConfig.metabolicFloor
-  )
-    return (
-      'Needs ' + (arenaConfig.metabolicFloor + speciesRules[id].ability.cost) + ' current mass.'
-    )
+  if (player.charges[id] === undefined) return packMassFailure(mass, speciesRules[id].ability.cost)
   return undefined
 }
 export function activeForm(player: Player | undefined, tick: number) {

@@ -10,6 +10,7 @@ import { AbilityControl, EvolutionChoice } from './Evolution'
 import { EventTools, EventBanner } from './WorldEvents'
 import { Icon } from './Icons'
 import { Joystick } from './Joystick'
+import { CounterTools } from './CounterTools'
 import { SandboxTools } from './SandboxTools'
 import { Leaderboard, Minimap } from './Survey'
 import type { PresentationSettings } from '../game/preferences'
@@ -293,30 +294,14 @@ export function Sandbox({
                   }}
                 />
               )}
-              <div className="counter-tools" role="group" aria-label="Counter-tools">
-                {state.toolSlots.map((tool) => {
-                  const { id, remaining } = tool
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className={'counter-tool ' + id}
-                      aria-label={tool.name}
-                      aria-keyshortcuts={tool.key}
-                      disabled={remaining > 0}
-                      title={tool.name + ' (' + tool.key + '). ' + tool.description}
-                      onClick={() => {
-                        session.useTool(id)
-                        surface.current?.focus({ preventScroll: true })
-                      }}
-                    >
-                      <Icon name={id} size={18} />
-                      <span>{tool.name}</span>
-                      <kbd>{remaining ? remaining + 's' : tool.key}</kbd>
-                    </button>
-                  )
-                })}
-              </div>
+              <CounterTools
+                state={state}
+                buy={(id) => session.buyTool(id)}
+                cast={(id) => {
+                  session.useTool(id)
+                  surface.current?.focus({ preventScroll: true })
+                }}
+              />
               {state.revealed && (
                 <div className="reveal-status" role="status">
                   Stealth revealed

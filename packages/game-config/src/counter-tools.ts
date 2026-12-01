@@ -1,10 +1,12 @@
 /** Surface-to-surface ranges in world units. Each tool has its own cooldown in seconds. */
 export const counterToolIds = ['disruptor', 'dust', 'wave'] as const
 export type CounterTool = (typeof counterToolIds)[number]
+export const counterToolStartingUses = 1
 export const counterTools = {
   disruptor: {
     name: 'Disruptor',
     key: '1',
+    pack: { cost: 12, uses: 3 },
     range: 620,
     cooldown: 6,
     beamRadius: 7,
@@ -14,6 +16,7 @@ export const counterTools = {
   dust: {
     name: 'Reveal Dust',
     key: '2',
+    pack: { cost: 8, uses: 2 },
     range: 290,
     cooldown: 12,
     revealSeconds: 1.5,
@@ -22,6 +25,7 @@ export const counterTools = {
   wave: {
     name: 'Repulse Wave',
     key: '3',
+    pack: { cost: 16, uses: 2 },
     range: 265,
     cooldown: 9,
     impulse: 680,

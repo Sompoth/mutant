@@ -17,7 +17,7 @@ import type {
   Steering,
 } from '@mutant-io/simulation'
 
-export const ARENA_PROTOCOL = 6
+export const ARENA_PROTOCOL = 7
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -115,13 +115,25 @@ function steering(value: unknown): value is Steering {
 export function isInputFrame(value: unknown): value is InputFrame {
   return (
     record(value) &&
-    keys(value, ['v', 'seq', 'steering', 'split', 'eject', 'evolve', 'cycle', 'ability', 'tool']) &&
+    keys(value, [
+      'v',
+      'seq',
+      'steering',
+      'split',
+      'eject',
+      'evolve',
+      'cycle',
+      'ability',
+      'tool',
+      'buyTool',
+    ]) &&
     value.v === ARENA_PROTOCOL &&
     typeof value.seq === 'number' &&
     Number.isSafeInteger(value.seq) &&
     value.seq > 0 &&
     steering(value.steering) &&
     (value.tool === undefined || isCounterTool(value.tool)) &&
+    (value.buyTool === undefined || isCounterTool(value.buyTool)) &&
     (value.cycle === undefined || typeof value.cycle === 'boolean') &&
     (value.evolve === undefined || isSpecies(value.evolve)) &&
     (value.ability === undefined || typeof value.ability === 'boolean') &&

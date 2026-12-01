@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { arenaConfig as rules, botConfig as tuning, botProfiles } from '@mutant-io/game-config'
+import {
+  arenaConfig as rules,
+  botConfig as tuning,
+  botProfiles,
+  counterTools,
+} from '@mutant-io/game-config'
 import { Arena, groupCenter, ticksFor, type Player, type PlayerInput } from '@mutant-io/simulation'
 import { ARENA_PROTOCOL, isInputFrame } from '@mutant-io/shared'
 import { BotBrain } from '../src/bots/brain.js'
@@ -302,6 +307,27 @@ it.each([
     expect(brain.held().ability).toBeUndefined()
   },
 )
+
+it('refills a depleted wave only when threatened and able to pay', () => {
+  const arena = new Arena(82, 0, 'off')
+  const player = arena.addPlayer(origin)
+  player.toolCharges.wave = 0
+  const brain = new BotBrain('Survivor', 'normal')
+  expect(brain.think(arena, player).buyTool).toBeUndefined()
+  arena.addPlayer({ x: origin.x + 160, y: origin.y }, 120)
+  const { cost, uses } = counterTools.wave.pack
+  arena.setPlayerMass(player.id, rules.metabolicFloor + cost - 1)
+  const poor = brain.think(arena, player)
+  expect(poor.buyTool).toBeUndefined()
+  expect(poor.tool).toBeUndefined()
+  arena.setPlayerMass(player.id, rules.metabolicFloor + cost)
+  const decision = brain.think(arena, player)
+  expect(decision).toMatchObject({ buyTool: 'wave', tool: 'wave' })
+  arena.step(new Map([[player.id, decision]]))
+  expect(player.toolCharges.wave).toBe(uses - 1)
+  expect(arena.massFlow.toolSpent).toBe(cost)
+  expect(brain.held().buyTool).toBeUndefined()
+})
 
 it('chooses an affordable defensive pack when its preferred pack has run out', () => {
   const arena = new Arena(33, 0),

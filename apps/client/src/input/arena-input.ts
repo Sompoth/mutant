@@ -98,7 +98,7 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   document.addEventListener(
     'focusin',
     (e) => {
-      if (editing(e.target)) clear()
+      if (editing(e.target) && !editing(e.relatedTarget)) clear()
     },
     options,
   )

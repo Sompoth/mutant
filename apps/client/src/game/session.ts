@@ -12,6 +12,8 @@ import {
 import {
   canEvolve,
   purchaseFailure,
+  packMassFailure,
+  counterToolFailure,
   eventRunning,
   type EventControl,
   type Participation,
@@ -82,6 +84,7 @@ export abstract class GameSession {
   private nextCycle = false
   private nextAbility = false
   private pendingTools: CounterTool[] = []
+  private pendingToolPurchases: CounterTool[] = []
   private inputTick = 0
   private heldEject = false
   private urgent = false
@@ -129,9 +132,12 @@ export abstract class GameSession {
       ...survey,
       species: player.species,
       charges: { ...player.charges },
+      spendableMass: Math.max(0, Math.floor(center.mass - rules.metabolicFloor)),
       toolSlots: counterToolIds.map((id) => ({
         id,
         ...counterTools[id],
+        charges: player.toolCharges[id],
+        purchaseFailure: packMassFailure(center.mass, counterTools[id].pack.cost),
         remaining: Math.max(
           0,
           Math.ceil(((player.toolReadyAt[id] ?? 0) - arena.tick) / simulationConfig.ticksPerSecond),
@@ -305,11 +311,17 @@ export abstract class GameSession {
   cycleAbility() {
     this.nextCycle = true
   }
+  buyTool(tool: CounterTool) {
+    const { player } = this.world
+    if (!player.cells.size) return
+    const failure = packMassFailure(groupCenter(player).mass, counterTools[tool].pack.cost)
+    if (failure) return this.actionNotice(failure)
+    this.pendingToolPurchases.push(tool)
+  }
   useTool(tool: CounterTool) {
     const { player, arena } = this.world
-    if (!player.cells.size) return
-    if ((player.toolReadyAt[tool] ?? 0) > arena.tick)
-      return this.actionNotice(counterTools[tool].name + ' is cooling down.')
+    const failure = counterToolFailure(player, tool, arena.tick)
+    if (failure) return this.actionNotice(failure)
     if (!this.pendingTools.includes(tool)) this.pendingTools.push(tool)
   }
   activateAbility() {
@@ -341,6 +353,7 @@ export abstract class GameSession {
     this.pending.split.length = this.pending.eject.length = 0
     this.heldEject = false
     this.pendingTools.length = 0
+    this.pendingToolPurchases.length = 0
     this.nextEvolution = undefined
     this.nextAbility = false
     this.nextCycle = false
@@ -369,7 +382,9 @@ export abstract class GameSession {
         : this.steering
       this.inputTick++
       const tool = this.pendingTools.shift()
+      const buyTool = this.pendingToolPurchases.shift()
       this.advance({
+        ...(buyTool ? { buyTool } : {}),
         ...(tool ? { tool } : {}),
         steering,
         ...(this.nextEvolution ? { evolve: this.nextEvolution } : {}),

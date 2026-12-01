@@ -65,11 +65,18 @@ function pulse(arena: Arena, caster: Player, origin: Cell, tool: 'dust' | 'wave'
   }
 }
 
+export function counterToolFailure(player: Player, tool: CounterTool, tick: number) {
+  if (!player.cells.size) return 'Respawn to use a counter-tool.'
+  if (!player.toolCharges[tool]) return counterTools[tool].name + ' is empty. Open Refill tools.'
+  if ((player.toolReadyAt[tool] ?? 0) > tick) return counterTools[tool].name + ' is cooling down.'
+  return undefined
+}
+
 /** Resolve one host-validated edge, after all players' movement and ability activations. */
 export function castCounterTool(arena: Arena, caster: Player, tool: CounterTool) {
-  if (!caster.cells.size) return
-  if ((caster.toolReadyAt[tool] ?? 0) > arena.tick) {
-    arena.actionFailures.set(caster.id, counterTools[tool].name + ' is cooling down.')
+  const failure = counterToolFailure(caster, tool, arena.tick)
+  if (failure) {
+    arena.actionFailures.set(caster.id, failure)
     return
   }
   let origin: Cell | undefined
@@ -77,6 +84,7 @@ export function castCounterTool(arena: Arena, caster: Player, tool: CounterTool)
     if (!origin || cell.mass > origin.mass || (cell.mass === origin.mass && cell.id < origin.id))
       origin = cell
   if (!origin) return
+  caster.toolCharges[tool]--
   caster.toolReadyAt[tool] = arena.tick + ticksFor(counterTools[tool].cooldown)
   caster.protectedUntil = 0
   if (isPhased(caster, arena.tick)) arena.cancelAbility(caster)

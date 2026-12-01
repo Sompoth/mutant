@@ -99,7 +99,7 @@ export function AbilityControl({
         title={'Ability locked until evolution at ' + firstUnlockMass + ' mass'}
       >
         <Icon name="lock" size={15} />
-        {'Shop at ' + firstUnlockMass}
+        {'Abilities at ' + firstUnlockMass}
       </span>
     )
   const active = state.abilityActive > 0

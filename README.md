@@ -45,13 +45,15 @@ Spiky splits one eligible cell per rival on contact during a cast. Shielded and 
 
 ## Counter-tools
 
-Every living player has all three tools from spawn. Aim with your usual steering, then press a number or tap the matching HUD button. Each tool has its own cooldown. Open **Settings → Counter-tool controls** for the descriptions during play.
+Each new life starts with one use of each tool. Aim with your usual steering, then press a number or tap its HUD button to fire. Each cast spends one use, even on a miss. The button shows how many uses remain and when the tool will be ready again.
 
-| Shortcut | Tool         | Effect                                                                                                                                                                        | Ready again |
-| -------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| **1**    | Disruptor    | Fires an aimed trace up to 620 units past your largest cell. The first physical rival blocks the shot. Hitting an active Energy Shield or Spiky Carapace ends it immediately. | 6 s         |
-| **2**    | Reveal Dust  | A pulse exposes nearby phased opponents to everyone for up to 1.5 s. Revealed Phantoms stay intangible. Range 290 units.                                                      | 12 s        |
-| **3**    | Repulse Wave | Pushes rival cells outward within 265 units. The impulse is stronger near the caster.                                                                                         | 9 s         |
+| Shortcut | Tool         | Effect                                                                                                                                                                        | Cooldown | Refill             |
+| -------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------ |
+| **1**    | Disruptor    | Fires an aimed trace up to 620 units past your largest cell. The first physical rival blocks the shot. Hitting an active Energy Shield or Spiky Carapace ends it immediately. | 6 s      | 3 uses for 12 mass |
+| **2**    | Reveal Dust  | A pulse exposes nearby phased opponents to everyone for up to 1.5 s. Revealed Phantoms stay intangible. Range 290 units.                                                      | 12 s     | 2 uses for 8 mass  |
+| **3**    | Repulse Wave | Pushes rival cells outward within 265 units. The impulse is stronger near the caster.                                                                                         | 9 s      | 2 uses for 16 mass |
+
+Open **Refill** beside the tool buttons to buy packs with your current mass. Purchases leave at least 10 mass across your cells. You can stock up during cooldown. Unused charges last until death and survive a reconnect to the same life. Open **Settings → Counter-tool controls** for the tool descriptions during play.
 
 Pulse range is measured between cell edges. Spawn protection resists all three tools. Equipment, remaining charges and the original ability cooldown survive disruption. [Balance observations](BALANCE_LOG.md)
 

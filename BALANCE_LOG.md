@@ -1,6 +1,6 @@
 # Stage 9 balance log
 
-Three counter-tools are available from the start of every life. Each answers a specific encounter without requiring a purchased pack. Tool use counts as aggression and ends the caster's spawn protection or stealth. Death resets tool timers. A reconnect preserves the current life.
+Each new life starts with one free use of Disruptor, Reveal Dust and Repulse Wave. Casting a tool ends the caster's spawn protection or stealth. Reconnecting preserves the current life’s stock and cooldowns. Respawning restores the starter stock.
 
 | Tool             | Previous interaction                                                             | New interaction                                                                                                                                                                         | Design choice                                                                                                                                     |
 | ---------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -9,6 +9,12 @@ Three counter-tools are available from the start of every life. Each answers a s
 | Repulse Wave · 3 | Retreat relied on movement, splitting or a purchased ability.                    | A 265-unit pulse adds an outward impulse to each eligible opposing cell. The maximum added impulse is 680 world units/s and the resulting impulse is capped at 760.                     | Independent 9-second cooldown. Distance reduces impulse, and existing drag provides deceleration. Mass, ownership and merge timers are preserved. |
 
 All casts originate at the largest owned cell, with cell ID breaking ties. Casts resolve after ordinary movement and same-tick ability activations, in owner-ID order. Spawn protection resists opposing tools. The wave respects phasing. An accepted offensive use by the caster ends its stealth. [Central settings](packages/game-config/src/counter-tools.ts) · [Simulation tests](packages/simulation/test/counter-tools.test.ts)
+
+## Counter-tool refills
+
+Players can buy another pack of any tool throughout a life. Disruptor costs 12 mass for three uses, Reveal Dust costs 8 for two, and Repulse Wave costs 16 for two. Prices come from current body mass, proportionally across owned cells, with 10 mass reserved. Refills stack and leave cooldowns running. A miss uses one charge. Refilling alone preserves protection and stealth. Room AI buys through the same rules when it needs an empty tool and can afford the pack.
+
+With refills enabled, 40 bots played 27,000 ticks on seed 1701. They spent 12,132 mass on tools and cast 257 Disruptors, 257 dust pulses and 1,335 waves. Final mass reconciled within 0.00001. [Seeded workload](tests/performance/bot-arena.ts)
 
 ## Wall ricochets
 

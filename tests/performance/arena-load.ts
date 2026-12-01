@@ -119,7 +119,9 @@ async function measure(count: number, endpoint: string) {
             : { mode: 'direction' as const, x: Math.cos(theta), y: Math.sin(theta) }
         const tool = counterToolIds[(i + Math.floor(cycle / 65)) % counterToolIds.length]!
         peer.input({
-          ...((cycle + i) % 65 === 2 ? { tool } : {}),
+          ...((cycle + i) % 65 === 2
+            ? { tool, ...(peer.frame.self.toolCharges[tool] === 0 ? { buyTool: tool } : {}) }
+            : {}),
           ...(i % 3 === 0 && (cycle + i) % 120 === 8
             ? { evolve: speciesChoices[i % 4]!, ability: true }
             : {}),

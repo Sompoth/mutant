@@ -29,8 +29,11 @@ function firstCell(player: Player) {
 function checkMass(arena: Arena) {
   let mass = 0
   for (const entity of arena.entities.values()) mass += entity.mass
-  const { spawned, adjusted, decayed, expired, departed, abilitySpent } = arena.massFlow
-  expect(mass).toBeCloseTo(spawned + adjusted - decayed - expired - departed - abilitySpent, 8)
+  const { spawned, adjusted, decayed, expired, departed, abilitySpent, toolSpent } = arena.massFlow
+  expect(mass).toBeCloseTo(
+    spawned + adjusted - decayed - expired - departed - abilitySpent - toolSpent,
+    8,
+  )
 }
 
 describe('movement, mass and bounds', () => {

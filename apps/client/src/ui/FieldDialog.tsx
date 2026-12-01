@@ -4,10 +4,12 @@ export function FieldDialog({
   title,
   close,
   children,
+  dismissOnBackdrop = false,
 }: {
   title: string
   close: () => void
   children: ReactNode
+  dismissOnBackdrop?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null),
     id = useId()
@@ -22,6 +24,17 @@ export function FieldDialog({
       className="settings-dialog lobby-dialog"
       aria-labelledby={id}
       onCancel={close}
+      onClick={(event) => {
+        if (!dismissOnBackdrop || event.target !== event.currentTarget) return
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
+        if (
+          event.clientX < left ||
+          event.clientX > right ||
+          event.clientY < top ||
+          event.clientY > bottom
+        )
+          close()
+      }}
     >
       <div className="settings-head">
         <h2 id={id}>{title}</h2>

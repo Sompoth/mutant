@@ -4,6 +4,9 @@ import {
   worldEventRules,
   speciesRules,
   isSpecies,
+  isCounterTool,
+  counterTools,
+  counterToolStartingUses,
   type CounterTool,
 } from '@mutant-io/game-config'
 import {
@@ -28,6 +31,7 @@ import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 import { moveCell, updateAim, separateSiblings } from './movement.js'
 import {
   purchaseFailure,
+  packMassFailure,
   nextPurchased,
   activeForm,
   activeAbility,
@@ -59,6 +63,7 @@ export class Arena {
   readonly actionFailures = new Map<number, string>()
   readonly massFlow = {
     abilitySpent: 0,
+    toolSpent: 0,
     spawned: 0,
     adjusted: 0,
     decayed: 0,
@@ -166,7 +171,7 @@ export class Arena {
   addPlayer(position: Point, mass: number = rules.startMass): Player {
     if (radiusForMass(mass) > rules.size / 2) throw new RangeError('Spawn mass exceeds arena size')
     const player: Player = {
-      ...neutralEvolution(),
+      ...neutralEvolution(counterToolStartingUses),
       id: this.nextId++,
       cells: new Set(),
       aim: { x: 1, y: 0 },
@@ -246,7 +251,7 @@ export class Arena {
       this.deathPoints.delete(id)
       this.newCell(player, point, rules.startMass)
       Object.assign(player, {
-        ...neutralEvolution(),
+        ...neutralEvolution(counterToolStartingUses),
         bornAt: this.tick,
         diedAt: null,
         protectedUntil: 0,
@@ -330,6 +335,25 @@ export class Arena {
     const first = player.cells.values().next().value
     if (first) this.record('ability-end', first)
   }
+  private spendPackMass(player: Player, totalMass: number, cost: number) {
+    const fraction = 1 - cost / totalMass
+    for (const cell of player.cells) {
+      setMass(cell, cell.mass * fraction)
+      this.index.update(cell)
+    }
+  }
+  private buyTool(player: Player, tool: CounterTool) {
+    const { cost, uses } = counterTools[tool].pack
+    const mass = groupCenter(player).mass
+    const failure = packMassFailure(mass, cost)
+    if (failure) {
+      this.actionFailures.set(player.id, failure)
+      return
+    }
+    this.spendPackMass(player, mass, cost)
+    this.massFlow.toolSpent += cost
+    player.toolCharges[tool] += uses
+  }
   private evolutionInput(player: Player, input: PlayerInput, mass: number) {
     const first = player.cells.values().next().value!
     if (player.abilityUntil && this.tick >= player.abilityUntil) this.cancelAbility(player)
@@ -348,10 +372,7 @@ export class Arena {
       }
       if (player.charges[equip] === undefined) {
         const pack = speciesRules[equip].ability
-        for (const cell of player.cells) {
-          setMass(cell, cell.mass * (1 - pack.cost / mass))
-          this.index.update(cell)
-        }
+        this.spendPackMass(player, mass, pack.cost)
         this.massFlow.abilitySpent += pack.cost
         player.charges[equip] = pack.charges
       }
@@ -680,7 +701,8 @@ export class Arena {
       const center = groupCenter(player)
       updateAim(player, input.steering, center)
       this.evolutionInput(player, input, center.mass)
-      if (input.tool) casts.push({ player, tool: input.tool })
+      if (input.buyTool && isCounterTool(input.buyTool)) this.buyTool(player, input.buyTool)
+      if (input.tool && isCounterTool(input.tool)) casts.push({ player, tool: input.tool })
       if (input.split || input.eject) player.protectedUntil = 0
       if (input.split) this.split(player)
       if (input.eject) this.eject(player)
