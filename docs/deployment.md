@@ -4,7 +4,7 @@ The production stack runs one Node process, PostgreSQL 16 and Caddy on `mutant-p
 
 ## Build and transfer a release
 
-From the Windows checkout, run the following after the release source is committed. The build script exports tracked files at the chosen commit, builds Linux AMD64 images, embeds the revision as an OCI label and writes a checksummed bundle under `.tools/releases/<commit>`. Build on the workstation to preserve VM memory.
+From the Windows checkout, run the following after the release source is committed. The build script exports tracked files at the chosen commit, builds Linux AMD64 images, embeds the revision as an OCI label and writes a checksummed bundle under `.tools/releases/<commit>`. Build on the workstation to preserve VM memory. To reproduce an existing release, pass the source revision recorded in the [release report](../POC_RELEASE_REPORT.md) and use that same revision when selecting the bundle.
 
 ```powershell
 .\deploy\build-release.ps1 -Revision HEAD
@@ -60,9 +60,12 @@ From a separate workstation, use the committed verification commands with the pr
 $env:PLAYTEST_BASE_URL = 'https://playmutant.io'
 pnpm exec tsx tests/deployment/online.ts
 pnpm exec tsx tests/deployment/browser.ts
-pnpm exec tsx tests/deployment/room-check.ts 25
+pnpm exec tsx tests/deployment/room-check.ts 25 --minute
 pnpm exec tsx tests/deployment/room-check.ts --events
+pnpm exec tsx tests/deployment/guest-restart.ts --mission-only
 ```
+
+To verify a public guest across an approved maintenance window, run `pnpm exec tsx tests/deployment/guest-restart.ts --wait-for-operator` from the workstation with the same `PLAYTEST_BASE_URL`. It plays a public life, buys and equips Tidal Ink, and holds the guest cookie in memory. Wait for its prompt. After the database and game are healthy again, press Enter to compare the complete guest profile. The container restart is a separate operator action.
 
 The Linux host has 3 vCPUs and 3,814 MiB usable RAM. Container memory ceilings are 1,408 MiB for the game, 640 MiB for PostgreSQL and 256 MiB for Caddy. Node has a 768 MiB old-space limit. PostgreSQL uses 96 MiB shared buffers, 2 MiB per work operation and 32 connections. Per-room capacity and the participant target start at 25. Two active rooms share one simulation process. Monitor snapshot and tick times, memory and disconnects during the external playtest before raising these numbers.
 

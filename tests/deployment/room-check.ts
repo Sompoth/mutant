@@ -11,6 +11,7 @@ assert.equal(origin.protocol, 'https:')
 const endpoint = origin.origin.replace(/^https:/, 'wss:') + '/arena-net'
 const watchEvents = process.argv.includes('--events')
 const guests = watchEvents ? 2 : Number(process.argv[2] ?? 10)
+const sampleMs = process.argv.includes('--minute') ? 60000 : 15000
 assert.ok([2, 10, 25].includes(guests))
 const password = randomBytes(12).toString('hex')
 async function post(path: string, body: unknown) {
@@ -65,7 +66,7 @@ try {
     frameStart = peers.reduce((sum, p) => sum + p.frames, 0),
     tick = host.frame!.tick
   let turn = 0
-  const deadline = start + (watchEvents ? 540000 : 15000)
+  const deadline = start + (watchEvents ? 540000 : sampleMs)
   while (performance.now() < deadline) {
     turn++
     for (const [i, peer] of peers.entries()) {

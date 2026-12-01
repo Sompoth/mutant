@@ -3,14 +3,16 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
-import { chromium, expect, type Page } from '@playwright/test'
+import { chromium, expect as playwrightExpect, type Page } from '@playwright/test'
 import { arenaConfig, sandboxConfig } from '@mutant-io/game-config'
 
 const origin = new URL(process.env.PLAYTEST_BASE_URL || 'https://localhost:18443')
 assert.equal(origin.protocol, 'https:')
+const expect = playwrightExpect.configure({ timeout: 20000 })
 const output = join('.tools', 'stage10', origin.hostname)
 await mkdir(output, { recursive: true })
 const args: string[] = []
+const engineReadyMs: Record<string, number> = {}
 // Trust the single rehearsal leaf only after Node validates its hostname and the supplied test CA.
 if (origin.hostname === 'localhost') {
   const leaf = await new Promise<Buffer>((resolve, reject) => {
@@ -61,8 +63,11 @@ try {
     [a, 'desktop'],
     [b, 'mobile'],
   ] as const) {
+    const started = performance.now()
     await page.goto(origin.origin + '/?playtest=internal')
-    await expect(page.getByText('Engine ready', { exact: true })).toBeVisible()
+    await expect(page.getByText('Engine ready', { exact: true })).toBeVisible({ timeout: 45000 })
+    engineReadyMs[label] = Math.round(performance.now() - started)
+    await expect(page.getByText('Server online', { exact: true })).toBeVisible()
     await shot(page, label + '-lobby')
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByLabel('Share anonymous playtest activity').check()
@@ -86,6 +91,7 @@ try {
   await expect(joinDialog.getByRole('alert')).toContainText('Incorrect room password')
   await joinDialog.getByLabel('Room password').fill('field-check')
   await joinDialog.getByRole('button', { name: 'Join arena' }).click()
+  await expect(b.getByLabel('Playable online specimen arena')).toBeVisible()
   await expect(a.getByLabel('Connected players')).toHaveText('2')
   await expect(b.getByLabel('Connected players')).toHaveText('2')
   await expect(b.getByLabel('Room ID')).toHaveText((await a.getByLabel('Room ID').textContent())!)
@@ -138,6 +144,7 @@ try {
     JSON.stringify({
       origin: origin.origin,
       chromium: browser.version(),
+      engineReadyMs,
       independentBrowserContexts: 2,
       secureSockets: sockets.length,
       privateInvite: true,
@@ -148,6 +155,18 @@ try {
       pageErrors: errors.length,
     }),
   )
+} catch (error) {
+  for (const [label, page] of [
+    ['desktop', a],
+    ['mobile', b],
+  ] as const) {
+    console.error(label, {
+      engineReadyMs: engineReadyMs[label],
+      alerts: await page.getByRole('alert').allTextContents(),
+      sockets: sockets.length,
+    })
+  }
+  throw error
 } finally {
   await browser.close()
 }
