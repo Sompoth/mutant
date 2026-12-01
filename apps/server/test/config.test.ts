@@ -30,6 +30,7 @@ describe('server configuration', () => {
       snapshotHz: 10,
       graceSeconds: 2,
       protectionSeconds: 1,
+      lagCompensationMs: 250,
       populationTarget: 40,
       botDifficulty: 'normal',
       botDiagnostics: false,
@@ -37,6 +38,8 @@ describe('server configuration', () => {
     })
     expect(() => readArenaOptions({ SNAPSHOT_HZ: '31' })).toThrow('SNAPSHOT_HZ')
     expect(() => readArenaOptions({ ROOM_CAPACITY: '0' })).toThrow('ROOM_CAPACITY')
+    expect(readArenaOptions({ LAG_COMPENSATION_MS: '0' }).lagCompensationMs).toBe(0)
+    expect(() => readArenaOptions({ LAG_COMPENSATION_MS: '501' })).toThrow('LAG_COMPENSATION_MS')
   })
 
   it('accepts an empty AI population and restricts the decision inspector to development', () => {

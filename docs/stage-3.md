@@ -18,7 +18,7 @@ The server sanitizes guest nicknames and binds ownership to a reserved Colyseus 
 
 During a disconnect, steering stops and cells remain in play. A bearer reconnection token held by the running tab can recover the same seat for 12 seconds by default. A reconnect receives a fresh baseline, including any death that happened while away. Deliberate leave or expiry removes the guest’s cells. Refreshing the page creates a fresh session. After room loss, the HUD offers **Join new arena** and **Return to field**. Rooms live in server memory.
 
-Set `ROOM_CAPACITY`, `SNAPSHOT_HZ`, `SPAWN_PROTECTION_SECONDS` or `RECONNECT_SECONDS` to override defaults. The server advertises its reconnect window in each baseline. The Vite and nginx proxies serve both matchmaking HTTP and WebSocket upgrades under `/arena-net/` on the page’s origin.
+Set `ROOM_CAPACITY`, `SNAPSHOT_HZ`, `SPAWN_PROTECTION_SECONDS`, `RECONNECT_SECONDS` or the server-only `LAG_COMPENSATION_MS` (0–500, default 250) to override defaults. The server advertises its reconnect window in each baseline. The Vite and nginx proxies serve both matchmaking HTTP and WebSocket upgrades under `/arena-net/` on the page’s origin.
 
 ## Gameplay tuning
 

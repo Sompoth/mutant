@@ -200,10 +200,15 @@ export class OnlineSession extends GameSession {
       if (frame.self.diedAt !== null && this.getSnapshot().alive) this.stop()
       this.network!.state = 'live'
       this.network!.detail = ''
-      for (const e of frame.events) {
+      for (const e of frame.events)
         if (e.owner === frame.self.id && e.kind === 'split') trackPlaytest('first_split')
-        this.dispatch(e)
-      }
+      // Outcomes already shown as confirmed predictions are not replayed.
+      for (const e of this.replica.dispatchable) this.dispatch(e)
+      for (const e of this.replica.takeNotices())
+        if (e.disrupted)
+          this.actionNotice(
+            e.disrupted === 'shield' ? 'Energy Shield disrupted' : 'Spiky Carapace disrupted',
+          )
       if (frame.baseline || this.getSnapshot().alive !== (frame.self.diedAt === null))
         this.publish()
     })
@@ -297,6 +302,8 @@ export class OnlineSession extends GameSession {
       ...(eject ? { eject: true } : {}),
       v: ARENA_PROTOCOL,
       seq: this.replica.nextSeq,
+      // The host tick of the remote poses on screen, for bounded rival lag compensation.
+      view: Math.max(0, Math.round(this.replica.clock.displayTick)),
     }
     const quiet =
       input.steering.mode === 'idle' &&
@@ -308,7 +315,10 @@ export class OnlineSession extends GameSession {
         (c) => !c.vx && !c.vy && Math.abs(c.impulseX) + Math.abs(c.impulseY) < 0.01,
       )
     const predicted = !quiet && this.world.player.diedAt === null && this.replica.predict(frame)
-    if (predicted) this.outgoing.push(frame)
+    if (predicted) {
+      this.outgoing.push(frame)
+      for (const e of this.replica.takePredicted()) this.dispatch(e)
+    }
     const edge =
       !this.lastIntent ||
       input.steering.mode !== this.lastIntent.mode ||
@@ -350,6 +360,10 @@ export class OnlineSession extends GameSession {
         queuedBytes: this.meter.queued,
         serverQueued: t?.queuedBytes ?? null,
         skipped: t?.skipped ?? 0,
+        pendingInteractions: this.replica.interactions.size,
+        confirmMs: this.replica.interactions.stats.confirmMs,
+        rejectedPredictions: this.replica.interactions.stats.rejected,
+        confirmedPredictions: this.replica.interactions.stats.confirmed,
       }
   }
   override displayCells() {
@@ -365,6 +379,9 @@ export class OnlineSession extends GameSession {
     return e.kind === 'cell' && e.owner === this.world.player.id
       ? this.replica.localTick
       : this.replica.clock.displayTick
+  }
+  override authoritativePose(e: Entity) {
+    return (e.kind === 'cell' && this.replica.authoritative.get(e.id)) || e
   }
   override positionOf(e: Entity, alpha: number) {
     return this.replica.position(e, alpha)

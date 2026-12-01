@@ -31,6 +31,12 @@ export function readArenaOptions(
     graceSeconds: setting('RECONNECT_SECONDS', networkConfig.graceSeconds, 60),
     protectionSeconds: setting('SPAWN_PROTECTION_SECONDS', networkConfig.protectionSeconds, 15),
     snapshotHz: setting('SNAPSHOT_HZ', networkConfig.snapshotHz, simulationConfig.ticksPerSecond),
+    lagCompensationMs: setting(
+      'LAG_COMPENSATION_MS',
+      networkConfig.lagCompensationMs,
+      networkConfig.maxLagCompensationMs,
+      0,
+    ),
   }
 }
 export interface ServerConfig {

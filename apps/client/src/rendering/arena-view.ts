@@ -10,6 +10,7 @@ import { drawEventField } from './event-field'
 import { openSurface } from './surface'
 import { FieldFeedback } from './feedback'
 import { ToolEffects } from './tool-effects'
+import { CollisionOverlay } from './collision-overlay'
 
 interface SpecimenView {
   body: Organism
@@ -54,6 +55,8 @@ export async function mountArena(
     labels,
     overlay,
   )
+  const collisions = import.meta.env.DEV ? new CollisionOverlay() : undefined
+  if (collisions) world.addChild(collisions.node)
   app.stage.addChild(world)
   boundary
     .rect(1, 1, arenaConfig.size - 2, arenaConfig.size - 2)
@@ -361,6 +364,7 @@ export async function mountArena(
       m.view.body.node.scale.set(1 - 0.8 * blend)
       m.view.body.node.alpha = 1 - blend
     }
+    collisions?.update(session, alpha, zoom)
     if (trail) lastTrail = seconds
     for (let i = foodCount; i < foodSprites.length; i++) foodSprites[i]!.visible = false
     for (const [id, view] of views) if (view.frame !== frame) dropView(id, view)

@@ -1,11 +1,17 @@
 import { counterTools, type CounterTool } from '@mutant-io/game-config'
 import type { Arena } from './arena.js'
-import type { Cell, Player, Point } from './entities.js'
+import type { Cell, Entity, Player, Point } from './entities.js'
+import type { SpatialHash } from './spatial-hash.js'
 import { moveWithinWalls } from './walls.js'
 import { activeAbility, isPhased } from './evolution.js'
 import { ticksFor } from './fixed-step.js'
 
-function disrupt(arena: Arena, caster: Player, origin: Cell) {
+export interface ToolWorld {
+  readonly index: SpatialHash<Entity>
+  readonly players: ReadonlyMap<number, Player>
+}
+/** The Disruptor's banked path and first eligible rival hit. Pure: it changes nothing. */
+export function traceDisruptor(world: ToolWorld, caster: Player, origin: Cell, tick: number) {
   const rule = counterTools.disruptor
   const reach = origin.radius + rule.range
   const end = { x: origin.x, y: origin.y, radius: 0 }
@@ -14,22 +20,37 @@ function disrupt(arena: Arena, caster: Player, origin: Cell) {
   const ricochets: Point[] = []
   let from: Point = origin
   for (const to of [...turns, end]) {
-    const hit = arena.index.firstHit(from, to, rule.beamRadius, (body): body is Cell => {
+    const hit = world.index.firstHit(from, to, rule.beamRadius, (body): body is Cell => {
       if (body.kind !== 'cell' || body.owner === caster.id) return false
-      const target = arena.players.get(body.owner)!
-      return !isPhased(target, arena.tick) && target.protectedUntil <= arena.tick
+      const target = world.players.get(body.owner)
+      return !!target && !isPhased(target, tick) && target.protectedUntil <= tick
     })
-    if (hit) {
-      const rival = arena.players.get(hit.body.owner)!
-      const effect = activeAbility(rival, arena.tick)?.effect
-      const disrupted = effect === 'shield' || effect === 'spikes' ? effect : undefined
-      if (disrupted) arena.cancelAbility(rival)
-      return { x: hit.x, y: hit.y, ricochets, disrupted }
-    }
+    if (hit) return { x: hit.x, y: hit.y, ricochets, hit: hit.body }
     if (to !== end) ricochets.push(to)
     from = to
   }
-  return { x: end.x, y: end.y, ricochets }
+  return { x: end.x, y: end.y, ricochets, hit: undefined }
+}
+/** The largest owned cell, lowest ID on ties, is the origin of every counter-tool. */
+export function toolOrigin(cells: Iterable<Cell>) {
+  let origin: Cell | undefined
+  for (const cell of cells)
+    if (!origin || cell.mass > origin.mass || (cell.mass === origin.mass && cell.id < origin.id))
+      origin = cell
+  return origin
+}
+function disrupt(
+  arena: Arena,
+  caster: Player,
+  origin: Cell,
+): { x: number; y: number; ricochets: Point[]; disrupted?: 'shield' | 'spikes' } {
+  const { hit, ...path } = traceDisruptor(arena, caster, origin, arena.tick)
+  if (!hit) return path
+  const rival = arena.players.get(hit.owner)!
+  const effect = activeAbility(rival, arena.tick)?.effect
+  const disrupted = effect === 'shield' || effect === 'spikes' ? effect : undefined
+  if (disrupted) arena.cancelAbility(rival)
+  return disrupted ? { ...path, disrupted } : path
 }
 
 function pulse(arena: Arena, caster: Player, origin: Cell, tool: 'dust' | 'wave') {
@@ -79,10 +100,7 @@ export function castCounterTool(arena: Arena, caster: Player, tool: CounterTool)
     arena.actionFailures.set(caster.id, failure)
     return
   }
-  let origin: Cell | undefined
-  for (const cell of caster.cells)
-    if (!origin || cell.mass > origin.mass || (cell.mass === origin.mass && cell.id < origin.id))
-      origin = cell
+  const origin = toolOrigin(caster.cells)
   if (!origin) return
   caster.toolCharges[tool]--
   caster.toolReadyAt[tool] = arena.tick + ticksFor(counterTools[tool].cooldown)

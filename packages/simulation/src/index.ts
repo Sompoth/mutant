@@ -22,8 +22,10 @@ export type {
   Steering,
 } from './entities.js'
 export * from './arena.js'
+export * from './absorption.js'
 export * from './evolution.js'
-export { counterToolFailure } from './counter-tools.js'
+export { counterToolFailure, toolOrigin, traceDisruptor } from './counter-tools.js'
+export { moveWithinWalls } from './walls.js'
 export * from './world-events.js'
 export { toolInView, type ArenaEvent, type ArenaEventKind } from './events.js'
 export * from './fixed-step.js'

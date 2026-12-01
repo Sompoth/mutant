@@ -51,7 +51,12 @@ function p95(v: number[]) {
 async function installProbe(tab: Page) {
   await tab.evaluate(async () => {
     // Only the test page instruments the ordinary render loop. No gameplay hooks ship in the bundle.
-    const moduleUrl = '/src/game/session.ts'
+    // Hook the module instance the app loaded; Vite may serve it under /@fs/ outside the root.
+    const moduleUrl =
+      performance
+        .getEntriesByType('resource')
+        .map((e) => e.name)
+        .find((name) => /\/src\/game\/session\.ts(\?|$)/.test(name)) ?? '/src/game/session.ts'
     const { GameSession: Session } = (await import(moduleUrl)) as {
       GameSession: { prototype: BrowserSession }
     }

@@ -117,6 +117,7 @@ During play, rank compares the total mass of living players and practice dummies
 | `pnpm load:arena`                       | Measure 10, 25 and 50 WebSocket guests with the regular AI population policy.                                               |
 | `pnpm profile:network`                  | Exercise the real SDK and predicted replica at four simulated round-trip latencies with jitter and reconnects.              |
 | `pnpm profile:latency`                  | Drive two independent Chromium clients at seven RTT settings with seeded jitter and ordered TCP loss-recovery stalls.       |
+| `pnpm profile:interactions`             | Time local feedback and host confirmation for food, hazard, eject, ability and tool at seven RTT settings.                  |
 | `pnpm profile:interest`                 | Measure subscriber frame construction and compare encoded cell bytes.                                                       |
 | `pnpm soak:arena`                       | Run a five-minute, 25-guest room with reconnect, replacement and post-GC checkpoints.                                       |
 | `pnpm lint`                             | Run ESLint, including React Hooks rules.                                                                                    |

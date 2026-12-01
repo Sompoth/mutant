@@ -197,6 +197,18 @@ export function Sandbox({
             />
           )}
           {!tutorial && <Leaderboard state={state} />}
+          {import.meta.env.DEV && !tutorial && (
+            <label className="collision-toggle hud-panel">
+              <input
+                type="checkbox"
+                defaultChecked={session.showCollisions}
+                onChange={(e) => {
+                  session.showCollisions = e.currentTarget.checked
+                }}
+              />{' '}
+              Collision diagnostics
+            </label>
+          )}
           {import.meta.env.DEV && !tutorial && live && state.eventTools && (
             <EventTools session={session} />
           )}

@@ -38,10 +38,10 @@ import {
   activeForm,
   activeAbility,
   isPhased,
-  absorptionRatio,
   abilityFailure,
 } from './evolution.js'
 import { castCounterTool } from './counter-tools.js'
+import { absorptionVerdict, hazardAngle, hazardPieces } from './absorption.js'
 import { WorldEvents } from './world-events.js'
 import { SpatialHash } from './spatial-hash.js'
 import { moveWithinWalls } from './walls.js'
@@ -73,6 +73,8 @@ export class Arena {
     departed: 0,
   }
   private spikeContacts = new Map<number, Set<number>>()
+  /** Ticks a rival pose may be rewound for an attacker's view. 0 disables compensation. */
+  lagCompensationTicks = 0
   private nextId = 1
   private randomState: number
 
@@ -625,52 +627,80 @@ export class Arena {
       }
     }
   }
+  /** Rival poses at the end of recent ticks, kept only while lag compensation is enabled. */
+  private poseHistory = new Map<
+    number,
+    Map<number, { x: number; y: number; radius: number; guarded: boolean }>
+  >()
+  private views = new Map<number, number>()
+  /** Rival absorptions that succeeded only against a recent historical pose. */
+  lagCompensatedAbsorptions = 0
+  private recordPoses() {
+    const cap = this.lagCompensationTicks
+    if (cap <= 0) {
+      this.poseHistory.clear()
+      return
+    }
+    const poses = new Map<number, { x: number; y: number; radius: number; guarded: boolean }>()
+    for (const player of this.players.values()) {
+      // A pose taken while shielded or defending can never justify a later absorption.
+      const guarded =
+        player.protectedUntil > this.tick ||
+        isPhased(player, this.tick) ||
+        !!activeAbility(player, this.tick)?.blocksDueling
+      for (const c of player.cells) poses.set(c.id, { x: c.x, y: c.y, radius: c.radius, guarded })
+    }
+    this.poseHistory.set(this.tick, poses)
+    this.poseHistory.delete(this.tick - cap - 1)
+  }
+  /**
+   * The pose a lagging attacker saw. The view is clamped to the configured window, the target must
+   * still touch the attacker now, and every current mass, protection and defense rule still applies.
+   */
+  private compensatedPose(cell: Cell, target: Cell) {
+    const view = this.views.get(cell.owner)
+    if (view === undefined || this.lagCompensationTicks <= 0) return undefined
+    const tick = Math.max(this.tick - this.lagCompensationTicks, Math.min(this.tick - 1, view))
+    const pose = this.poseHistory.get(tick)?.get(target.id)
+    if (!pose || pose.guarded) return undefined
+    if (Math.hypot(cell.x - target.x, cell.y - target.y) > cell.radius + target.radius)
+      return undefined
+    return pose
+  }
   private interact(cell: Cell) {
     const player = this.players.get(cell.owner)!
     if (isPhased(player, this.tick)) return
     const r = cell.radius
-    const protectedPlayer = player.protectedUntil > this.tick
     const nearby = this.index.query(cell.x - r, cell.y - r, cell.x + r, cell.y + r)
     for (const target of nearby) {
-      const distance = Math.hypot(cell.x - target.x, cell.y - target.y)
       if (target.kind === 'hazard') {
-        if (distance > cell.radius + target.radius) continue
-        if (
-          protectedPlayer ||
-          cell.mass < rules.hazardMinMass ||
-          cell.mass + target.mass > largestFittingMass
-        )
-          continue
+        const pieces = hazardPieces(player, cell, target, this.tick)
+        if (!pieces) continue
         this.remove(target)
         this.relocated.push({ x: target.x, y: target.y })
+        const angle = hazardAngle(cell, target)
         setMass(cell, cell.mass + target.mass)
-        const pieces = Math.min(rules.hazardPieces, 1 + rules.maxCells - player.cells.size)
-        if (pieces > 1) this.divide(player, cell, pieces, this.random() * 2 * Math.PI)
+        if (pieces > 1) this.divide(player, cell, pieces, angle)
         this.index.update(cell)
         this.record(pieces > 1 ? 'fracture' : 'feed', cell, target)
         continue
       }
-      if (
-        target.kind === 'cell' &&
-        (target.owner === cell.owner ||
-          protectedPlayer ||
-          this.players.get(target.owner)!.protectedUntil > this.tick ||
-          activeAbility(player, this.tick)?.blocksDueling ||
-          activeAbility(this.players.get(target.owner), this.tick)?.blocksDueling ||
-          cell.mass < target.mass * absorptionRatio(this.players.get(target.owner)!, this.tick))
-      )
-        continue
-      if (
-        target.kind === 'pellet' &&
-        target.owner === cell.owner &&
-        this.tick < target.edibleByOwnerAt
-      )
-        continue
-      if (
-        distance > cell.radius - target.radius * rules.consumeDepth ||
-        cell.mass + target.mass > largestFittingMass
-      )
-        continue
+      let verdict = absorptionVerdict(this, cell, target)
+      if (verdict.reason === 'distance' && target.kind === 'cell') {
+        const pose = this.compensatedPose(cell, target)
+        // Use the larger of the historical and current radius so rewinding never widens the reach.
+        if (pose) {
+          verdict = absorptionVerdict(
+            this,
+            cell,
+            target,
+            pose,
+            Math.max(pose.radius, target.radius),
+          )
+          if (!verdict.reason) this.lagCompensatedAbsorptions++
+        }
+      }
+      if (verdict.reason) continue
       if (target.kind === 'food') this.worldEvents.collect(player.id, target)
       this.remove(target)
       setMass(cell, cell.mass + target.mass)
@@ -698,6 +728,8 @@ export class Arena {
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
       const input = inputs?.get(player.id) ?? idleInput
+      if (input.view === undefined) this.views.delete(player.id)
+      else this.views.set(player.id, input.view)
       const center = groupCenter(player)
       updateAim(player, input.steering, center)
       this.evolutionInput(player, input, center.mass)
@@ -763,5 +795,6 @@ export class Arena {
     this.replaceHazards()
     const replenish = Math.min(rules.foodPerTick, this.foodTarget - this.foodCount)
     for (let i = 0; i < replenish; i++) this.addFood()
+    this.recordPoses()
   }
 }

@@ -18,7 +18,8 @@ import type {
   Steering,
 } from '@mutant-io/simulation'
 
-export const ARENA_PROTOCOL = 8
+/** 9 adds the optional presentation `view` tick to inputs and control batches. */
+export const ARENA_PROTOCOL = 9
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -131,6 +132,7 @@ export function isInputFrame(value: unknown): value is InputFrame {
       'tool',
       'buyTool',
       'buyAbility',
+      'view',
     ]) &&
     value.v === ARENA_PROTOCOL &&
     typeof value.seq === 'number' &&
@@ -144,8 +146,12 @@ export function isInputFrame(value: unknown): value is InputFrame {
     (value.evolve === undefined || isSpecies(value.evolve)) &&
     (value.ability === undefined || typeof value.ability === 'boolean') &&
     (value.split === undefined || typeof value.split === 'boolean') &&
-    (value.eject === undefined || typeof value.eject === 'boolean')
+    (value.eject === undefined || typeof value.eject === 'boolean') &&
+    (value.view === undefined || viewTick(value.view))
   )
+}
+function viewTick(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 export function sameSteering(a: Steering, b: Steering) {
   return (
@@ -166,14 +172,19 @@ export function hasInputAction(i: PlayerInput) {
 }
 export interface ControlBatch {
   first: number
-  steps: (PlayerInput | null)[]
+  /** Presentation tick of the first step. Each later step is one tick newer. */
+  view?: number
+  steps: (Omit<PlayerInput, 'view'> | null)[]
 }
 export function packControls(frames: readonly InputFrame[]): ControlBatch {
+  const view = frames[0]!.view
   return {
     first: frames[0]!.seq,
-    steps: frames.map(({ v, seq, ...input }, i) => {
+    ...(view === undefined ? {} : { view }),
+    steps: frames.map(({ v, seq, view, ...input }, i) => {
       void v
       void seq
+      void view
       if (i && !hasInputAction(input) && sameSteering(input.steering, frames[i - 1]!.steering))
         return null
       return input
@@ -183,7 +194,8 @@ export function packControls(frames: readonly InputFrame[]): ControlBatch {
 export function unpackControls(value: unknown): InputFrame[] | undefined {
   if (
     !record(value) ||
-    !keys(value, ['first', 'steps']) ||
+    !keys(value, ['first', 'steps', 'view']) ||
+    (value.view !== undefined && !viewTick(value.view)) ||
     typeof value.first !== 'number' ||
     !Number.isSafeInteger(value.first) ||
     value.first < 1 ||
@@ -196,9 +208,11 @@ export function unpackControls(value: unknown): InputFrame[] | undefined {
   for (const entry of value.steps) {
     const last = out.at(-1)
     if (entry === null && !last) return
-    if (entry !== null && (!record(entry) || 'seq' in entry || 'v' in entry)) return
+    if (entry !== null && (!record(entry) || 'seq' in entry || 'v' in entry || 'view' in entry))
+      return
     const cmd = {
       ...(entry === null ? { steering: last!.steering } : entry),
+      ...(typeof value.view === 'number' ? { view: value.view + out.length } : {}),
       seq: value.first + out.length,
       v: ARENA_PROTOCOL,
     }

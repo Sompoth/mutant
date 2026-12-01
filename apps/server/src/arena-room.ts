@@ -57,6 +57,8 @@ export interface ArenaRoomOptions {
   eventTools?: boolean
   graceSeconds?: number
   protectionSeconds?: number
+  /** Longest rival rewind for a lagging human attacker, in ms. 0 disables compensation. */
+  lagCompensationMs?: number
   snapshotHz?: number
   createWorld?: () => Arena
   onSnapshotBatch?: (durationMs: number) => void
@@ -92,6 +94,8 @@ interface Seat {
   skipped: number
   lastSentTick: number
   steering: PlayerInput['steering']
+  /** Last reported presentation tick and the host tick it arrived with, for held steps. */
+  presented?: { tick: number; at: number }
   tokens: number
   refill: number
 }
@@ -141,6 +145,10 @@ export function arenaRoom(
         if (!this.privateRules) throw new Error('Private room creation requires a valid grant.')
       }
       this.arena = options.createWorld?.() ?? publicWorld(undefined, this.privateRules?.frequency)
+      this.arena.lagCompensationTicks = Math.floor(
+        ((options.lagCompensationMs ?? net.lagCompensationMs) * simulationConfig.ticksPerSecond) /
+          1000,
+      )
       this.maxClients = this.privateRules?.capacity ?? options.capacity ?? net.capacity
       this.bots = new BotPopulation(
         this.arena,
@@ -385,9 +393,16 @@ export function arenaRoom(
           s.ack = input.seq
           s.steering = input.steering
           s.lastTick = this.arena.tick
+          if (input.view === undefined) delete s.presented
+          else s.presented = { tick: Math.min(input.view, this.arena.tick), at: this.arena.tick }
           this.commands.set(s.player.id, input)
         } else if (s.link && this.arena.tick - s.lastTick < ticksFor(net.inputTimeoutSeconds)) {
-          this.commands.set(s.player.id, { steering: s.steering })
+          // A held step keeps presenting: its view advances with the host clock.
+          const view = s.presented && s.presented.tick + this.arena.tick - s.presented.at
+          this.commands.set(s.player.id, {
+            steering: s.steering,
+            ...(view === undefined ? {} : { view }),
+          })
           if (s.ack) s.held++
         }
       }
@@ -467,6 +482,7 @@ export function arenaRoom(
       s.steering = idleInput.steering
       s.held = 0
       s.ack = s.received
+      delete s.presented
     }
     private spawnCue(player: Player) {
       const [cell] = player.cells

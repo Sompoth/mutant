@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { arenaConfig } from '@mutant-io/game-config'
-import { ARENA_PROTOCOL, guestName, isInputFrame, validJoin } from '../src/index.js'
+import {
+  ARENA_PROTOCOL,
+  guestName,
+  isInputFrame,
+  packControls,
+  unpackControls,
+  validJoin,
+} from '../src/index.js'
 
 const idle = { v: ARENA_PROTOCOL, seq: 1, steering: { mode: 'idle' } }
 describe('public input boundary', () => {
   it('accepts bounded intentions and a safe sequence', () => {
     expect(isInputFrame(idle)).toBe(true)
+    expect(isInputFrame({ ...idle, view: 0 })).toBe(true)
+    expect(isInputFrame({ ...idle, view: 4096 })).toBe(true)
     expect(isInputFrame({ ...idle, buyTool: 'dust' })).toBe(true)
     expect(isInputFrame({ ...idle, buyTool: 'wave', tool: 'wave' })).toBe(true)
     expect(
@@ -42,6 +51,10 @@ describe('public input boundary', () => {
     { ...idle, split: 2 },
     { ...idle, owner: 9 },
     { ...idle, mass: 8 },
+    { ...idle, view: -1 },
+    { ...idle, view: 1.5 },
+    { ...idle, view: '12' },
+    { ...idle, v: 8, view: 12 },
   ])('ignores malformed input (%#)', (value) => expect(isInputFrame(value)).toBe(false))
   it('normalizes guest labels independently of identity', () => {
     expect(guestName('  Ａlpha!   β_2 ', 3)).toBe('Alpha β_2')
@@ -49,5 +62,31 @@ describe('public input boundary', () => {
     expect(validJoin({ v: ARENA_PROTOCOL, nickname: 'a'.repeat(65) })).toBe(false)
     expect(validJoin({ v: ARENA_PROTOCOL, sessionId: 'someone else' })).toBe(false)
     expect(validJoin({ v: ARENA_PROTOCOL - 1 })).toBe(false)
+  })
+})
+
+describe('presentation view in control batches', () => {
+  it('carries the first view once and advances it one tick per step', () => {
+    const frames = [1, 2, 3].map((n) => ({
+      ...idle,
+      steering: { mode: 'idle' as const },
+      seq: 10 + n,
+      view: 40 + n,
+    }))
+    const batch = packControls(frames)
+    expect(batch.view).toBe(41)
+    expect(batch.steps.every((s) => s === null || !('view' in s))).toBe(true)
+    expect(unpackControls(structuredClone(batch))).toEqual(frames)
+  })
+  it('rejects a malformed or per-step view', () => {
+    expect(
+      unpackControls({ first: 1, view: -2, steps: [idle.steering && { steering: idle.steering }] }),
+    ).toBeUndefined()
+    expect(
+      unpackControls({ first: 1, steps: [{ steering: idle.steering, view: 3 }] }),
+    ).toBeUndefined()
+    expect(unpackControls({ first: 1, steps: [{ steering: idle.steering }] })).toEqual([
+      { ...idle },
+    ])
   })
 })

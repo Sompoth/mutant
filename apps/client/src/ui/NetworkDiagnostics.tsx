@@ -62,6 +62,12 @@ export function NetworkDiagnostics({
               ['Snapshot payload', number(m?.frameBytes, 'B')],
               ['Pending inputs', m?.pending ?? '—'],
               ['Correction', number(m?.correction, 'units', 1)],
+              ['Predicted actions pending', m?.pendingInteractions ?? '—'],
+              ['Prediction confirmation', number(m?.confirmMs, 'ms')],
+              [
+                'Predictions confirmed / rejected',
+                m ? m.confirmedPredictions + ' / ' + m.rejectedPredictions : '—',
+              ],
               ['Interpolation buffer', number(m?.bufferMs, 'ms')],
               ['Buffer underruns', m?.underruns ?? '—'],
               ['Socket queue', number(m?.queuedBytes, 'B')],

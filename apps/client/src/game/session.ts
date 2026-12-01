@@ -78,6 +78,8 @@ export abstract class GameSession {
   controlMode: ControlMode = 'pointer'
   showBounds = false
   showBuckets = false
+  /** Development-only overlay of absorption geometry and rejection reasons. */
+  showCollisions = false
   private pointer: Point | null = null
   private steering: Steering = { mode: 'idle' }
   private pending: Record<Action, number[]> = { split: [], eject: [] }
@@ -380,7 +382,8 @@ export abstract class GameSession {
   displayCells() {
     return this.world.player.cells
   }
-  previewCells(): readonly import('@mutant-io/simulation').Cell[] {
+  /** Draw-only bodies that are not in the replica's spatial index. */
+  previewCells(): readonly Entity[] {
     return []
   }
   visualBody(e: Entity): Entity {
@@ -481,6 +484,10 @@ export abstract class GameSession {
   nameOf(id: number) {
     const row = this.standings?.rows.find((r) => r.id === id)
     return row ? (row.bot ? 'AI · ' : '') + row.name : this.network ? 'Specimen' : 'DUMMY'
+  }
+  /** Where the host last placed a body. Local worlds are their own authority. */
+  authoritativePose(e: Entity): Point {
+    return e
   }
   positionOf(e: Entity, alpha: number): Point {
     return 'previousX' in e

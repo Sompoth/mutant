@@ -96,6 +96,18 @@ export const networkConfig = Object.freeze({
   pingMs: 1000,
   maxInboundBytes: 2048,
   maxEventsPerFrame: 128,
+  /** Longest rival rewind the host applies to a lagging attacker's absorption check, in ms. */
+  lagCompensationMs: 250,
+  /** Upper bound accepted from server configuration for the rewind window, in ms. */
+  maxLagCompensationMs: 500,
+  /** Unconfirmed local interaction predictions kept at once. */
+  maxPendingInteractions: 64,
+  /** Extra simulated ticks a position-dependent prediction waits for confirmation, in seconds. */
+  interactionGraceSeconds: 0.3,
+  /** Wall-clock limit for an unconfirmed prediction during a stalled stream, in seconds. */
+  interactionTimeoutSeconds: 3,
+  /** Time constant for blending a predicted projectile into its authoritative pellet, in ms. */
+  projectileHandoffMs: 300,
 })
 
 /** Server-controlled opponents choose ordinary player inputs at these intervals. */

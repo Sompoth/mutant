@@ -18,6 +18,12 @@ export interface NetworkMeasurements {
   queuedBytes: number
   serverQueued: number | null
   skipped: number
+  /** Locally predicted interactions awaiting the host. */
+  pendingInteractions: number
+  /** Smoothed delay from local feedback to host confirmation, in ms. */
+  confirmMs: number | null
+  confirmedPredictions: number
+  rejectedPredictions: number
 }
 /** Counts binary Colyseus payloads on the browser socket, excluding WS and TLS framing. */
 export class ConnectionMeter {

@@ -55,6 +55,11 @@ export interface PlayerInput {
   tool?: CounterTool
   buyTool?: CounterTool
   buyAbility?: Species
+  /**
+   * The host tick the sender's remote bodies were presented at when this input was produced.
+   * A host may use it for bounded lag compensation of rival absorption. It never grants outcomes.
+   */
+  view?: number
 }
 export const idleInput: Readonly<PlayerInput> = Object.freeze({
   steering: Object.freeze({ mode: 'idle' as const }),

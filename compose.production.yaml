@@ -49,6 +49,7 @@ services:
       MAX_ACTIVE_ROOMS: ${MAX_ACTIVE_ROOMS:-2}
       TRUST_GAME_PROXY: 'true'
       SNAPSHOT_HZ: '20'
+      LAG_COMPENSATION_MS: ${LAG_COMPENSATION_MS:-250}
     secrets: [db_password]
     volumes: [receipts:/app/.receipts]
     networks: [game, data]
