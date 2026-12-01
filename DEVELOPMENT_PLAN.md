@@ -22,4 +22,17 @@ Stages 0–7 establish the core gameplay proof of concept (POC). Stage 8 is an o
 | 9 · Performance, security and balance review   | Profile desktop and mobile play, active rooms, latency, jitter, reconnects and sustained load. Review server authorization, hidden state, development controls and economy integrity where enabled. Record balance changes and usability findings.                                                       | Document measured limits at 10, 25 and 50 simulated players and the outcome of a 100-player stretch test. Write `PERFORMANCE_REPORT.md`, `SECURITY_REVIEW.md` and update the balance log. Serious reproducible defects are fixed or recorded as release blockers.                                                                          |
 | 10 · Deployment and final POC validation       | Package the tested game for Linux with Docker Compose, an HTTPS/WebSocket reverse proxy, health checks, protected metrics and first-party playtest analytics. Document rollback and, when progression is enabled, migrations, backup and restore.                                                        | Follow the README to reproduce the production build. Two clients join through the proxy and exercise invitations, reconnects and the enabled gameplay features. Record the tested commit, results, limitations and blockers in `POC_RELEASE_REPORT.md`. Verify the public URL from an independent client when infrastructure is available. |
 
+Domain: playmutant.io
+WWW: www.playmutant.io
+Server IP: 5.161.252.249
+SSH alias: mutant-server
+SSH user: deploy
+Deployment directory: /opt/mutant-io
+Provider: Hetzner Cloud
+Plan: CPX21
+CPU: 3 vCPU
+RAM: 4 GB
+DNS provider: Cloudflare
+Proxy status: DNS only
+
 At each stage, record the tested commit, run commands, observed results, limitations and next gate in the stage report. Treat the guide's performance, capacity and balance numbers as targets until measured.
