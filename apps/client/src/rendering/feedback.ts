@@ -88,34 +88,6 @@ export class FieldFeedback {
         ? { predator: 0xff875d, titan: 0x91d6ff, spiky: 0xffcc62, phantom: 0xd6aaff }[e.species]
         : colors[e.kind],
       r = e.radius
-    if (e.kind === 'tool') {
-      if (e.tool === 'disruptor') {
-        const dx = e.x - e.fromX,
-          dy = e.y - e.fromY
-        for (let i = 0; i < 5; i++) {
-          const t = i / 5
-          this.emit(
-            e.fromX + t * dx,
-            e.fromY + t * dy,
-            (1 - t) * dx,
-            (1 - t) * dy,
-            11 + i,
-            -0.35,
-            0.16,
-            color,
-          )
-        }
-      } else {
-        const tint = e.tool === 'dust' ? 0xe1b4ff : 0x9cf4d2
-        this.emit(e.x, e.y, 0, 0, r * 0.4, 4, 0.38, tint, true)
-        if (e.tool === 'dust')
-          for (let i = 0; i < 8; i++) {
-            const a = (i * Math.PI) / 4
-            this.emit(e.x, e.y, r * Math.cos(a), r * Math.sin(a), 16, -0.5, 0.42, tint)
-          }
-      }
-      return
-    }
     if (e.kind === 'feed' || e.kind === 'merge' || e.kind === 'consume') {
       this.emit(
         e.fromX,

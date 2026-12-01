@@ -95,7 +95,7 @@ describe('evolution and authoritative abilities', () => {
     expect(a.actionFailures.get(p.id)).toContain('spent')
     expect(a.massFlow.abilitySpent).toBe(12)
   })
-  it('caps straight-line dash displacement and stops at the arena edge', () => {
+  it('caps dash displacement and carries its reflected heading through the rest of the burst', () => {
     const { arena: a, p } = setup('predator')
     step(a, p, { ability: true })
     const c = lead(p),
@@ -104,8 +104,26 @@ describe('evolution and authoritative abilities', () => {
     expect(c.x - start).toBeCloseTo(180, 7)
     const edge = a.addPlayer({ x: rules.size, y: 6000 }, 310)
     step(a, edge, { evolve: 'predator', ability: true })
-    for (let i = 0; i < 21; i++) a.step()
-    expect(lead(edge).x + lead(edge).radius).toBeLessThanOrEqual(rules.size)
+    const first = lead(edge),
+      wallStart = first.x
+    while (a.tick < edge.abilityUntil - 1) a.step()
+    expect(first.x).toBeLessThan(wallStart - 140)
+    expect(first.vx).toBeLessThan(0)
+  })
+  it('banks each dashing sibling on its own wall contact', () => {
+    const { arena, p } = setup('predator')
+    step(arena, p, { split: true })
+    const [outer, inner] = [...p.cells]
+    outer!.x = rules.size - outer!.radius - 5
+    inner!.x = outer!.x - 450
+    for (const c of p.cells) {
+      c.vx = c.vy = c.impulseX = c.impulseY = 0
+      arena.index.update(c)
+    }
+    step(arena, p, { ability: true })
+    while (arena.tick < p.abilityUntil - 1) arena.step()
+    expect(outer!.vx).toBeLessThan(0)
+    expect(inner!.vx).toBeGreaterThan(0)
   })
   it('uses normal absorption thresholds while any purchased pack is idle', () => {
     function duel(attacker: Species | null, defender: Species | null, mass: number) {

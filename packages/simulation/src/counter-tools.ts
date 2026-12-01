@@ -1,50 +1,35 @@
 import { counterTools, type CounterTool } from '@mutant-io/game-config'
 import type { Arena } from './arena.js'
-import type { Cell, Player } from './entities.js'
+import type { Cell, Player, Point } from './entities.js'
+import { moveWithinWalls } from './walls.js'
 import { activeAbility, isPhased } from './evolution.js'
 import { ticksFor } from './fixed-step.js'
 
 function disrupt(arena: Arena, caster: Player, origin: Cell) {
-  const rule = counterTools.disruptor,
-    aim = caster.aim
-  const reach = origin.radius + rule.range,
-    pad = rule.beamRadius
-  const endX = origin.x + aim.x * reach,
-    endY = origin.y + aim.y * reach
-  let first: Cell | undefined,
-    travel = reach
-  for (const cell of arena.index.query(
-    Math.min(origin.x, endX) - pad,
-    Math.min(origin.y, endY) - pad,
-    Math.max(origin.x, endX) + pad,
-    Math.max(origin.y, endY) + pad,
-  )) {
-    if (cell.kind !== 'cell' || cell.owner === caster.id) continue
-    const target = arena.players.get(cell.owner)!
-    if (isPhased(target, arena.tick) || target.protectedUntil > arena.tick) continue
-    const dx = cell.x - origin.x,
-      dy = cell.y - origin.y
-    const along = dx * aim.x + dy * aim.y,
-      side = dx * aim.y - dy * aim.x
-    const chord = (cell.radius + pad) ** 2 - side ** 2
-    if (chord < 0) continue
-    const half = Math.sqrt(chord),
-      entry = Math.max(0, along - half)
-    if (along + half < 0 || entry > travel || (entry === travel && first && first.id < cell.id))
-      continue
-    first = cell
-    travel = entry
-  }
-  let disrupted: 'shield' | 'spikes' | undefined
-  if (first) {
-    const rival = arena.players.get(first.owner)!,
-      effect = activeAbility(rival, arena.tick)?.effect
-    if (effect === 'shield' || effect === 'spikes') {
-      arena.cancelAbility(rival)
-      disrupted = effect
+  const rule = counterTools.disruptor
+  const reach = origin.radius + rule.range
+  const end = { x: origin.x, y: origin.y, radius: 0 }
+  const turns: Point[] = []
+  moveWithinWalls(end, caster.aim.x * reach, caster.aim.y * reach, turns)
+  const ricochets: Point[] = []
+  let from: Point = origin
+  for (const to of [...turns, end]) {
+    const hit = arena.index.firstHit(from, to, rule.beamRadius, (body): body is Cell => {
+      if (body.kind !== 'cell' || body.owner === caster.id) return false
+      const target = arena.players.get(body.owner)!
+      return !isPhased(target, arena.tick) && target.protectedUntil <= arena.tick
+    })
+    if (hit) {
+      const rival = arena.players.get(hit.body.owner)!
+      const effect = activeAbility(rival, arena.tick)?.effect
+      const disrupted = effect === 'shield' || effect === 'spikes' ? effect : undefined
+      if (disrupted) arena.cancelAbility(rival)
+      return { x: hit.x, y: hit.y, ricochets, disrupted }
     }
+    if (to !== end) ricochets.push(to)
+    from = to
   }
-  return { x: origin.x + aim.x * travel, y: origin.y + aim.y * travel, disrupted }
+  return { x: end.x, y: end.y, ricochets }
 }
 
 function pulse(arena: Arena, caster: Player, origin: Cell, tool: 'dust' | 'wave') {
@@ -102,6 +87,7 @@ export function castCounterTool(arena: Arena, caster: Player, tool: CounterTool)
     kind: 'tool',
     tool,
     ...(hit?.disrupted ? { disrupted: hit.disrupted } : {}),
+    ...(hit?.ricochets.length ? { ricochets: hit.ricochets } : {}),
     owner: caster.id,
     cellId: origin.id,
     x: end.x,

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { counterTools, speciesRules, type Species } from '@mutant-io/game-config'
+import { arenaConfig, counterTools, speciesRules, type Species } from '@mutant-io/game-config'
 import {
   Arena,
   activeAbility,
@@ -8,6 +8,7 @@ import {
   isHidden,
   isPhased,
   ticksFor,
+  toolInView,
   type PlayerInput,
 } from '../src/index.js'
 
@@ -58,6 +59,46 @@ it('requires a clear aimed shot and respects the distance limit', () => {
     expect(activeAbility(defender, a.tick)?.effect).toBe('shield')
   }
 })
+it('resolves the first hit in travel order on a bank and spends only the original range', () => {
+  for (const mode of ['bank', 'blocked before wall', 'out of range'] as const) {
+    const arena = new Arena(44, 0, 'off')
+    const caster = arena.addPlayer({ x: 170, y: 2000 })
+    caster.aim = { x: -1, y: 0 }
+    const defender = arena.addPlayer({ x: mode === 'out of range' ? 660 : 380, y: 2000 }, 350)
+    if (mode === 'blocked before wall') arena.addPlayer({ x: 80, y: 2000 })
+    arena.step(
+      new Map([
+        [caster.id, { ...idleInput, tool: 'disruptor' }],
+        [defender.id, { ...idleInput, evolve: 'titan', ability: true }],
+      ]),
+    )
+    const shot = arena.events.find((e) => e.tool === 'disruptor')!
+    expect(shot.disrupted).toBe(mode === 'bank' ? 'shield' : undefined)
+    expect(shot.ricochets).toEqual(mode === 'blocked before wall' ? undefined : [{ x: 0, y: 2000 }])
+    if (mode === 'out of range') {
+      expect(shot.fromX + shot.x).toBeCloseTo(
+        [...caster.cells][0]!.radius + counterTools.disruptor.range,
+      )
+      expect(activeAbility(defender, arena.tick)?.effect).toBe('shield')
+    }
+  }
+})
+
+it('publishes the actual path across a corner and culls each visible leg', () => {
+  const arena = new Arena(4, 0),
+    low = 100,
+    high = arenaConfig.size - low
+  const player = arena.addPlayer({ x: high, y: low })
+  player.aim = { x: Math.SQRT1_2, y: -Math.SQRT1_2 }
+  arena.step(new Map([[player.id, { ...idleInput, tool: 'disruptor' }]]))
+  const shot = arena.events.find((e) => e.tool === 'disruptor')!
+  expect(shot.ricochets).toEqual([{ x: arenaConfig.size, y: 0 }])
+  expect(toolInView(shot, { x: high + 80, y: low - 80 }, 5, 5)).toBe(true)
+  expect(toolInView(shot, { x: high, y: low - 90 }, 5, 5)).toBe(false)
+  const reach = [...player.cells][0]!.radius + counterTools.disruptor.range
+  expect(Math.hypot(arenaConfig.size - shot.x, shot.y) + Math.SQRT2 * low).toBeCloseTo(reach)
+})
+
 it('reveals in range for the configured interval and preserves phase collisions', () => {
   const { a, caster, defender, cast } = encounter('phantom')
   cast({}, { evolve: 'phantom', ability: true })

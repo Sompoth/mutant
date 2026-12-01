@@ -1,5 +1,5 @@
 import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
-import { activeAbility, isHidden } from '@mutant-io/simulation'
+import { activeAbility, dashHeading, isHidden, toolInView } from '@mutant-io/simulation'
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
@@ -9,6 +9,7 @@ import { drawCosmetics } from './cosmetic-layer'
 import { drawEventField } from './event-field'
 import { openSurface } from './surface'
 import { FieldFeedback } from './feedback'
+import { ToolEffects } from './tool-effects'
 
 interface SpecimenView {
   body: Organism
@@ -41,7 +42,18 @@ export async function mountArena(
     labels = new Container(),
     overlay = new Graphics()
   const fx = new FieldFeedback(lights, settings)
-  world.addChild(boundary, eventField, nutrients, goldMarks, fx.node, creatures, labels, overlay)
+  const tools = new ToolEffects(lights.haze)
+  world.addChild(
+    boundary,
+    eventField,
+    nutrients,
+    goldMarks,
+    fx.node,
+    creatures,
+    tools.node,
+    labels,
+    overlay,
+  )
   app.stage.addChild(world)
   boundary
     .rect(1, 1, arenaConfig.size - 2, arenaConfig.size - 2)
@@ -62,6 +74,7 @@ export async function mountArena(
     merging.length = 0
     for (const [id, v] of views) dropView(id, v)
     fx.clear()
+    tools.clear()
   }
   let arena = session.world.arena,
     frame = 0,
@@ -75,10 +88,19 @@ export async function mountArena(
     }
     const { x, y, zoom } = session.camera
     const local = event.owner === session.world.player.id
+    const halfWidth = scene.size.width / (2 * zoom),
+      halfHeight = scene.size.height / (2 * zoom)
+    if (event.kind === 'tool') {
+      if (event.tool && (local || toolInView(event, session.camera, halfWidth, halfHeight))) {
+        tools.play(event, event.tool, arena.entities.get(event.cellId)?.radius ?? 0, local)
+        views.get(event.cellId)?.body.kick(0.05)
+      }
+      return
+    }
     if (
       !local &&
-      (Math.abs(event.x - x) > scene.size.width / (2 * zoom) + event.radius ||
-        Math.abs(event.y - y) > scene.size.height / (2 * zoom) + event.radius)
+      (Math.abs(event.x - x) > halfWidth + event.radius ||
+        Math.abs(event.y - y) > halfHeight + event.radius)
     )
       return
     if (event.kind === 'spawn') spawnTimes.set(event.owner, seconds)
@@ -100,7 +122,6 @@ export async function mountArena(
     const kick = {
       evolve: 0.18,
       'ability-start': 0.09,
-      tool: 0.05,
       'ability-end': 0.025,
       split: 0.14,
       merge: 0.1,
@@ -130,6 +151,7 @@ export async function mountArena(
     }
     atmosphere.update(width, height, x, y, seconds, settings)
     const shake = fx.update(dt, seconds, (id) => arena.entities.get(id))
+    tools.update(dt, zoom, settings.get().quality, settings.reduced)
     world.pivot.set(x, y)
     world.position.set(width / 2 + shake.x, height / 2 + shake.y)
     world.scale.set(zoom)
@@ -298,8 +320,8 @@ export async function mountArena(
           overlay
             .circle(px, py, r + 4 / zoom)
             .stroke({ color: 0x72bfff, width: 1 / zoom, alpha: 0.78 })
-        } else if (effect === 'dash' && player) {
-          const { x: dx, y: dy } = player.abilityAim
+        } else if (effect === 'dash' && player && e.kind === 'cell') {
+          const { x: dx, y: dy } = dashHeading(e, player, arena.tick)
           const tip = e.radius + 17 / zoom,
             base = e.radius - 2 / zoom,
             wing = 12 / zoom

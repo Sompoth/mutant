@@ -16,10 +16,10 @@ export type {
 export * from './arena.js'
 export * from './evolution.js'
 export * from './world-events.js'
-export type { ArenaEvent, ArenaEventKind } from './events.js'
+export { toolInView, type ArenaEvent, type ArenaEventKind } from './events.js'
 export * from './fixed-step.js'
 export * from './sandbox.js'
-export { moveCell, separateSiblings } from './movement.js'
+export { dashHeading, moveCell, separateSiblings } from './movement.js'
 export { SpatialHash } from './spatial-hash.js'
 
 export interface SimulationState {

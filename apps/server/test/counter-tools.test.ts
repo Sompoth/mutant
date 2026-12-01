@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { Arena, idleInput } from '@mutant-io/simulation'
+import { arenaConfig, networkConfig } from '@mutant-io/game-config'
 import { decodeArenaFrame, encodeArenaFrame, isInputFrame, ARENA_PROTOCOL } from '@mutant-io/shared'
 import { InterestView } from '../src/room-snapshot.js'
 import { ArenaPeer } from './peer.js'
@@ -77,11 +78,13 @@ it.each(['titan', 'spiky'] as const)(
       const own = [...world.players.get(shooter.frame!.self.id)!.cells][0]!
       const rival = world.players.get(target.frame!.self.id)!,
         cell = [...rival.cells][0]!
-      own.x = 3000
+      const bankShot = species === 'spiky'
+      own.x = bankShot ? 120 : arenaConfig.size - 360
       own.y = 3000
       world.index.update(own)
-      cell.x = 3240
+      cell.x = own.x + 240
       cell.y = 3000
+      const initialX = cell.x
       world.setPlayerMass(rival.id, 420)
       target.input({ ...idleInput, evolve: species, ability: true })
       await vi.waitFor(() =>
@@ -89,24 +92,53 @@ it.each(['titan', 'spiky'] as const)(
           world.tick,
         ),
       )
-      shooter.input({ ...idleInput, tool: 'disruptor' })
+      shooter.input({
+        steering: bankShot ? { mode: 'direction', x: -1, y: 0 } : idleInput.steering,
+        tool: 'disruptor',
+      })
       await vi.waitFor(() => expect(target.frame!.self.abilityUntil).toBe(0))
-      for (const peer of peers)
-        await vi.waitFor(() =>
-          expect(
-            peer.events.some((e) => e.disrupted === (species === 'titan' ? 'shield' : 'spikes')),
-          ).toBe(true),
-        )
+      for (const peer of peers) {
+        await vi.waitFor(() => {
+          const shot = peer.events.find(
+            (e) => e.disrupted === (species === 'titan' ? 'shield' : 'spikes'),
+          )
+          expect(shot).toBeDefined()
+          expect(shot!.ricochets).toEqual(bankShot ? [{ x: 0, y: 3000 }] : undefined)
+        })
+      }
       expect(target.frame!.self.charges[species]).toBe(1)
       shooter.input({ ...idleInput, tool: 'wave' })
       for (const peer of peers)
-        await vi.waitFor(() => expect(peer.bodies.get(cell.id)?.x).toBeGreaterThan(3270))
+        await vi.waitFor(() => {
+          const x = peer.bodies.get(cell.id)?.x
+          if (bankShot) expect(x).toBeGreaterThan(initialX + 30)
+          else expect(x).toBeLessThan(initialX - 15)
+        })
     } finally {
       await Promise.all(peers.map((p) => p.leave()))
       await game.multiplayer.gracefullyShutdown(false)
     }
   },
 )
+it('delivers a confirmed local tool when the subscriber already has a full frame of feedback', () => {
+  const arena = new Arena(19, 0),
+    owner = arena.addPlayer({ x: 3000, y: 3000 })
+  arena.addFood([...owner.cells][0]!)
+  arena.step()
+  const feed = arena.events.find((e) => e.kind === 'feed')!
+  const view = new InterestView()
+  view.collect(
+    arena,
+    owner,
+    Array.from({ length: networkConfig.maxEventsPerFrame }, () => feed),
+  )
+  arena.step(new Map([[owner.id, { ...idleInput, tool: 'disruptor' }]]))
+  view.collect(arena, owner, arena.events)
+  const frame = view.frame(arena, owner, 0)
+  expect(frame.events).toHaveLength(networkConfig.maxEventsPerFrame)
+  expect(frame.events.at(-1)?.tool).toBe('disruptor')
+})
+
 it('round-trips filtered motion and sends each hazard rest position exactly once', () => {
   const arena = new Arena(42, 0),
     owner = arena.addPlayer({ x: 3000, y: 3000 }),

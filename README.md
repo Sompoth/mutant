@@ -55,6 +55,10 @@ Every living player has all three tools from spawn. Aim with your usual steering
 
 Pulse range is measured between cell edges. Spawn protection resists all three tools. Equipment, remaining charges and the original ability cooldown survive disruption. [Balance observations](BALANCE_LOG.md)
 
+Disruptor leaves a cyan bolt trail from your largest cell. It can bank off arena walls and hit a rival on the return path within its original range. Reveal Dust spreads in a violet cloud, and Repulse Wave sends out two mint rings. With reduced motion, the same cues briefly mark the shot path or affected area.
+
+Ejected pellets, moving hazards and cells rebound from the walls. Glancing hits preserve sideways motion. A pellet that banks into a hazard pushes it in the direction it arrives.
+
 ## World events
 
 Every three to five minutes, the arena announces an event and marks its location on the minimap. You have 15 seconds to approach or steer clear.

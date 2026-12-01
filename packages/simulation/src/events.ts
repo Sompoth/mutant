@@ -25,6 +25,42 @@ export interface ArenaEvent extends Point {
   tool?: import('@mutant-io/game-config').CounterTool
   species?: import('@mutant-io/game-config').Species
   radius: number
+  /** Intermediate Disruptor wall contacts between the origin and the endpoint, in order. */
+  ricochets?: Point[]
   fromX: number
   fromY: number
+}
+
+/** Does the pulse area or any traveled leg of the shot intersect this view? */
+export function toolInView(
+  event: ArenaEvent,
+  center: Point,
+  halfWidth: number,
+  halfHeight: number,
+) {
+  if (event.tool !== 'disruptor') {
+    const dx = Math.max(0, Math.abs(event.x - center.x) - halfWidth)
+    const dy = Math.max(0, Math.abs(event.y - center.y) - halfHeight)
+    return dx * dx + dy * dy <= event.radius ** 2
+  }
+  const w = halfWidth + event.radius,
+    h = halfHeight + event.radius
+  let x = event.fromX,
+    y = event.fromY
+  for (const end of [...(event.ricochets ?? []), event]) {
+    const dx = (end.x - x) / 2,
+      dy = (end.y - y) / 2
+    const cx = center.x - (x + dx),
+      cy = center.y - (y + dy)
+    // Separating axes of a segment and an axis-aligned rectangle.
+    if (
+      Math.abs(cx) <= w + Math.abs(dx) &&
+      Math.abs(cy) <= h + Math.abs(dy) &&
+      Math.abs(cx * dy - cy * dx) <= w * Math.abs(dy) + h * Math.abs(dx)
+    )
+      return true
+    x = end.x
+    y = end.y
+  }
+  return false
 }

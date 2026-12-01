@@ -2,6 +2,7 @@ import { networkConfig as net, arenaConfig, evolutionConfig } from '@mutant-io/g
 import {
   groupCenter,
   isHidden,
+  toolInView,
   type Arena,
   type ArenaEvent,
   type Entity,
@@ -46,10 +47,18 @@ export class InterestView {
     for (const event of events) {
       if (event.owner !== player.id && isHidden(arena.players.get(event.owner), arena.tick))
         continue
-      if (this.events.length >= net.maxEventsPerFrame) break
+      if (this.events.length >= net.maxEventsPerFrame) {
+        // A busy feeding tick must still confirm the owner's accepted cast on this frame.
+        if (event.owner !== player.id || event.kind !== 'tool') continue
+        const replace = this.events.findIndex((e) => e.kind !== 'tool' || e.owner !== player.id)
+        if (replace < 0) continue
+        this.events.splice(replace, 1)
+      }
       if (
         event.owner === player.id ||
-        (Math.abs(event.x - center.x) < extent && Math.abs(event.y - center.y) < extent)
+        (event.kind === 'tool'
+          ? toolInView(event, center, extent, extent)
+          : Math.abs(event.x - center.x) < extent && Math.abs(event.y - center.y) < extent)
       )
         this.events.push(event)
     }

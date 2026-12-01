@@ -10,6 +10,12 @@ Three counter-tools are available from the start of every life. Each answers a s
 
 All casts originate at the largest owned cell, with cell ID breaking ties. Casts resolve after ordinary movement and same-tick ability activations, in owner-ID order. Spawn protection resists opposing tools. The wave respects phasing. An accepted offensive use by the caster ends its stealth. [Central settings](packages/game-config/src/counter-tools.ts) · [Simulation tests](packages/simulation/test/counter-tools.test.ts)
 
+## Wall ricochets
+
+Disruptor now spends one travel allowance across the outbound and reflected legs. The first eligible rival on either leg intercepts the shot. Ejected pellets push hazards along their incoming direction, including after a bank. Cells pushed by Repulse Wave also rebound. Wall contact reverses the perpendicular velocity component, and ordinary drag still applies.
+
+After the wall update, seed 1701 ran for 27,000 ticks with 40 bots. The arena recorded 265 Disruptors, 259 dust pulses and 1,250 waves, with zero mass-accounting error. The earlier Stage 9 measurements below provide the pre-ricochet baseline.
+
 ## Seeded playtest
 
 Run `pnpm profile:bots` with seed 1701, 40 normal-difficulty server bots, natural event scheduling and 900 simulated seconds. The same seed produced the same trajectory checksum in two runs. The arena refilled to 6,400 ordinary food and retained 64 hazards. Final accounted mass error was below 0.00001.

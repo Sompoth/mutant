@@ -80,16 +80,18 @@ describe('movement, mass and bounds', () => {
     const arena = new Arena(1, 0)
     const player = arena.addPlayer({ x: rules.size, y: 0 })
     const cell = firstCell(player)
-    run(arena, 50, player, { steering: { mode: 'direction', x: 1, y: -1 } })
-    expect(cell.x + cell.radius).toBeCloseTo(rules.size)
-    expect(cell.y - cell.radius).toBeCloseTo(0)
+    run(arena, 1, player, { steering: { mode: 'direction', x: 1, y: -1 } })
+    expect(cell.vx).toBeLessThan(0)
+    expect(cell.vy).toBeGreaterThan(0)
+    expect(cell.x + cell.radius).toBeLessThan(rules.size)
+    expect(cell.y - cell.radius).toBeGreaterThan(0)
     const beforeFood = cell.mass
     arena.addFood(cell)
     arena.step()
     expect(cell.mass).toBe(beforeFood + rules.foodMass)
     expect(cell.radius).toBeCloseTo(Math.sqrt(cell.mass) * rules.radiusPerSqrtMass)
-    expect(cell.x + cell.radius).toBeCloseTo(rules.size)
-    expect(cell.y - cell.radius).toBeCloseTo(0)
+    expect(cell.x + cell.radius).toBeLessThanOrEqual(rules.size)
+    expect(cell.y - cell.radius).toBeGreaterThanOrEqual(0)
     checkMass(arena)
   })
 
@@ -288,10 +290,14 @@ describe('actions and life cycle', () => {
         arena.step()
         expect(firstCell(rival).mass).toBe(32 + rules.ejectMass)
       } else {
+        expect(pellet!.vx).toBeLessThan(0)
         run(arena, pellet!.edibleByOwnerAt - arena.tick - 1)
         expect(arena.pellets.size).toBe(1)
+        const own = firstCell(player)
+        own.x = pellet!.x
+        arena.index.update(own)
         arena.step()
-        expect(firstCell(player).mass).toBeCloseTo(rules.startMass - arena.massFlow.decayed, 9)
+        expect(own.mass).toBeCloseTo(rules.startMass - arena.massFlow.decayed, 9)
       }
       expect(arena.pellets.size).toBe(0)
       checkMass(arena)
@@ -378,6 +384,42 @@ describe('actions and life cycle', () => {
     arena.step()
     expect(groupCenter(eater).mass).toBe(rules.hazardMinMass + rules.hazardMass + rules.ejectMass)
     expect(arena.hazards.size).toBe(2)
+    checkMass(arena)
+  })
+
+  it('banks an ejected pellet into a hazard and pushes it along the reflected leg', () => {
+    const arena = new Arena(2, 0),
+      player = arena.addPlayer(origin)
+    run(arena, 1, player, eject)
+    const pellet = [...arena.pellets][0]!
+    const wall = rules.size - pellet.radius
+    pellet.x = wall - 4
+    pellet.y = 1000
+    pellet.vx = rules.ejectImpulse * 0.6
+    pellet.vy = rules.ejectImpulse * 0.8
+    arena.index.update(pellet)
+    const hazard = arena.addHazard({ x: wall - 32, y: pellet.y + 50 })
+    arena.step()
+    expect(arena.pellets.size).toBe(0)
+    expect(hazard.mass).toBe(rules.hazardMass + rules.ejectMass)
+    expect(hazard.vx).toBeCloseTo(-0.6 * rules.hazardPush)
+    expect(hazard.vy).toBeCloseTo(0.8 * rules.hazardPush)
+    checkMass(arena)
+  })
+
+  it('carries a moving hazard away from the wall and keeps its tangential momentum and index', () => {
+    const arena = new Arena(4, 0)
+    const h = arena.addHazard({ x: rules.hazardRadius + 2, y: 1234 })
+    h.vx = -300
+    h.vy = 120
+    arena.step()
+    expect(h.x).toBeCloseTo(h.radius + 8)
+    expect(h.y).toBeCloseTo(1238)
+    expect(h.vx / h.vy).toBeCloseTo(2.5)
+    run(arena, 10)
+    expect(h.x).toBeGreaterThan(h.radius + 50)
+    expect(arena.index.query(0, 1200, 4, 1300)).not.toContain(h)
+    expect(arena.index.query(h.x, h.y, h.x, h.y)).toContain(h)
     checkMass(arena)
   })
 

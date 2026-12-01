@@ -5,11 +5,12 @@ import { regionAt } from '../game/arena-hud'
 /** One tiny texture sheet batches food, physical ejecta and optical effects. */
 export function makeLightArt() {
   const tile = 64,
+    tileCount = 5,
     canvas = document.createElement('canvas')
-  canvas.width = tile * 4
+  canvas.width = tile * tileCount
   canvas.height = tile
   const ctx = canvas.getContext('2d')!
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < tileCount; i++) {
     ctx.save()
     ctx.translate(tile * i + 32, 32)
     const halo = ctx.createRadialGradient(0, 0, 1, 0, 0, 29)
@@ -53,7 +54,7 @@ export function makeLightArt() {
   }
   const atlas = Texture.from(canvas, true)
   const tiles = Array.from(
-    { length: 4 },
+    { length: tileCount },
     (_, i) => new Texture({ source: atlas.source, frame: new Rectangle(i * tile, 0, tile, tile) }),
   )
   return {
@@ -61,6 +62,7 @@ export function makeLightArt() {
     pellet: tiles[1]!,
     ring: tiles[2]!,
     mote: tiles[3]!,
+    haze: tiles[4]!,
     dispose() {
       tiles.forEach((t) => t.destroy())
       atlas.destroy(true)

@@ -5,8 +5,8 @@ import {
   type WorldEventKind,
 } from '@mutant-io/game-config'
 import type { Arena } from './arena.js'
+import { moveWithinWalls } from './walls.js'
 import {
-  confine,
   groupCenter,
   setMass,
   type Cell,
@@ -288,10 +288,8 @@ export class WorldEvents {
       (this.speeds.get(body.id) ?? 0) + hole.acceleration * (1 - distance / hole.radius) * dt,
     )
     const fraction = Math.min(1, (speed * dt) / distance)
-    body.x += dx * fraction
-    body.y += dy * fraction
+    moveWithinWalls(body, dx * fraction, dy * fraction)
     this.speeds.set(body.id, speed)
-    confine(body)
     return Math.hypot(center.x - body.x, center.y - body.y)
   }
   pullCell(arena: Arena, cell: Cell, owner: Player) {

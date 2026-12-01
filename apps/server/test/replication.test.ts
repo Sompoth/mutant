@@ -93,6 +93,34 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
   expect(groupCenter(replica.world.player).mass).toBe(80)
 })
 
+it('replays a predicted wall impact with the same steering and knockback as the host', () => {
+  const arena = new Arena(7, 0),
+    self = arena.addPlayer({ x: 0, y: 1000 })
+  const cell = [...self.cells][0]!
+  cell.x += 8
+  cell.vx = -90
+  cell.impulseX = -150
+  cell.impulseY = 75
+  arena.index.update(cell)
+  const view = new InterestView(),
+    replica = new ArenaReplica()
+  replica.apply(structuredClone(view.frame(arena, self, 0)))
+  const first = { ...idleInput, v: ARENA_PROTOCOL, seq: 1 }
+  replica.predict(first)
+  arena.step(new Map([[self.id, first]]))
+  const older = structuredClone(view.frame(arena, self, 1))
+  const second = { ...idleInput, v: ARENA_PROTOCOL, seq: 2 }
+  replica.predict(second)
+  arena.step(new Map([[self.id, second]]))
+  replica.apply(older)
+  const copy = [...replica.world.player.cells][0]!
+  expect(copy.x).toBeCloseTo(cell.x)
+  expect(copy.y).toBeCloseTo(cell.y)
+  expect(copy.impulseX).toBeCloseTo(cell.impulseX)
+  expect(copy.impulseX).toBeGreaterThan(0)
+  expect(copy.impulseY).toBeGreaterThan(0)
+})
+
 it('accepts server collision corrections without predicting a winner or keeping a ghost cell', () => {
   const arena = new Arena(7, 0),
     self = arena.addPlayer({ x: 6000, y: 6000 })

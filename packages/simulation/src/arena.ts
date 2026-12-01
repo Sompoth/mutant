@@ -38,6 +38,7 @@ import {
 import { castCounterTool } from './counter-tools.js'
 import { WorldEvents } from './world-events.js'
 import { SpatialHash } from './spatial-hash.js'
+import { moveWithinWalls } from './walls.js'
 import type { ArenaEvent, ArenaEventKind } from './events.js'
 
 /** One host owns this world. Only step advances time; rendering reads it between steps. */
@@ -50,6 +51,7 @@ export class Arena {
   readonly index = new SpatialHash<Entity>()
   readonly pellets = new Set<Pellet>()
   readonly hazards = new Set<Hazard>()
+  private readonly pelletTurns: Point[] = []
   private relocated: Point[] = []
   private deathPoints = new Map<number, Point>()
   /** Receipts for the most recent step. Hosts read them before advancing again. */
@@ -461,50 +463,34 @@ export class Arena {
       h.previousX = h.x
       h.previousY = h.y
       if (!h.vx && !h.vy) continue
-      h.x += h.vx * dt
-      h.y += h.vy * dt
-      confine(h)
+      const bounce = moveWithinWalls(h, h.vx * dt, h.vy * dt)
       const drag = Math.exp(-rules.hazardDrag * dt)
-      h.vx = h.x <= h.radius || h.x >= rules.size - h.radius ? 0 : h.vx * drag
-      h.vy = h.y <= h.radius || h.y >= rules.size - h.radius ? 0 : h.vy * drag
+      h.vx *= drag * bounce.x
+      h.vy *= drag * bounce.y
       if (Math.hypot(h.vx, h.vy) < 1) h.vx = h.vy = 0
       this.index.update(h)
     }
   }
-  private hitHazard(p: Pellet) {
-    const dx = p.x - p.previousX,
-      dy = p.y - p.previousY,
-      a = dx * dx + dy * dy
-    let first: Hazard | undefined,
-      firstTime = Infinity
-    for (const h of this.index.query(
-      Math.min(p.previousX, p.x) - p.radius,
-      Math.min(p.previousY, p.y) - p.radius,
-      Math.max(p.previousX, p.x) + p.radius,
-      Math.max(p.previousY, p.y) + p.radius,
-    )) {
-      if (h.kind !== 'hazard') continue
-      const ox = p.previousX - h.x,
-        oy = p.previousY - h.y,
-        c = ox * ox + oy * oy - (p.radius + h.radius) ** 2,
-        b = ox * dx + oy * dy
-      const disc = b * b - a * c
-      const t = c <= 0 ? 0 : a > 0 && disc >= 0 ? (-b - Math.sqrt(disc)) / a : Infinity
-      if (t >= 0 && t <= 1 && t < firstTime) {
-        first = h
-        firstTime = t
-      }
+  private hitHazard(p: Pellet, from: Point, to: Point) {
+    const hit = this.index.firstHit(
+      from,
+      to,
+      p.radius,
+      (body): body is Hazard => body.kind === 'hazard',
+    )
+    if (!hit) return false
+    const hazard = hit.body
+    const dx = to.x - from.x,
+      dy = to.y - from.y
+    const length = Math.hypot(dx, dy)
+    if (length) {
+      hazard.vx += (dx / length) * rules.hazardPush
+      hazard.vy += (dy / length) * rules.hazardPush
+      const scale = Math.max(1, Math.hypot(hazard.vx, hazard.vy) / rules.hazardMaxSpeed)
+      hazard.vx /= scale
+      hazard.vy /= scale
     }
-    if (!first) return false
-    const speed = Math.hypot(p.vx, p.vy)
-    if (speed > 0) {
-      first.vx += (p.vx / speed) * rules.hazardPush
-      first.vy += (p.vy / speed) * rules.hazardPush
-      const scale = Math.max(1, Math.hypot(first.vx, first.vy) / rules.hazardMaxSpeed)
-      first.vx /= scale
-      first.vy /= scale
-    }
-    first.mass += p.mass
+    hazard.mass += p.mass
     this.remove(p)
     return true
   }
@@ -537,13 +523,27 @@ export class Arena {
       }
       pellet.previousX = pellet.x
       pellet.previousY = pellet.y
-      pellet.x += pellet.vx * dt
-      pellet.y += pellet.vy * dt
-      pellet.vx *= drag
-      pellet.vy *= drag
-      this.worldEvents.pullPellet(pellet)
-      confine(pellet)
-      if (!this.hitHazard(pellet)) this.index.update(pellet)
+      const turns = this.pelletTurns
+      turns.length = 0
+      let from = { x: pellet.x, y: pellet.y }
+      const bounce = moveWithinWalls(pellet, pellet.vx * dt, pellet.vy * dt, turns)
+      pellet.vx *= drag * bounce.x
+      pellet.vy *= drag * bounce.y
+      if (this.worldEvents.pulling) {
+        const beforePull = { x: pellet.x, y: pellet.y }
+        this.worldEvents.pullPellet(pellet)
+        if (beforePull.x !== pellet.x || beforePull.y !== pellet.y) turns.push(beforePull)
+      }
+      turns.push(pellet)
+      let absorbed = false
+      for (const to of turns) {
+        if (this.hitHazard(pellet, from, to)) {
+          absorbed = true
+          break
+        }
+        from = to
+      }
+      if (!absorbed) this.index.update(pellet)
     }
   }
   private siblings(player: Player) {

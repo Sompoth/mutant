@@ -1,4 +1,5 @@
-import { arenaConfig as rules, evolutionConfig } from '@mutant-io/game-config'
+import { arenaConfig as rules, evolutionConfig, speciesRules } from '@mutant-io/game-config'
+import { moveWithinWalls } from './walls.js'
 import { activeForm } from './evolution.js'
 import { confine, type Cell, type Player, type Point, type Steering } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
@@ -24,6 +25,14 @@ export function aimVector(input: Steering, origin: Point): Point {
   return { x: x / divisor, y: y / divisor }
 }
 
+/** Each split cell carries its own reflected dash heading in its velocity after windup. */
+export function dashHeading(cell: Cell, player: Player, tick: number): Point {
+  const speed = Math.hypot(cell.vx, cell.vy)
+  if (!speed || tick < player.abilityStartedAt + ticksFor(speciesRules.predator.ability.windup))
+    return player.abilityAim
+  return { x: cell.vx / speed, y: cell.vy / speed }
+}
+
 export function moveCell(cell: Cell, input: Steering, center: Point, player?: Player, tick = 0) {
   const form = activeForm(player, tick)
   const speed = movementSpeed(cell.mass, player, tick)
@@ -37,12 +46,11 @@ export function moveCell(cell: Cell, input: Steering, center: Point, player?: Pl
       evolutionConfig.dashSpeed * dt,
       cell.radius * evolutionConfig.dashStepRadiusFraction,
     )
-    cell.x += player.abilityAim.x * stride
-    cell.y += player.abilityAim.y * stride
-    cell.vx = player.abilityAim.x * speed
-    cell.vy = player.abilityAim.y * speed
+    const aim = dashHeading(cell, player, tick - 1)
+    const bounce = moveWithinWalls(cell, aim.x * stride, aim.y * stride)
+    cell.vx = aim.x * speed * bounce.x
+    cell.vy = aim.y * speed * bounce.y
     cell.impulseX = cell.impulseY = 0
-    confine(cell)
     return
   }
   const aim = aimVector(input, cell)
@@ -68,12 +76,16 @@ export function moveCell(cell: Cell, input: Steering, center: Point, player?: Pl
   const factor = Math.min(1, (acceleration * dt) / (Math.hypot(dx, dy) || 1))
   cell.vx += dx * factor
   cell.vy += dy * factor
-  cell.x += (cell.vx + cell.impulseX) * dt
-  cell.y += (cell.vy + cell.impulseY) * dt
+  const bounce = moveWithinWalls(
+    cell,
+    (cell.vx + cell.impulseX) * dt,
+    (cell.vy + cell.impulseY) * dt,
+  )
   const drag = Math.exp(-rules.impulseDrag * dt)
-  cell.impulseX *= drag
-  cell.impulseY *= drag
-  confine(cell)
+  cell.vx *= bounce.x
+  cell.vy *= bounce.y
+  cell.impulseX *= drag * bounce.x
+  cell.impulseY *= drag * bounce.y
 }
 
 /** Soft separation for a pair that is still on its merge cooldown. */

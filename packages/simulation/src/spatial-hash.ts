@@ -1,5 +1,5 @@
 import { arenaConfig } from '@mutant-io/game-config'
-import type { Disc } from './entities.js'
+import type { Disc, Point } from './entities.js'
 
 interface Bounds {
   left: number
@@ -70,6 +70,36 @@ export class SpatialHash<T extends Disc> {
   /** Network subscribers deduplicate directly into their interest map. Physics still visits sorted IDs. */
   queryInto(found: Map<number, T>, left: number, top: number, right: number, bottom: number) {
     this.scan(left, top, right, bottom, (body) => found.set(body.id, body))
+  }
+  /** Earliest contact on one straight leg, with stable ID order breaking distance ties. */
+  firstHit<U extends T>(from: Point, to: Point, radius: number, accepts: (body: T) => body is U) {
+    const dx = to.x - from.x,
+      dy = to.y - from.y
+    const lengthSquared = dx * dx + dy * dy
+    let hit: { body: U; x: number; y: number } | undefined
+    let nearest = Infinity
+    for (const body of this.query(
+      Math.min(from.x, to.x) - radius,
+      Math.min(from.y, to.y) - radius,
+      Math.max(from.x, to.x) + radius,
+      Math.max(from.y, to.y) + radius,
+    )) {
+      if (!accepts(body)) continue
+      const x = from.x - body.x,
+        y = from.y - body.y
+      const outside = x * x + y * y - (radius + body.radius) ** 2
+      let time = 0
+      if (outside > 0) {
+        const dot = x * dx + y * dy
+        const discriminant = dot * dot - lengthSquared * outside
+        if (!lengthSquared || dot >= 0 || discriminant < 0) continue
+        time = (-dot - Math.sqrt(discriminant)) / lengthSquared
+      }
+      if (time > 1 || time >= nearest) continue
+      nearest = time
+      hit = { body, x: from.x + time * dx, y: from.y + time * dy }
+    }
+    return hit
   }
   query(left: number, top: number, right: number, bottom: number): T[] {
     const found = new Set<T>()

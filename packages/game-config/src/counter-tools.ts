@@ -8,7 +8,8 @@ export const counterTools = {
     range: 620,
     cooldown: 6,
     beamRadius: 7,
-    description: 'Aim and fire. The first rival hit loses an active shield or spiky carapace.',
+    description:
+      'Fire a bolt that ricochets off walls. The first rival hit loses an active shield or spiky carapace.',
   },
   dust: {
     name: 'Reveal Dust',
