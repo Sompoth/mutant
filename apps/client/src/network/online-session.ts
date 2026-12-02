@@ -4,8 +4,7 @@ import {
   decodeArenaFrame,
   hasInputAction,
   sameSteering,
-  packControls,
-  type OwnerState,
+  type ArenaSnapshot,
   type InputFrame,
   type ArenaWireFrame,
   ARENA_ROOM,
@@ -16,12 +15,13 @@ import {
   type RoomStandings,
   type BotObservation,
 } from '@mutant-io/shared'
-import { networkConfig as net } from '@mutant-io/game-config'
-import type { EventControl, Entity, PlayerInput } from '@mutant-io/simulation'
+import { arenaConfig, networkConfig as net, simulationConfig } from '@mutant-io/game-config'
+import type { Cell, EventControl, Entity, PlayerInput } from '@mutant-io/simulation'
 import { GameSession } from '../game/session'
 import type { ArenaEntry } from './lobby'
 import { arenaCredential } from './account'
 import { ArenaReplica } from './replica'
+import { ControlOutbox, PredictionClock } from './client-loops'
 import { ConnectionMeter } from './connection-metrics'
 import { trackPlaytest } from './playtest'
 
@@ -29,7 +29,13 @@ export class OnlineSession extends GameSession {
   private room: Room | undefined
   private meter = new ConnectionMeter()
   private detachMeter: (() => void) | undefined
-  private outgoing: InputFrame[] = []
+  private outbox = new ControlOutbox()
+  private predictionClock = new PredictionClock()
+  private reserved: InputFrame[] = []
+  private transmitTimer: ReturnType<typeof setInterval> | undefined
+  private playoutTimer: ReturnType<typeof setInterval> | undefined
+  private congested = false
+  private respawnRequested = false
   private lastIntent: PlayerInput['steering'] | undefined
   private frameMs: number | null = null
   private snapshotBytes: number | null = null
@@ -37,6 +43,7 @@ export class OnlineSession extends GameSession {
   private connecting = false
   private observedDeath = false
   private debugOpen = false
+  private debugSent = false
   private graceSeconds: number = net.graceSeconds
   private pings = new Map<number, number>()
   private pingNonce = 0
@@ -120,11 +127,10 @@ export class OnlineSession extends GameSession {
     }
     this.room = room
     this.replica.resetStream()
-    this.outgoing = []
-    this.lastIntent = undefined
+    this.stopLoops()
     this.meter = new ConnectionMeter()
     this.detachMeter = this.meter.attach(room)
-    let previous: OwnerState | undefined
+    let previous: ArenaSnapshot | undefined
     this.network!.roomId = room.roomId
     this.nextPing = 0
     this.pingNonce = 0
@@ -148,14 +154,10 @@ export class OnlineSession extends GameSession {
       if (this.room !== room || wire.v !== ARENA_PROTOCOL || (!previous && !wire.baseline)) return
       const frame = decodeArenaFrame(wire, previous)
       const now = performance.now()
-      if (!this.replica.apply(frame, now)) return
-      previous = frame.self
+      if (!this.replica.apply(frame, now, this.reserved)) return
+      previous = frame
       this.meter.snapshot(now, frame.timing)
       this.snapshotBytes = this.meter.lastBytes
-      if (frame.baseline) {
-        this.outgoing = []
-        this.lastIntent = undefined
-      }
       if (frame.baseline) trackPlaytest('join')
       if (frame.self.foodEaten) trackPlaytest('first_food')
       if (frame.self.species) trackPlaytest('first_evolution')
@@ -188,7 +190,6 @@ export class OnlineSession extends GameSession {
         this.network!.supportsEventTools = import.meta.env.DEV && frame.eventTools === true
         this.network!.supportsBotDiagnostics = import.meta.env.DEV && frame.botDiagnostics === true
         this.network!.decisions = []
-        if (this.debugOpen && this.network!.supportsBotDiagnostics) room.send('bot-debug', true)
         clearTimeout(this.expiryTimer)
         this.graceSeconds = frame.reconnectSeconds ?? net.graceSeconds
         this.stop()
@@ -197,11 +198,21 @@ export class OnlineSession extends GameSession {
         this.clearNotice()
         this.message = ''
       }
-      if (frame.self.diedAt !== null && this.getSnapshot().alive) this.stop()
+      if (frame.self.diedAt !== null && this.getSnapshot().alive) {
+        this.stop()
+        this.reserved = []
+        this.outbox = new ControlOutbox()
+        this.predictionClock.prepaid = false
+      }
       this.network!.state = 'live'
+      if (frame.baseline) this.startLoops()
       this.network!.detail = ''
-      for (const e of frame.events)
-        if (e.owner === frame.self.id && e.kind === 'split') trackPlaytest('first_split')
+      for (const e of frame.events) {
+        if (e.owner !== frame.self.id) continue
+        if (e.kind === 'split') trackPlaytest('first_split')
+        // All pieces in one confirmed volley publish one HUD mass update on the next frame.
+        if (e.kind === 'eject') this.urgent = true
+      }
       // Outcomes already shown as confirmed predictions are not replayed.
       for (const e of this.replica.dispatchable) this.dispatch(e)
       for (const e of this.replica.takeNotices())
@@ -219,9 +230,12 @@ export class OnlineSession extends GameSession {
       })
     room.onMessage('standings', (data: RoomStandings) => {
       if (this.room !== room) return
+      const countsChanged =
+        this.network!.connected !== data.connected || this.network!.bots !== (data.bots ?? 0)
       this.standings = data
       this.network!.connected = data.connected
       this.network!.bots = data.bots ?? 0
+      if (countsChanged) this.publish()
     })
     room.onMessage('notice', (message: string) => {
       if (this.room === room) {
@@ -242,6 +256,7 @@ export class OnlineSession extends GameSession {
     room.onLeave(() => {
       if (this.room !== room || generation !== this.generation) return
       this.room = undefined
+      this.stopLoops()
       this.detachMeter?.()
       this.detachMeter = undefined
       this.stop()
@@ -282,6 +297,7 @@ export class OnlineSession extends GameSession {
     this.publish()
   }
   dispose() {
+    this.stopLoops()
     this.generation++
     this.connecting = false
     clearTimeout(this.expiryTimer)
@@ -293,56 +309,147 @@ export class OnlineSession extends GameSession {
     if (room) void room.leave().catch(() => {})
     this.stop()
   }
-  protected advance(input: PlayerInput) {
-    if (!this.room || this.network!.state !== 'live') return
+  private startLoops() {
+    this.stopLoops()
+    this.predictionClock = new PredictionClock()
+    this.clock = this.predictionClock
+    this.predictionClock.start(() => {
+      if (this.predictionClock.prepaid) this.predictionClock.prepaid = false
+      else {
+        const reserved = this.reserved.shift()
+        if (reserved) {
+          if (reserved.seq > this.replica.acknowledged) this.predict(reserved)
+        } else if (this.canIssue()) this.advance(this.sampleInput())
+      }
+      this.replica.stepPredictionTime()
+    })
+    this.transmitTimer = setInterval(
+      () => this.transmit(true),
+      (1000 * net.inputBatchTicks) / simulationConfig.ticksPerSecond,
+    )
+    this.playoutTimer = setInterval(
+      () => this.replica.clock.advanceTo(performance.now()),
+      1000 / net.snapshotHz,
+    )
+  }
+  private stopLoops() {
+    this.predictionClock.stop()
+    clearInterval(this.transmitTimer)
+    clearInterval(this.playoutTimer)
+    this.reserved = []
+    this.outbox = new ControlOutbox()
+    this.lastIntent = undefined
+    this.congested = false
+    this.respawnRequested = false
+    this.debugSent = false
+  }
+  protected override advanceFromRender() {
+    // A render samples the fixed prediction phase without consuming an input step.
+  }
+  private canIssue() {
+    return (
+      this.room &&
+      this.network?.state === 'live' &&
+      this.world.player.diedAt === null &&
+      this.replica.pending + this.reserved.length < net.maxPredictionHistory &&
+      this.outbox.size < net.maxPredictionHistory
+    )
+  }
+  private command(input: PlayerInput): InputFrame {
     const { split, eject, ...rest } = input
-    const frame = {
+    return {
       ...rest,
       ...(split ? { split: true } : {}),
       ...(eject ? { eject: true } : {}),
       v: ARENA_PROTOCOL,
-      seq: this.replica.nextSeq,
-      // The host tick of the remote poses on screen, for bounded rival lag compensation.
-      view: Math.max(0, Math.round(this.replica.clock.displayTick)),
+      seq: Math.max(this.replica.nextSeq, (this.reserved.at(-1)?.seq ?? 0) + 1),
+      ...(this.replica.presentedTick === undefined ? {} : { view: this.replica.presentedTick }),
     }
+  }
+  private predict(frame: InputFrame) {
+    if (!this.replica.predict(frame)) return false
+    for (const event of this.replica.takePredicted()) this.dispatch(event)
+    return true
+  }
+  protected override actionQueued() {
+    if (!this.canIssue() || this.reserved.length >= net.inputBatchTicks) return
+    const input = this.sampleInput(true)
+    if (!input) return
+    const frame = this.command(input)
+    // An edge can spend the next fixed step early. More simultaneous edges are transmitted
+    // immediately but wait for their own prediction slot. Presses cannot advance movement time.
+    if (!this.predictionClock.prepaid && !this.reserved.length) {
+      if (!this.predict(frame)) return
+      this.predictionClock.prepaid = true
+    } else this.reserved.push(frame)
+    this.lastIntent = input.steering
+    this.outbox.add(frame, performance.now())
+    this.transmit()
+  }
+  protected advance(input: PlayerInput) {
+    if (!this.canIssue()) return
+    const frame = this.command(input)
     const quiet =
+      !this.heldEject &&
       input.steering.mode === 'idle' &&
       this.lastIntent?.mode === 'idle' &&
       !hasInputAction(frame) &&
-      !this.outgoing.length &&
+      !this.outbox.size &&
       !this.replica.previewCells().length &&
       [...this.world.player.cells].every(
         (c) => !c.vx && !c.vy && Math.abs(c.impulseX) + Math.abs(c.impulseY) < 0.01,
-      )
-    const predicted = !quiet && this.world.player.diedAt === null && this.replica.predict(frame)
-    if (predicted) {
-      this.outgoing.push(frame)
-      for (const e of this.replica.takePredicted()) this.dispatch(e)
-    }
+      ) &&
+      !this.replica.needsInteractionStep()
+    if (quiet || !this.predict(frame)) return
     const edge =
       !this.lastIntent ||
       input.steering.mode !== this.lastIntent.mode ||
       (input.steering.mode === 'direction' && !sameSteering(input.steering, this.lastIntent)) ||
       hasInputAction(frame)
     this.lastIntent = input.steering
-    if (
-      this.outgoing.length &&
-      this.meter.queued < net.socketHighWaterBytes &&
-      (edge || !predicted || this.outgoing.length >= net.inputBatchTicks)
-    ) {
-      this.room.send('controls', packControls(this.outgoing.splice(0, net.inputBatchTicks)))
-    }
+    this.outbox.add(frame, performance.now())
+    if (edge) this.transmit()
+  }
+  private transmit(periodic = false) {
+    const room = this.room
+    if (!room || this.network?.state !== 'live') return
     const now = performance.now()
-    if (now >= this.nextPing) {
+    const status = this.outbox.flush(
+      now,
+      () => this.meter.queued,
+      (batch) => room.send('controls', batch),
+    )
+    this.congested = status !== 'ready'
+    if (status === 'reconnect') {
+      room.connection.close(4001)
+      return
+    }
+    if (
+      !this.congested &&
+      import.meta.env.DEV &&
+      this.network.supportsBotDiagnostics &&
+      this.debugOpen !== this.debugSent
+    ) {
+      room.send('bot-debug', this.debugOpen)
+      this.debugSent = this.debugOpen
+    }
+    if (!this.congested && this.respawnRequested) {
+      this.respawnRequested = false
+      if (this.world.player.diedAt !== null) room.send('respawn', ARENA_PROTOCOL)
+    }
+    if (periodic && !this.congested && now >= this.nextPing) {
       this.nextPing = now + net.pingMs
       this.pings.set(++this.pingNonce, now)
       if (this.pings.size > 8) this.pings.delete(this.pings.keys().next().value!)
-      this.room.send('ping', this.pingNonce)
+      room.send('ping', this.pingNonce)
     }
   }
   protected override present(ms: number) {
-    this.replica.present(ms, this.currentSteering())
+    this.replica.clock.advanceTo(performance.now())
+    this.replica.present(ms, this.currentSteering(), this.predictionClock.phase)
     this.frameMs = this.frameMs === null ? ms : this.frameMs + (ms - this.frameMs) * 0.12
+  }
+  protected override publish() {
     const clock = this.replica.clock,
       t = this.meter.timing
     if (this.network)
@@ -358,6 +465,9 @@ export class OnlineSession extends GameSession {
         bufferMs: clock.delayMs,
         underruns: clock.underruns,
         queuedBytes: this.meter.queued,
+        unsent: this.outbox.size,
+        deliveryStalled: clock.deliveryStalled(performance.now()),
+        congested: this.congested || (t?.congested ?? false),
         serverQueued: t?.queuedBytes ?? null,
         skipped: t?.skipped ?? 0,
         pendingInteractions: this.replica.interactions.size,
@@ -365,12 +475,28 @@ export class OnlineSession extends GameSession {
         rejectedPredictions: this.replica.interactions.stats.rejected,
         confirmedPredictions: this.replica.interactions.stats.confirmed,
       }
+    super.publish()
   }
   override displayCells() {
     return this.replica.displayCells()
   }
   override previewCells() {
     return this.replica.previewCells()
+  }
+  override collectDrawBodies(
+    into: Map<number, Entity>,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ) {
+    // The index holds the latest host pose. A remote body can still be visible at an older
+    // playout pose, including a small reconciliation offset beyond the usual bucket margin.
+    const travel =
+      (arenaConfig.ejectImpulse * (this.replica.clock.delayMs + net.extrapolationMs)) / 1000
+    const extra = Math.max(0, travel + net.snapDistance - arenaConfig.bucketSize)
+    super.collectDrawBodies(into, left - extra, top - extra, right + extra, bottom + extra)
+    this.replica.addDrawBodies(into, left, top, right, bottom)
   }
   override bodiesIn(left: number, top: number, right: number, bottom: number) {
     return this.replica.bodiesIn(left, top, right, bottom)
@@ -381,10 +507,20 @@ export class OnlineSession extends GameSession {
   override visualBody(e: Entity) {
     return this.replica.visualBody(e)
   }
+  protected override get ownerTick() {
+    // GameSession also reads the initial HUD while this subclass is being constructed.
+    return this.replica?.localTick ?? this.world.arena.tick
+  }
   override presentationTick(e: Entity) {
     return e.kind === 'cell' && e.owner === this.world.player.id
-      ? this.replica.localTick
+      ? this.ownerTick
       : this.replica.clock.displayTick
+  }
+  override authoritativeCell(cell: Cell) {
+    return cell.owner === this.world.player.id ? this.replica.authoritative.get(cell.id) : cell
+  }
+  override duelOwner(id: number) {
+    return this.replica.duelOwner(id)
   }
   override authoritativePose(e: Entity) {
     return (e.kind === 'cell' && this.replica.authoritative.get(e.id)) || e
@@ -392,21 +528,26 @@ export class OnlineSession extends GameSession {
   override positionOf(e: Entity, alpha: number) {
     return this.replica.position(e, alpha)
   }
+  private sendOptional(type: string, data: unknown) {
+    if (this.network?.state === 'live' && this.meter.queued <= net.socketHighWaterBytes)
+      this.room?.send(type, data)
+  }
   override setBotDiagnostics(open: boolean) {
     this.debugOpen = open
     if (!open) this.network!.decisions = []
-    if (import.meta.env.DEV && this.network!.supportsBotDiagnostics)
-      this.room?.send('bot-debug', open)
+    if (import.meta.env.DEV && this.network!.supportsBotDiagnostics) this.transmit()
   }
   override eventControl(command: EventControl) {
     if (import.meta.env.DEV && this.network!.supportsEventTools && this.network!.state === 'live')
-      this.room?.send('event-control', command)
+      this.sendOptional('event-control', command)
   }
   override sendSignal(signal: Signal) {
-    if (this.network?.state === 'live') this.room?.send('signal', signal)
+    this.sendOptional('signal', signal)
   }
   override respawn() {
-    if (this.network!.state === 'live') this.room?.send('respawn', ARENA_PROTOCOL)
+    if (this.network?.state !== 'live' || this.world.player.diedAt === null) return
+    this.respawnRequested = true
+    this.transmit()
   }
   override signalSpawn() {
     /* Online spawns arrive as authoritative receipts. */

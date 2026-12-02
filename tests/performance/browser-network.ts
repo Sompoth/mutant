@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, expect, type Page } from '@playwright/test'
-import { Arena, groupCenter, type Cell, type Player } from '@mutant-io/simulation'
+import { arenaConfig } from '@mutant-io/game-config'
+import {
+  Arena,
+  absorptionVerdict,
+  groupCenter,
+  type Cell,
+  type Player,
+} from '@mutant-io/simulation'
 interface DiagnosticsSample {
   correction: number
   bufferMs: number
@@ -13,12 +20,14 @@ interface DiagnosticsSample {
 }
 interface BrowserSession {
   frame(ms: number, width: number, height: number): void
+  direction(x: number, y: number): void
   network: { state: string; ping: number | null; measurements?: DiagnosticsSample } | null
   world: { arena: Arena; player: Player }
   clock: { alpha: number }
+  authoritativePose(c: Cell): Cell
   positionOf(c: Cell, alpha: number): { x: number; y: number }
   previewCells?: () => readonly Cell[]
-  replica?: { pending: number }
+  replica?: { pending: number; nextSeq: number; clock: { displayTick: number } }
 }
 import { createGameServer } from '../../apps/server/src/server.js'
 import { openArenaSite } from '../browser/arena-site.js'
@@ -29,6 +38,12 @@ interface Sample {
   t: number
   x: number
   remote: number | null
+  snapshotTick: number
+  ownerOffset: number
+  rivalOffset: number
+  ownerVx: number
+  rivalVx: number
+  centerDistance: number | null
   cells: number
   ping: number | null
   pending: number
@@ -42,6 +57,13 @@ interface Probe {
 declare global {
   interface Window {
     networkProbe: Probe
+    exerciseRenderGap(): Promise<{
+      delays: number[]
+      renders: number
+      steps: number
+      playoutTicks: number
+    }>
+    chaseSteering(x: number): void
   }
 }
 const round = (n: number) => +n.toFixed(2)
@@ -63,6 +85,79 @@ async function installProbe(tab: Page) {
     const base = Session.prototype.frame
     const probe: Probe = { samples: [], keys: {}, marks: {} }
     window.networkProbe = probe
+    let paused = false
+    const raf = window.requestAnimationFrame.bind(window)
+    window.requestAnimationFrame = (callback) => {
+      const gate = {
+        deliver(time: number) {
+          if (paused) raf(gate.deliver)
+          else callback(time)
+        },
+      }
+      return raf(gate.deliver)
+    }
+    const current: { session?: BrowserSession } = {}
+    let watching: string | undefined
+    let sendTime: number | undefined
+    window.exerciseRenderGap = async () => {
+      const live = current.session
+      if (!live?.replica) throw Error('No live replica')
+      paused = true
+      const count = probe.samples.length
+      const seq = live.replica.nextSeq
+      const playout = live.replica.clock.displayTick
+      const delays: number[] = []
+      try {
+        for (const [code, field] of [
+          ['Space', 'split'],
+          ['KeyW', 'eject'],
+          ['KeyQ', 'ability'],
+          ['Digit1', 'tool'],
+        ] as const) {
+          watching = field
+          sendTime = undefined
+          const start = performance.now()
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }),
+          )
+          window.dispatchEvent(
+            new KeyboardEvent('keyup', { code, bubbles: true, cancelable: true }),
+          )
+          if (sendTime === undefined)
+            throw Error(field + ' did not transmit inside its input handler')
+          delays.push(sendTime - start)
+        }
+        watching = undefined
+        live.direction(0, 1)
+        await new Promise((resolve) => setTimeout(resolve, 275))
+        return {
+          delays,
+          renders: probe.samples.length - count,
+          steps: live.replica.nextSeq - seq,
+          playoutTicks: live.replica.clock.displayTick - playout,
+        }
+      } finally {
+        watching = undefined
+        live.direction(0, 0)
+        paused = false
+      }
+    }
+    const send = WebSocket.prototype.send
+    const decoder = new TextDecoder('latin1')
+    WebSocket.prototype.send = function (data) {
+      if (
+        (watching || (probe.keys.keydownSpace && !probe.marks.splitSent)) &&
+        (data instanceof ArrayBuffer || ArrayBuffer.isView(data))
+      ) {
+        const packet = decoder.decode(data)
+        if (packet.slice(0, 12).includes('controls')) {
+          if (watching && packet.includes(watching)) sendTime = performance.now()
+          if (!probe.marks.splitSent && packet.includes('split'))
+            probe.marks.splitSent = performance.now()
+        }
+      }
+      return send.call(this, data)
+    }
     for (const kind of ['keydown', 'keyup'])
       window.addEventListener(
         kind,
@@ -74,15 +169,25 @@ async function installProbe(tab: Page) {
     Session.prototype.frame = function (ms, w, h) {
       base.call(this, ms, w, h)
       if (this.network?.state !== 'live') return
+      current.session = this
       const own = [...this.world.player.cells][0]
       const remote = [...this.world.arena.players.values()]
         .find((p) => p.id !== this.world.player.id)
         ?.cells.values()
         .next().value as Cell | undefined
+      window.chaseSteering = (x) => this.direction(x, 0)
+      const self = own && this.positionOf(own, this.clock.alpha)
+      const other = remote && this.positionOf(remote, this.clock.alpha)
       probe.samples.push({
         t: performance.now(),
-        x: own ? this.positionOf(own, this.clock.alpha).x : 0,
-        remote: remote ? this.positionOf(remote, this.clock.alpha).x : null,
+        x: self?.x ?? 0,
+        remote: other?.x ?? null,
+        centerDistance: self && other ? Math.hypot(self.x - other.x, self.y - other.y) : null,
+        snapshotTick: this.world.arena.tick,
+        ownerOffset: own && self ? self.x - this.authoritativePose(own).x : 0,
+        rivalOffset: remote && other ? other.x - remote.x : 0,
+        ownerVx: own ? this.authoritativePose(own).vx : 0,
+        rivalVx: remote?.vx ?? 0,
         cells: this.world.player.cells.size + (this.previewCells?.().length ?? 0),
         ping: this.network.ping,
         pending: this.replica?.pending ?? 0,
@@ -94,7 +199,7 @@ async function installProbe(tab: Page) {
 const kernel = process.argv.includes('--netem')
 const matrix = process.argv
   .slice(2)
-  .filter((arg) => arg !== '--netem')
+  .filter((arg) => arg !== '--netem' && arg !== '--baseline')
   .map(Number)
 assert(
   matrix.every((ms) => Number.isFinite(ms) && ms >= 0 && ms <= 1500),
@@ -112,6 +217,10 @@ try {
   for (const rtt of matrix.length ? matrix : [20, 50, 100, 150, 250, 350, 500]) {
     const world = new Arena(91, 0, 'off')
     const casts = new Set<number>()
+    let checkActionsFor: number | undefined
+    const actionTicks = new Map<string, Set<number>>()
+    const separation = new Map<number, { distance: number; reach: number }>()
+    let chase: { hunter: Cell; prey: Cell } | undefined
     const game = createGameServer({
       handleSignals: false,
       arena: {
@@ -119,7 +228,18 @@ try {
         populationTarget: 0,
         protectionSeconds: 0,
         onTick: (_ms, w) => {
-          for (const e of w.events) if (e.kind === 'ability-start') casts.add(e.owner)
+          for (const e of w.events) {
+            if (e.kind === 'ability-start') casts.add(e.owner)
+            if (
+              e.owner === checkActionsFor &&
+              ['split', 'eject', 'ability-start', 'tool'].includes(e.kind)
+            ) {
+              const ticks = actionTicks.get(e.kind) ?? new Set<number>()
+              ticks.add(w.tick)
+              actionTicks.set(e.kind, ticks)
+            }
+          }
+          if (chase) separation.set(w.tick, absorptionVerdict(w, chase.hunter, chase.prey))
         },
       },
     })
@@ -139,7 +259,11 @@ try {
         inputMessages = 0
       const frames: number[] = [],
         sizes: number[] = []
-      for (const page of [a, b]) page.on('pageerror', (e) => errors.push(e.message))
+      for (const page of [a, b])
+        page.on('pageerror', (e) => {
+          if (!errors.includes(e.message)) console.error('Browser error', e.stack)
+          errors.push(e.message)
+        })
       a.on('websocket', (ws) => {
         if (!ws.url().includes('/arena-net')) return
         ws.on('framereceived', ({ payload }) => {
@@ -258,15 +382,97 @@ try {
       })
       await b.getByRole('button', { name: 'Play again' }).click()
       await expect(b.getByLabel('Owned cells')).toHaveText('1', { timeout: 8000 })
+      // Both browsers use the ordinary joystick entry point. Establish equal velocity before
+      // placing the prey just outside reach. Pair each screen measurement with its exact host tick.
+      const respawned = [...other.cells][0]!
+      world.setPlayerMass(owner.id, 160)
+      world.setPlayerMass(other.id, 40)
+      place(eater, 4000, 6000)
+      place(respawned, 4400, 6000)
+      eater.impulseX = eater.impulseY = 0
+      const fraction = (40 / 160) ** arenaConfig.speedMassExponent
+      await Promise.all([
+        a.evaluate(() => window.chaseSteering(1)),
+        b.evaluate((x) => window.chaseSteering(x), fraction),
+      ])
+      await expect
+        .poll(() => Math.min(eater.vx, respawned.vx), { timeout: 8000 })
+        .toBeGreaterThan(160)
+      const distance = absorptionVerdict(world, eater, respawned).reach + 12
+      respawned.x = respawned.previousX = eater.x + distance
+      respawned.y = respawned.previousY = eater.y
+      world.index.update(respawned)
+      await wait(700 + 2 * rtt)
+      chase = { hunter: eater, prey: respawned }
+      await wait(850)
+      chase = undefined
+      await wait(400 + rtt)
+      const chaseResult = []
+      for (const page of [a, b]) {
+        const draws = await page.evaluate(() => window.networkProbe.samples)
+        const matched = draws.flatMap((s) => {
+          const host = separation.get(s.snapshotTick),
+            shown = s.centerDistance
+          return host && shown !== null ? [{ shown, host, sample: s }] : []
+        })
+        assert(matched.length > 0, 'no draw samples matched a chase tick')
+        assert(
+          matched.every((m) => m.host.distance > m.host.reach),
+          'chase setup entered authoritative reach',
+        )
+        const falseCover = matched.filter((m) => m.shown <= m.host.reach).length
+        chaseResult.push({
+          samples: matched.length,
+          falseCover,
+          maxSeparationError: round(
+            Math.max(...matched.map((m) => Math.abs(m.shown - m.host.distance))),
+          ),
+        })
+        if (falseCover)
+          console.error(
+            'Chase frame',
+            page === a ? 'hunter' : 'prey',
+            [...matched].sort((left, right) => left.shown - right.shown)[0],
+          )
+        assert.equal(falseCover, 0, 'parallel pursuit displayed an unsupported contact')
+      }
+      assert.equal(other.diedAt, null)
       assert.deepEqual(errors, [])
+      let renderGap
+      if (!process.argv.includes('--baseline')) {
+        await Promise.all([
+          a.evaluate(() => window.chaseSteering(0)),
+          b.evaluate(() => window.chaseSteering(0)),
+        ])
+        place(respawned, 7000, 6500)
+        owner.abilityReadyAt = owner.abilityUntil = owner.ejectAt = owner.splitAt = 0
+        owner.charges.predator = 2
+        owner.toolCharges.disruptor = 1
+        owner.toolReadyAt = {}
+        await wait(650 + 2 * rtt)
+        checkActionsFor = owner.id
+        renderGap = await a.evaluate(() => window.exerciseRenderGap())
+        assert.equal(renderGap.renders, 0, 'client rendered during the controlled pause')
+        assert(
+          renderGap.steps >= 5 && renderGap.steps <= 12,
+          'fixed prediction under paused rendering',
+        )
+        assert(renderGap.playoutTicks > 0, 'stalled interpolation while rendering was paused')
+        await expect.poll(() => actionTicks.size, { timeout: 6000 }).toBe(4)
+        for (const ticks of actionTicks.values()) assert.equal(ticks.size, 1, 'action repeated')
+        checkActionsFor = undefined
+      }
       const metrics = probe.samples
         .filter((s) => s.t >= start && s.t < split)
         .flatMap((s) => (s.diagnostics ? [s.diagnostics] : []))
       const row = {
         targetRtt: rtt,
+        pursuit: chaseResult,
+        renderGap,
         wsRtt: braking.at(-1)?.ping,
         moveMs: round(first.t - start),
         splitMs: round(shown.t - split),
+        splitSendMs: round(probe.marks.splitSent! - split),
         stopBackstep: round(backstep),
         stopError: round(Math.abs(braking.at(-1)!.x - authoritativeStop)),
         pendingMax: Math.max(...braking.map((s) => s.pending)),
@@ -304,7 +510,10 @@ try {
   await browser.close()
   await mkdir('.tools', { recursive: true })
   await writeFile(
-    kernel ? '.tools/network-netem.json' : '.tools/network-matrix.json',
+    '.tools/network-' +
+      (kernel ? 'netem' : 'matrix') +
+      (process.argv.includes('--baseline') ? '-before-loops' : '') +
+      '.json',
     JSON.stringify(rows, null, 2),
   )
 }

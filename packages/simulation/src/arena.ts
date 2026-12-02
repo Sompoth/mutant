@@ -1,6 +1,7 @@
 import {
   arenaConfig as rules,
   simulationConfig,
+  networkConfig,
   worldEventRules,
   speciesRules,
   isSpecies,
@@ -41,12 +42,39 @@ import {
   abilityFailure,
 } from './evolution.js'
 import { castCounterTool } from './counter-tools.js'
-import { absorptionVerdict, hazardAngle, hazardPieces } from './absorption.js'
+import {
+  absorptionVerdict,
+  hazardAngle,
+  hazardPieces,
+  type AbsorptionVerdict,
+} from './absorption.js'
+import { AbsorptionHistory, rewindTicks, type RewindDecision } from './absorption-history.js'
+import { RivalMotion, type SweptContact } from './rival-motion.js'
 import { WorldEvents } from './world-events.js'
 import { SpatialHash } from './spatial-hash.js'
 import { launchPellet, pelletImpact, pushHazard, stepHazard, stepPellet } from './ejection.js'
 import type { ArenaEvent, ArenaEventKind } from './events.js'
 
+interface DeferredContact {
+  cell: Cell
+  target: Cell
+  current: AbsorptionVerdict
+  rewind: RewindDecision
+  sweptCandidate: boolean
+}
+export interface RivalDecision {
+  tick: number
+  attacker: Cell
+  target: Cell
+  attackerState: Pick<Player, 'bornAt' | 'species' | 'abilityUntil' | 'protectedUntil'>
+  targetState: RivalDecision['attackerState']
+  endpointCandidate: boolean
+  sweptCandidate: boolean
+  current: AbsorptionVerdict
+  sweep?: SweptContact
+  rewind?: RewindDecision
+  outcome: 'endpoint' | 'swept' | 'historical' | 'rejected' | 'superseded'
+}
 /** One host owns this world. Only step advances time; rendering reads it between steps. */
 export class Arena {
   readonly worldEvents: WorldEvents
@@ -74,7 +102,21 @@ export class Arena {
   }
   private spikeContacts = new Map<number, Set<number>>()
   /** Ticks a rival pose may be rewound for an attacker's view. 0 disables compensation. */
-  lagCompensationTicks = 0
+  private rewindWindow = 0
+  get lagCompensationTicks() {
+    return this.rewindWindow
+  }
+  set lagCompensationTicks(ticks: number) {
+    this.rewindWindow = Number.isFinite(ticks)
+      ? Math.max(0, Math.min(Math.floor(ticks), rewindTicks(networkConfig.maxLagCompensationMs)))
+      : 0
+  }
+  /** Optional host-local collision trace. Never sent to a player or stored by the simulation. */
+  onRivalDecision?: (decision: RivalDecision) => void
+  private readonly rivalMotion = new RivalMotion()
+  private readonly rewindHistory = new AbsorptionHistory()
+  private readonly cellTurns: Point[] = []
+  lagCompensatedAbsorptions = 0
   private nextId = 1
   private randomState: number
 
@@ -299,6 +341,7 @@ export class Arena {
     this.entities.delete(body.id)
     this.index.remove(body)
     if (body.kind === 'cell') {
+      this.breakCellHistory(body.id)
       const owner = this.players.get(body.owner)!
       owner.cells.delete(body)
       if (!owner.cells.size) {
@@ -410,6 +453,7 @@ export class Arena {
     if (ability.effect === 'spikes') this.spikeContacts.set(player.id, new Set())
     player.protectedUntil = 0
     player.abilityAim = { ...player.aim }
+    if (ability.blocksDueling) for (const c of player.cells) this.rewindHistory.forget(c.id)
     player.abilityStartedAt = this.tick
     player.abilityUntil = this.tick + ticksFor(ability.duration)
     player.abilityReadyAt = this.tick + ticksFor(ability.cooldown)
@@ -427,19 +471,26 @@ export class Arena {
     child.mergeAt = parent.mergeAt
     return child
   }
+  private breakCellHistory(id: number) {
+    this.rewindHistory.forget(id)
+    this.rivalMotion.forget(id)
+  }
   private divide(player: Player, cell: Cell, count: number, angle: number, voluntary = false) {
+    this.breakCellHistory(cell.id)
     const mass = cell.mass / count
     cell.mergeAt = mergeReadyAt(cell.mass, player, this.tick)
     setMass(cell, mass)
     this.index.update(cell)
-    for (let i = 0; i < count - 1; i++)
-      this.launchPiece(
+    for (let i = 0; i < count - 1; i++) {
+      const child = this.launchPiece(
         player,
         cell,
         mass,
         angle + (i * 2 * Math.PI) / (count - 1),
         rules.splitImpulse * (voluntary ? (activeForm(player, this.tick)?.splitImpulse ?? 1) : 1),
       )
+      if (voluntary) this.record('split', cell, child)
+    }
   }
   private split(player: Player) {
     if (this.tick < player.splitAt) return
@@ -448,18 +499,17 @@ export class Arena {
       if (player.cells.size >= rules.maxCells) break
       if (cell.mass < rules.minSplitMass) continue
       this.divide(player, cell, 2, angle, true)
-      this.record('split', cell)
       player.splitAt = this.tick + ticksFor(rules.splitCooldown)
     }
   }
-  private eject(player: Player) {
+  private eject(player: Player, input: PlayerInput) {
     if (this.tick < player.ejectAt) return
     for (const cell of player.cells) {
       if (cell.mass < rules.ejectMass + rules.ejectMinRemaining) continue
       setMass(cell, cell.mass - rules.ejectMass)
       this.index.update(cell)
       const pellet = this.add(
-        launchPellet(this.nextId++, player.id, this.tick, cell, cell.radius, player.aim),
+        launchPellet(this.nextId++, player.id, this.tick, cell, cell.radius, player.aim, input),
       )
       this.pellets.add(pellet)
       this.record('eject', cell, pellet)
@@ -523,6 +573,7 @@ export class Arena {
           fraction = b.mass / mass
         if (ready) {
           if (distance > radii * rules.mergeOverlap || mass > largestFittingMass) continue
+          this.breakCellHistory(a.id)
           a.x += dx * fraction
           a.y += dy * fraction
           a.vx += (b.vx - a.vx) * fraction
@@ -566,52 +617,46 @@ export class Arena {
       }
     }
   }
-  /** Rival poses at the end of recent ticks, kept only while lag compensation is enabled. */
-  private poseHistory = new Map<
-    number,
-    Map<number, { x: number; y: number; radius: number; guarded: boolean }>
-  >()
-  private views = new Map<number, number>()
-  /** Rival absorptions that succeeded only against a recent historical pose. */
-  lagCompensatedAbsorptions = 0
-  private recordPoses() {
-    const cap = this.lagCompensationTicks
-    if (cap <= 0) {
-      this.poseHistory.clear()
-      return
+  private traceRival(
+    cell: Cell,
+    target: Cell,
+    current: AbsorptionVerdict,
+    endpointCandidate: boolean,
+    sweptCandidate: boolean,
+    outcome: RivalDecision['outcome'],
+    sweep?: RivalDecision['sweep'],
+    rewind?: RewindDecision,
+  ) {
+    if (!this.onRivalDecision) return
+    const state = (id: number) => {
+      const { bornAt, protectedUntil, species, abilityUntil } = this.players.get(id)!
+      return { bornAt, protectedUntil, species, abilityUntil }
     }
-    const poses = new Map<number, { x: number; y: number; radius: number; guarded: boolean }>()
-    for (const player of this.players.values()) {
-      // A pose taken while shielded or defending can never justify a later absorption.
-      const guarded =
-        player.protectedUntil > this.tick ||
-        isPhased(player, this.tick) ||
-        !!activeAbility(player, this.tick)?.blocksDueling
-      for (const c of player.cells) poses.set(c.id, { x: c.x, y: c.y, radius: c.radius, guarded })
-    }
-    this.poseHistory.set(this.tick, poses)
-    this.poseHistory.delete(this.tick - cap - 1)
+    this.onRivalDecision({
+      tick: this.tick,
+      attacker: { ...cell },
+      target: { ...target },
+      attackerState: state(cell.owner),
+      targetState: state(target.owner),
+      endpointCandidate,
+      sweptCandidate,
+      current,
+      outcome,
+      ...(sweep ? { sweep } : {}),
+      ...(rewind ? { rewind } : {}),
+    })
   }
-  /**
-   * The pose a lagging attacker saw. The view is clamped to the configured window, the target must
-   * still touch the attacker now, and every current mass, protection and defense rule still applies.
-   */
-  private compensatedPose(cell: Cell, target: Cell) {
-    const view = this.views.get(cell.owner)
-    if (view === undefined || this.lagCompensationTicks <= 0) return undefined
-    const tick = Math.max(this.tick - this.lagCompensationTicks, Math.min(this.tick - 1, view))
-    const pose = this.poseHistory.get(tick)?.get(target.id)
-    if (!pose || pose.guarded) return undefined
-    if (Math.hypot(cell.x - target.x, cell.y - target.y) > cell.radius + target.radius)
-      return undefined
-    return pose
-  }
-  private interact(cell: Cell) {
+  private interact(cell: Cell, view: number | undefined, deferred: DeferredContact[]) {
     const player = this.players.get(cell.owner)!
-    if (isPhased(player, this.tick)) return
+    const phased = isPhased(player, this.tick)
+    if (phased && !this.onRivalDecision) return
     const r = cell.radius
     const nearby = this.index.query(cell.x - r, cell.y - r, cell.x + r, cell.y + r)
-    for (const target of nearby) {
+    const paths = this.rivalMotion.candidates(cell)
+    const extra = paths.filter((p) => p.owner !== cell.owner && !nearby.includes(p))
+    const candidates = extra.length ? nearby.concat(extra).sort((a, b) => a.id - b.id) : nearby
+    for (const target of candidates) {
+      if (phased && target.kind !== 'cell') continue
       if (target.kind === 'hazard') {
         const pieces = hazardPieces(player, cell, target, this.tick)
         if (!pieces) continue
@@ -624,42 +669,119 @@ export class Arena {
         this.record(pieces > 1 ? 'fracture' : 'feed', cell, target)
         continue
       }
-      let verdict = absorptionVerdict(this, cell, target)
-      if (verdict.reason === 'distance' && target.kind === 'cell') {
-        const pose = this.compensatedPose(cell, target)
-        // Use the larger of the historical and current radius so rewinding never widens the reach.
-        if (pose) {
-          verdict = absorptionVerdict(
-            this,
+      if (target.kind === 'cell' && target.owner === cell.owner) continue
+      const verdict = absorptionVerdict(this, cell, target)
+      if (target.kind === 'cell') {
+        const sweep =
+          verdict.reason === 'distance'
+            ? this.rivalMotion.contact(cell, target, verdict.requiredRatio)
+            : undefined
+        const swept = !!sweep && !sweep.reason
+        const rewind =
+          !swept &&
+          verdict.reason === 'distance' &&
+          view !== undefined &&
+          (this.rewindWindow || this.onRivalDecision)
+            ? this.rewindHistory.check(
+                this.tick,
+                this.rewindWindow,
+                view,
+                cell,
+                target,
+                verdict,
+                !!this.onRivalDecision,
+              )
+            : undefined
+        if (rewind && !rewind.reason) {
+          deferred.push({
             cell,
             target,
-            pose,
-            Math.max(pose.radius, target.radius),
+            current: verdict,
+            rewind,
+            sweptCandidate: paths.includes(target),
+          })
+          continue
+        }
+        if (this.onRivalDecision)
+          this.traceRival(
+            cell,
+            target,
+            verdict,
+            nearby.includes(target),
+            paths.includes(target),
+            !verdict.reason ? 'endpoint' : swept ? 'swept' : 'rejected',
+            sweep,
+            rewind,
           )
-          if (!verdict.reason) this.lagCompensatedAbsorptions++
-        }
+        if (verdict.reason && !swept) continue
+      } else if (verdict.reason) continue
+      this.absorb(player, cell, target)
+    }
+  }
+  private absorb(player: Player, cell: Cell, target: Exclude<Entity, { kind: 'hazard' }>) {
+    if (target.kind === 'food') this.worldEvents.collect(player.id, target)
+    this.remove(target)
+    setMass(cell, cell.mass + target.mass)
+    this.record(target.kind === 'cell' ? 'consume' : 'feed', cell, target)
+    if (target.kind === 'cell') {
+      const rival = this.players.get(target.owner)!
+      if (rival.cells.size) rival.partialLosses++
+      else {
+        player.opponentsDefeated++
+        this.record('death', target)
       }
-      if (verdict.reason) continue
-      if (target.kind === 'food') this.worldEvents.collect(player.id, target)
-      this.remove(target)
-      setMass(cell, cell.mass + target.mass)
-      this.record(target.kind === 'cell' ? 'consume' : 'feed', cell, target)
-      if (target.kind === 'cell') {
-        const rival = this.players.get(target.owner)!
-        if (rival.cells.size) rival.partialLosses++
-        else {
-          player.opponentsDefeated++
-          this.record('death', target)
-        }
+    }
+    this.index.update(cell)
+    if (target.kind === 'cell') player.cellsEaten++
+    if (target.kind === 'food') player.foodEaten++
+  }
+  private resolveHistoricalContacts(deferred: DeferredContact[]) {
+    // Every live claim gets first priority, even if its attacker was lighter than a historical claimant.
+    for (const claim of deferred) {
+      const { cell, target } = claim
+      if (!this.entities.has(cell.id) || !this.entities.has(target.id)) {
+        this.traceRival(
+          cell,
+          target,
+          claim.current,
+          true,
+          claim.sweptCandidate,
+          'superseded',
+          undefined,
+          claim.rewind,
+        )
+        continue
       }
-      this.index.update(cell)
-      if (target.kind === 'cell') player.cellsEaten++
-      if (target.kind === 'food') player.foodEaten++
+      const current = absorptionVerdict(this, cell, target)
+      const rewind = this.rewindHistory.check(
+        this.tick,
+        this.rewindWindow,
+        claim.rewind.tick,
+        cell,
+        target,
+        current,
+        !!this.onRivalDecision,
+      )
+      if (this.onRivalDecision)
+        this.traceRival(
+          cell,
+          target,
+          current,
+          true,
+          claim.sweptCandidate,
+          rewind.reason ? 'rejected' : 'historical',
+          undefined,
+          rewind,
+        )
+      if (rewind.reason) continue
+      this.lagCompensatedAbsorptions++
+      this.absorb(this.players.get(cell.owner)!, cell, target)
     }
   }
   step(inputs?: ReadonlyMap<number, PlayerInput>) {
     this.actionFailures.clear()
     this.events.length = 0
+    this.rivalMotion.clear()
     this.tick++
     this.worldEvents.advance(this)
     const actors: Cell[] = []
@@ -667,8 +789,6 @@ export class Arena {
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
       const input = inputs?.get(player.id) ?? idleInput
-      if (input.view === undefined) this.views.delete(player.id)
-      else this.views.set(player.id, input.view)
       const center = groupCenter(player)
       updateAim(player, input.steering, center)
       this.evolutionInput(player, input, center.mass)
@@ -678,11 +798,15 @@ export class Arena {
       if (input.tool && isCounterTool(input.tool)) casts.push({ player, tool: input.tool })
       if (input.split || input.eject) player.protectedUntil = 0
       if (input.split) this.split(player)
-      if (input.eject) this.eject(player)
+      if (input.eject) this.eject(player, input)
       for (const cell of player.cells) {
         cell.previousX = cell.x
         cell.previousY = cell.y
-        moveCell(cell, input.steering, center, player, this.tick)
+        this.cellTurns.length = 0
+        const startMass = cell.mass
+        moveCell(cell, input.steering, center, player, this.tick, this.cellTurns)
+        const endX = cell.x,
+          endY = cell.y
         this.worldEvents.pullCell(this, cell, player)
         if (cell.mass > rules.decayAboveMass) {
           const loss =
@@ -693,6 +817,8 @@ export class Arena {
           setMass(cell, cell.mass - loss)
           this.massFlow.decayed += loss
         }
+        if (player.protectedUntil <= this.tick && !activeAbility(player, this.tick)?.blocksDueling)
+          this.rivalMotion.record(cell, startMass, endX, endY, this.cellTurns)
         this.index.update(cell)
       }
       this.siblings(player)
@@ -705,7 +831,10 @@ export class Arena {
     this.movePellets()
     this.applySpikes()
     actors.sort((a, b) => b.mass - a.mass || a.id - b.id)
-    for (const cell of actors) if (this.entities.has(cell.id)) this.interact(cell)
+    const deferred: DeferredContact[] = []
+    for (const cell of actors)
+      if (this.entities.has(cell.id)) this.interact(cell, inputs?.get(cell.owner)?.view, deferred)
+    this.resolveHistoricalContacts(deferred)
     const ranked: { player: Player; mass: number }[] = []
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
@@ -734,6 +863,6 @@ export class Arena {
     this.replaceHazards()
     const replenish = Math.min(rules.foodPerTick, this.foodTarget - this.foodCount)
     for (let i = 0; i < replenish; i++) this.addFood()
-    this.recordPoses()
+    this.rewindHistory.record(this.tick, this.rewindWindow, this.players)
   }
 }

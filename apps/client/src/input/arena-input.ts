@@ -28,19 +28,25 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   const movementKey = (code: string) =>
     ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(code) ||
     (session.controlMode === 'wasd' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code))
+  function aim(e: PointerEvent) {
+    if (e.pointerType === 'touch' || editing(document.activeElement)) return
+    const rect = surface.getBoundingClientRect()
+    session.aimAtScreenOffset(
+      e.clientX - rect.left - rect.width / 2,
+      e.clientY - rect.top - rect.height / 2,
+      !keys.size,
+    )
+  }
+  surface.addEventListener('pointermove', aim, options)
   surface.addEventListener(
-    'pointermove',
+    'pointerdown',
     (e) => {
-      if (e.pointerType === 'touch' || keys.size || editing(document.activeElement)) return
-      const rect = surface.getBoundingClientRect()
-      session.aimAtScreenOffset(
-        e.clientX - rect.left - rect.width / 2,
-        e.clientY - rect.top - rect.height / 2,
-      )
+      surface.focus({ preventScroll: true })
+      if (e.pointerType === 'touch') session.clearCursor()
+      else aim(e)
     },
     options,
   )
-  surface.addEventListener('pointerdown', () => surface.focus({ preventScroll: true }), options)
   window.addEventListener(
     'keydown',
     (e) => {
@@ -81,7 +87,7 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   window.addEventListener(
     'keyup',
     (e) => {
-      if (e.code === 'KeyF' || e.code === 'KeyW') session.holdEject(false)
+      if (e.code === (session.controlMode === 'wasd' ? 'KeyF' : 'KeyW')) session.holdEject(false)
       if (keys.delete(e.code)) move()
     },
     options,
@@ -93,7 +99,7 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
         keys.clear()
         session.direction(0, 0)
       }
-      session.holdEject(false)
+      session.releaseEject()
     },
     options,
   )
@@ -107,7 +113,7 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   document.addEventListener(
     'focusin',
     (e) => {
-      if (editing(e.target)) session.holdEject(false)
+      if (editing(e.target)) session.releaseEject()
     },
     options,
   )
@@ -149,6 +155,7 @@ export function attachJoystick(surface: HTMLElement, session: GameSession) {
     (event) => {
       if (pointer !== null) return
       pointer = event.pointerId
+      session.clearCursor()
       surface.setPointerCapture(pointer)
       steer(event)
     },

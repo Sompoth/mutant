@@ -65,6 +65,10 @@ export const arenaConfig = Object.freeze({
   maxCatchUpTicks: 5,
 })
 
+// A reliable stream can deliver the client's entire unacknowledged window in one burst.
+// Retaining its intervening steps preserves host cooldown spacing between action edges.
+const inputWindowTicks = 48
+
 export const networkConfig = Object.freeze({
   snapshotHz: 20,
   capacity: 50,
@@ -75,12 +79,12 @@ export const networkConfig = Object.freeze({
   maxInterestRadius: 3500,
   nearSpawnRange: 540,
   maxInputRate: 66,
-  maxInputQueue: 12,
+  maxInputQueue: inputWindowTicks,
   signalCooldownSeconds: 3,
   signalDisplaySeconds: 4,
   maxVisibleSignals: 3,
   inputTimeoutSeconds: 0.75,
-  maxPredictionHistory: 48,
+  maxPredictionHistory: inputWindowTicks,
   interpolationMs: 85,
   interpolationMinMs: 55,
   interpolationMaxMs: 240,
@@ -89,6 +93,7 @@ export const networkConfig = Object.freeze({
   correctionMs: 90,
   snapDistance: 140,
   inputBatchTicks: 3,
+  maxBlockedMs: 3000,
   socketHighWaterBytes: 64 * 1024,
   socketHardLimitBytes: 1024 * 1024,
   maxSnapshots: 16,
@@ -97,9 +102,9 @@ export const networkConfig = Object.freeze({
   maxInboundBytes: 2048,
   maxEventsPerFrame: 128,
   /** Longest rival rewind the host applies to a lagging attacker's absorption check, in ms. */
-  lagCompensationMs: 250,
+  lagCompensationMs: 0,
   /** Upper bound accepted from server configuration for the rewind window, in ms. */
-  maxLagCompensationMs: 500,
+  maxLagCompensationMs: 250,
   /** Unconfirmed local interaction predictions kept at once. */
   maxPendingInteractions: 64,
   /** Extra simulated ticks a position-dependent prediction waits for confirmation, in seconds. */

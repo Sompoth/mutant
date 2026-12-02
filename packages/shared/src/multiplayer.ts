@@ -18,8 +18,8 @@ import type {
   Steering,
 } from '@mutant-io/simulation'
 
-/** 9 adds the optional presentation `view` tick to inputs and control batches. */
-export const ARENA_PROTOCOL = 9
+/** Version 11 supports cursor-aimed ejection independently of movement. */
+export const ARENA_PROTOCOL = 11
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -59,7 +59,13 @@ export interface ArenaSnapshot {
   ack: number
   heldTicks?: number
   sentAt?: number
-  timing?: { tickHz: number; tickMs: number; queuedBytes: number; skipped: number }
+  timing?: {
+    tickHz: number
+    tickMs: number
+    queuedBytes: number
+    skipped: number
+    congested?: boolean
+  }
   baseline: boolean
   reconnectSeconds?: number
   eventTools?: true
@@ -126,6 +132,7 @@ export function isInputFrame(value: unknown): value is InputFrame {
       'steering',
       'split',
       'eject',
+      'ejectTarget',
       'evolve',
       'cycle',
       'ability',
@@ -147,6 +154,11 @@ export function isInputFrame(value: unknown): value is InputFrame {
     (value.ability === undefined || typeof value.ability === 'boolean') &&
     (value.split === undefined || typeof value.split === 'boolean') &&
     (value.eject === undefined || typeof value.eject === 'boolean') &&
+    (value.ejectTarget === undefined ||
+      (value.eject === true &&
+        record(value.ejectTarget) &&
+        keys(value.ejectTarget, ['x', 'y']) &&
+        steering({ ...value.ejectTarget, mode: 'target' }))) &&
     (value.view === undefined || viewTick(value.view))
   )
 }
@@ -180,7 +192,9 @@ export function packControls(frames: readonly InputFrame[]): ControlBatch {
   const view = frames[0]!.view
   return {
     first: frames[0]!.seq,
-    ...(view === undefined ? {} : { view }),
+    // The v9 batch can represent only consecutive presentation ticks. During a render stall
+    // preserve every command and omit the optional hint instead of inventing historical views.
+    ...(view !== undefined && frames.every((frame, i) => frame.view === view + i) ? { view } : {}),
     steps: frames.map(({ v, seq, view, ...input }, i) => {
       void v
       void seq

@@ -16,7 +16,10 @@ The HUD samples living owners about five times a second. It shows mass, local ra
 | -------------- | -------------------------- | ------------- | --------------------------- | ----------------------------------------------- |
 | Low            | 1                          | 0             | 12                          | Breathing and directional stretch               |
 | Medium         | 1.5                        | 15            | 44                          | Adds membrane, fin and eye deformation on WebGL |
-| High (default) | 2                          | 32            | 80                          | Adds short movement trails                      |
+| High (default) | 2                          | 32            | 80                          | Adds short movement trails, 60 Hz membrane      |
+| Ultra          | 2.5                        | 48            | 112                         | Up to 120 Hz membrane and counter effects       |
+
+The display and camera follow the browser refresh rate. The preset caps backing density. Under sustained slow frames the client trials a smaller backing store and restores clarity when the change provides negligible benefit. High and Ultra preserve at least one backing pixel per CSS pixel when available. Each cell’s mass, hit radius and cursor target use the same simulation coordinates at every preset. [Current browser measurements](../RENDERING_PERFORMANCE_REPORT.md)
 
 Motion defaults to the operating system preference and responds to changes while the arena is running. Reduced motion suppresses parallax, deformation, trails, shake and action bursts. Labels, mass, cooldowns, notifications and the life summary still communicate the outcome.
 

@@ -31,6 +31,44 @@ it('sends stationary food once, evicts out-of-interest entities and filters even
   expect(replica.world.arena.entities.has(far.id)).toBe(true)
 })
 
+it('keeps owner command receipts and maps split children under a full frame of spectator feedback', () => {
+  const arena = new Arena(34, 0)
+  const owner = arena.addPlayer({ x: 2300, y: 2300 }, 180)
+  const other = arena.addPlayer({ x: 2700, y: 2300 })
+  arena.addFood([...other.cells][0]!)
+  arena.step()
+  const crowded = Array.from({ length: networkConfig.maxEventsPerFrame }, () => arena.events[0]!)
+  const mine = new InterestView(),
+    observer = new InterestView()
+  mine.collect(arena, owner, crowded)
+  arena.step(
+    new Map([
+      [
+        owner.id,
+        { ...idleInput, split: true, eject: true, evolve: 'predator', ability: true, tool: 'wave' },
+      ],
+    ]),
+  )
+  mine.collect(arena, owner, arena.events, 12)
+  observer.collect(arena, other, arena.events, 33)
+  const own = mine.frame(arena, owner, 12).events
+  const publicCues = observer.frame(arena, other, 33).events
+  const [parent, child] = [...owner.cells]
+  expect(own).toHaveLength(networkConfig.maxEventsPerFrame)
+  const receipts = own.filter((event) => event.inputSeq === 12)
+  expect(receipts.map((e) => e.kind)).toEqual(['ability-start', 'split', 'eject', 'eject', 'tool'])
+  expect(receipts.find((e) => e.kind === 'split')).toMatchObject({
+    cellId: parent!.id,
+    sourceId: child!.id,
+  })
+  expect(publicCues.find((e) => e.kind === 'split')).toMatchObject({
+    cellId: parent!.id,
+    sourceId: parent!.id,
+  })
+  expect(publicCues.every((e) => e.inputSeq === undefined)).toBe(true)
+  expect(arena.events.every((e) => e.inputSeq === undefined)).toBe(true)
+})
+
 it('replays unacknowledged movement through ordered delay and jitter, and settles at the server stop position', () => {
   const arena = new Arena(17, 0),
     self = arena.addPlayer({ x: 800, y: 1000 })
@@ -61,6 +99,8 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
       })
     }
     while (delivery.length && delivery[0]!.due <= tick) replica.apply(delivery.shift()!.frame)
+    replica.stepPredictionTime()
+    replica.clock.advance(1000 / 30)
     replica.present(1000 / 30)
     const predicted = groupCenter(replica.world.player)
     expect(predicted.x).toBeCloseTo(groupCenter(self).x, 6)
@@ -242,4 +282,23 @@ it('removes phased cells and queued receipts, admits one anonymous near cue and 
   expect(revealed.distortion).toBe(false)
   replica.apply(structuredClone(revealed))
   expect(replica.world.arena.players.get(owner.id)?.species).toBe('phantom')
+})
+
+it('delivers the last-cell contact at its actual location before the next interest snapshot', () => {
+  const arena = new Arena(22, 0, 'off'),
+    view = new InterestView()
+  const victim = arena.addPlayer({ x: 9000, y: 9000 }, 40),
+    hunter = arena.addPlayer({ x: 2200, y: 2100 }, 180)
+  view.frame(arena, victim, 0)
+  const target = [...victim.cells][0]!
+  target.x = target.previousX = 2200
+  target.y = target.previousY = 2100
+  arena.index.update(target)
+  arena.step()
+  expect(victim.diedAt).toBe(arena.tick)
+  view.collect(arena, victim, arena.events)
+  const result = view.frame(arena, victim, 0)
+  expect(result.events.filter((e) => e.kind === 'consume')).toHaveLength(1)
+  expect(result.events.some((e) => e.kind === 'death' && e.owner === victim.id)).toBe(true)
+  expect(result.bodies.some((b) => b.kind === 'cell' && b.owner === hunter.id)).toBe(true)
 })

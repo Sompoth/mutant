@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { arenaConfig, type CounterTool } from '@mutant-io/game-config'
 import { usesLabel } from '../game/arena-hud'
 import type { GameSession } from '../game/session'
+import { ArenaActionButton } from './ArenaActionButton'
 import { FieldDialog } from './FieldDialog'
 import { Icon } from './Icons'
 
@@ -19,22 +20,21 @@ export function CounterTools({
     <>
       <div className="counter-tools" role="group" aria-label="Counter-tools">
         {state.toolSlots.map(({ id, name, key, charges, remaining, description }) => (
-          <button
+          <ArenaActionButton
             key={id}
-            type="button"
             className={'counter-tool ' + id}
             aria-label={name}
             aria-keyshortcuts={key}
             aria-describedby={'stock-' + id + ' clock-' + id}
             disabled={!charges || remaining > 0}
             title={name + ' (' + key + '). ' + description}
-            onClick={() => cast(id)}
+            activate={() => cast(id)}
           >
             <Icon name={id} size={18} />
             <span>{name}</span>
             <small id={'stock-' + id}>{usesLabel(charges)}</small>
             <kbd id={'clock-' + id}>{remaining ? remaining + 's' : key}</kbd>
-          </button>
+          </ArenaActionButton>
         ))}
         <button
           type="button"

@@ -14,12 +14,14 @@ export function canEvolve(player: Player, species?: Species) {
     player.peakMass >= (species ? speciesRules[species].unlockMass : firstUnlockMass)
   )
 }
-export function activeAbility(player: Player | undefined, tick: number) {
+type FormState = Pick<Player, 'species' | 'abilityUntil'>
+
+export function activeAbility(player: FormState | undefined, tick: number) {
   return player?.species && player.abilityUntil > tick
     ? speciesRules[player.species].ability
     : undefined
 }
-export function isPhased(player: Player | undefined, tick: number) {
+export function isPhased(player: FormState | undefined, tick: number) {
   return activeAbility(player, tick)?.intangible === true
 }
 /** Dust makes an active Phantom visible while its physical phase continues. */
@@ -49,10 +51,10 @@ export function purchaseFailure(player: Player, id: Species, mass: number) {
   if (player.charges[id] === undefined) return packMassFailure(mass, speciesRules[id].ability.cost)
   return undefined
 }
-export function activeForm(player: Player | undefined, tick: number) {
+export function activeForm(player: FormState | undefined, tick: number) {
   return player?.species && player.abilityUntil > tick ? speciesRules[player.species] : undefined
 }
-export function absorptionRatio(defender: Player, tick: number) {
+export function absorptionRatio(defender: FormState, tick: number) {
   return arenaConfig.consumeRatio * (activeForm(defender, tick)?.defenderRatio ?? 1)
 }
 export function abilityFailure(player: Player, tick: number) {

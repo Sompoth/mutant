@@ -51,6 +51,8 @@ export interface PlayerInput {
   steering: Steering
   split?: boolean
   eject?: boolean
+  /** World cursor for a shot when steering independently by keyboard. */
+  ejectTarget?: Point
   evolve?: Species
   cycle?: boolean
   ability?: boolean
@@ -58,8 +60,8 @@ export interface PlayerInput {
   buyTool?: CounterTool
   buyAbility?: Species
   /**
-   * The host tick the sender's remote bodies were presented at when this input was produced.
-   * A host may use it for bounded lag compensation of rival absorption. It never grants outcomes.
+   * Tick of the remote interpolation buffer when this input was produced. A host may inspect
+   * its own bounded history. Local draw offsets and absorption claims never travel with it.
    */
   view?: number
 }

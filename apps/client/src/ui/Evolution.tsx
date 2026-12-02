@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { firstUnlockMass, speciesChoices, speciesRules, type Species } from '@mutant-io/game-config'
 import { usesLabel } from '../game/arena-hud'
 import type { GameSession } from '../game/session'
+import { ArenaActionButton } from './ArenaActionButton'
 import { Icon } from './Icons'
 
 type View = ReturnType<GameSession['getSnapshot']>
@@ -126,11 +127,11 @@ export function AbilityControl({
       ? 'Cooldown ' + Math.ceil(state.abilityCooldown) + 's'
       : (state.abilityUnavailable ?? 'Ready')
   return (
-    <button
+    <ArenaActionButton
       className={'ability-control game-action hud-panel ' + state.species}
       aria-label={'Use ' + state.ability.name}
       aria-describedby="ability-status ability-charges"
-      onClick={activate}
+      activate={activate}
       title={state.ability.name + ' · ' + status}
     >
       <span className="species-art" aria-hidden="true" />
@@ -140,6 +141,6 @@ export function AbilityControl({
         <small id="ability-charges">{usesLabel(state.charges[state.species] ?? 0)} left</small>
       </span>
       <kbd>Q</kbd>
-    </button>
+    </ArenaActionButton>
   )
 }

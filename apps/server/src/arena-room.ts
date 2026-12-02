@@ -10,6 +10,7 @@ import type { Operations } from './operations.js'
 import {
   arenaConfig,
   botConfig,
+  cosmeticSlots,
   networkConfig as net,
   simulationConfig,
   isWorldEventKind,
@@ -21,6 +22,7 @@ import {
   controlWorldEvent,
   groupCenter,
   rankingMass,
+  rewindTicks,
   idleInput,
   isPhased,
   ticksFor,
@@ -34,16 +36,17 @@ import {
   unpackControls,
   sameSteering,
   hasInputAction,
-  OwnerDelta,
+  FrameDelta,
   validJoin,
   isSignal,
   type EventFrequency,
   encodeArenaFrame,
-  type CellRowCache,
+  type BodyRowCache,
   type InputFrame,
   type RoomStandings,
 } from '@mutant-io/shared'
 import { LobbyDirectory } from './lobby.js'
+import { every } from './room-timer.js'
 import { InterestView } from './room-snapshot.js'
 import { BotPopulation, shieldSpawn } from './bots/population.js'
 
@@ -89,13 +92,16 @@ interface Seat {
   ack: number
   lastTick: number
   held: number
-  delta: OwnerDelta
+  delta: FrameDelta
   lastTiming: number
   skipped: number
+  blockedSince: number | undefined
+  lastReportedSkipped: number
+  standingsRevision: number
   lastSentTick: number
   steering: PlayerInput['steering']
-  /** Last reported presentation tick and the host tick it arrived with, for held steps. */
-  presented?: { tick: number; at: number }
+  /** Earliest admissible view for this seat, reset on a new stream or life. */
+  earliestView: number
   tokens: number
   refill: number
 }
@@ -121,7 +127,9 @@ export function arenaRoom(
     private fixed = new FixedStepClock()
     private seats = new Map<string, Seat>()
     private commands = new Map<number, PlayerInput>()
-    private standingsElapsed = 0
+    private timers: (() => void)[] = []
+    private lastStandings: RoomStandings | undefined
+    private standingsRevision = 0
     private timingStart = performance.now()
     private timingTicks = 0
     private timingMs = 0
@@ -145,9 +153,8 @@ export function arenaRoom(
         if (!this.privateRules) throw new Error('Private room creation requires a valid grant.')
       }
       this.arena = options.createWorld?.() ?? publicWorld(undefined, this.privateRules?.frequency)
-      this.arena.lagCompensationTicks = Math.floor(
-        ((options.lagCompensationMs ?? net.lagCompensationMs) * simulationConfig.ticksPerSecond) /
-          1000,
+      this.arena.lagCompensationTicks = rewindTicks(
+        options.lagCompensationMs ?? net.lagCompensationMs,
       )
       this.maxClients = this.privateRules?.capacity ?? options.capacity ?? net.capacity
       this.bots = new BotPopulation(
@@ -183,7 +190,10 @@ export function arenaRoom(
               delete s.life
               s.progress = privateArena ? 'practice' : 'unavailable'
             }
-            this.looks.set(s.player.id, appearance ?? {})
+            const look = appearance ?? {},
+              previous = this.looks.get(s.player.id)
+            if (!previous || cosmeticSlots.some((slot) => previous[slot] !== look[slot]))
+              this.looks.set(s.player.id, look)
           }
       })
       this.setPatchRate(null)
@@ -205,13 +215,19 @@ export function arenaRoom(
           until: this.arena.tick + ticksFor(net.signalDisplaySeconds),
         }
         for (const peer of this.seats.values())
-          if (peer.ready && (peer === s || peer.view.visibleOwners.has(s.player.id)))
+          if (
+            peer.ready &&
+            (peer === s || peer.view.visibleOwners.has(s.player.id)) &&
+            this.writable(peer)
+          )
             peer.link?.send('signal', message)
       })
       this.onMessage('ready', (client, value: unknown) => {
         const s = this.seat(client)
         if (!s || s.ready || value !== ARENA_PROTOCOL) return
         s.ready = true
+        s.standingsRevision = -1
+        s.blockedSince = undefined
         this.sendFrame(s)
         this.publishStandings()
       })
@@ -242,8 +258,10 @@ export function arenaRoom(
         this.enqueue(seat, inputs)
       })
       this.onMessage('ping', (client, nonce: unknown) => {
+        const seat = this.seat(client)
         if (
-          this.seat(client)?.ready &&
+          seat?.ready &&
+          this.writable(seat) &&
           typeof nonce === 'number' &&
           Number.isSafeInteger(nonce) &&
           nonce >= 0
@@ -264,26 +282,27 @@ export function arenaRoom(
       this.onMessage('*', (client) => {
         this.seat(client)
       })
-      this.setSimulationInterval(
-        (elapsed) => this.fixed.advance(elapsed, () => this.step()),
-        1000 / simulationConfig.ticksPerSecond,
+      this.timers.push(
+        every(1000 / simulationConfig.ticksPerSecond, (elapsed) => {
+          this.clock.tick()
+          this.fixed.advance(elapsed, () => this.step())
+        }),
       )
       const period = 1000 / (options.snapshotHz ?? net.snapshotHz)
-      this.clock.setInterval(() => {
-        const start = options.onSnapshotBatch || ops ? performance.now() : 0
-        const cellRows: CellRowCache = new WeakMap()
-        for (const s of this.seats.values()) if (s.ready && s.link) this.sendFrame(s, cellRows)
-        this.standingsElapsed += period
-        if (this.standingsElapsed >= net.standingsMs) {
-          this.standingsElapsed = 0
-          this.publishStandings()
-        }
-        if (ops || options.onSnapshotBatch) {
-          const duration = performance.now() - start
-          ops?.snapshots.record(duration)
-          options.onSnapshotBatch?.(duration)
-        }
-      }, period)
+      // The Colyseus room clock is pumped by simulation callbacks. These timers use wall time.
+      this.timers.push(
+        every(period, () => {
+          const start = options.onSnapshotBatch || ops ? performance.now() : 0
+          const bodyRows: BodyRowCache = new WeakMap()
+          for (const s of this.seats.values()) if (s.ready && s.link) this.sendFrame(s, bodyRows)
+          if (ops || options.onSnapshotBatch) {
+            const duration = performance.now() - start
+            ops?.snapshots.record(duration)
+            options.onSnapshotBatch?.(duration)
+          }
+        }),
+      )
+      this.timers.push(every(net.standingsMs, () => this.publishStandings()))
     }
     private enqueue(seat: Seat, inputs: InputFrame[]) {
       for (const input of inputs) {
@@ -293,6 +312,10 @@ export function arenaRoom(
           const obsolete = seat.inputs.findIndex((i) => !hasInputAction(i))
           if (obsolete < 0) continue
           seat.inputs.splice(obsolete, 1)
+        }
+        if (input.view !== undefined) {
+          if (input.view < seat.earliestView || input.view > seat.lastSentTick) delete input.view
+          else seat.earliestView = input.view
         }
         seat.received = input.seq
         seat.inputs.push(input)
@@ -304,13 +327,21 @@ export function arenaRoom(
         ? socket.bufferedAmount
         : 0
     }
-    private sendFrame(seat: Seat, cellRows?: CellRowCache) {
-      const queuedBytes = this.queuedBytes(seat)
-      if (queuedBytes > net.socketHardLimitBytes) {
-        seat.link?.leave(4001, 'Slow connection')
-        return
+    private writable(s: Seat) {
+      if (!s.link) return false
+      const queued = this.queuedBytes(s)
+      if (queued <= net.socketHighWaterBytes) {
+        s.blockedSince = undefined
+        return true
       }
-      if (queuedBytes > net.socketHighWaterBytes) {
+      const now = performance.now()
+      s.blockedSince ??= now
+      if (queued > net.socketHardLimitBytes || now - s.blockedSince >= net.maxBlockedMs)
+        s.link.leave(4001, 'Slow connection')
+      return false
+    }
+    private sendFrame(seat: Seat, bodyRows?: BodyRowCache) {
+      if (!this.writable(seat)) {
         seat.skipped++
         return
       }
@@ -321,7 +352,13 @@ export function arenaRoom(
       frame.sentAt = now
       if (seat.held) frame.heldTicks = seat.held
       if (this.measuredTiming && now - seat.lastTiming >= 1000) {
-        frame.timing = { ...this.measuredTiming, queuedBytes, skipped: seat.skipped }
+        frame.timing = {
+          ...this.measuredTiming,
+          queuedBytes: this.queuedBytes(seat),
+          skipped: seat.skipped,
+          ...(seat.skipped > seat.lastReportedSkipped ? { congested: true } : {}),
+        }
+        seat.lastReportedSkipped = seat.skipped
         seat.lastTiming = now
       }
       if (frame.baseline && eventTools && this.privateRules?.frequency !== 'off')
@@ -344,7 +381,7 @@ export function arenaRoom(
       frame.botCellsEaten = seat.botCellsEaten
       if (frame.baseline && botDiagnostics) frame.botDiagnostics = true
       if (frame.baseline && this.privateRules) this.sendRoomInfo(seat)
-      seat.link?.send('frame', encodeArenaFrame(frame, cellRows, seat.delta))
+      seat.link?.send('frame', encodeArenaFrame(frame, bodyRows, seat.delta))
     }
     private sendRoomInfo(s: Seat) {
       if (this.privateRules && s.link)
@@ -355,6 +392,7 @@ export function arenaRoom(
         })
     }
     override onDispose() {
+      for (const cancel of this.timers) cancel()
       this.unsubscribe?.()
       lobby.remove(this.roomId)
     }
@@ -393,16 +431,9 @@ export function arenaRoom(
           s.ack = input.seq
           s.steering = input.steering
           s.lastTick = this.arena.tick
-          if (input.view === undefined) delete s.presented
-          else s.presented = { tick: Math.min(input.view, this.arena.tick), at: this.arena.tick }
           this.commands.set(s.player.id, input)
         } else if (s.link && this.arena.tick - s.lastTick < ticksFor(net.inputTimeoutSeconds)) {
-          // A held step keeps presenting: its view advances with the host clock.
-          const view = s.presented && s.presented.tick + this.arena.tick - s.presented.at
-          this.commands.set(s.player.id, {
-            steering: s.steering,
-            ...(view === undefined ? {} : { view }),
-          })
+          this.commands.set(s.player.id, { steering: s.steering })
           if (s.ack) s.held++
         }
       }
@@ -437,9 +468,9 @@ export function arenaRoom(
           if (s.player.diedAt !== null) this.finishLife(s)
         }
         if (s.ready) {
-          s.view.collect(this.arena, s.player, this.arena.events)
+          s.view.collect(this.arena, s.player, this.arena.events, s.ack)
           const failure = this.arena.actionFailures.get(s.player.id)
-          if (failure) s.link?.send('notice', failure)
+          if (failure && this.writable(s)) s.link?.send('notice', failure)
         }
       }
       const duration = performance.now() - start
@@ -482,7 +513,7 @@ export function arenaRoom(
       s.steering = idleInput.steering
       s.held = 0
       s.ack = s.received
-      delete s.presented
+      s.earliestView = this.arena.tick
     }
     private spawnCue(player: Player) {
       const [cell] = player.cells
@@ -530,10 +561,14 @@ export function arenaRoom(
         ack: 0,
         lastTick: this.arena.tick,
         held: 0,
-        delta: new OwnerDelta(),
+        delta: new FrameDelta(),
         lastTiming: -Infinity,
         skipped: 0,
+        lastReportedSkipped: 0,
+        blockedSince: undefined,
+        standingsRevision: -1,
         lastSentTick: -1,
+        earliestView: this.arena.tick,
         steering: idleInput.steering,
         tokens: net.maxInputRate,
         refill: performance.now(),
@@ -561,9 +596,26 @@ export function arenaRoom(
           .concat(this.bots.rankings())
           .sort((a, b) => b.mass - a.mass || a.id - b.id),
       }
+      const old = this.lastStandings
+      if (
+        !old ||
+        old.connected !== standings.connected ||
+        old.bots !== standings.bots ||
+        old.rows.length !== standings.rows.length ||
+        standings.rows.some((r, i) => {
+          const p = old.rows[i]!
+          return p.id !== r.id || p.mass !== r.mass || p.name !== r.name || p.bot !== r.bot
+        })
+      ) {
+        this.lastStandings = standings
+        this.standingsRevision++
+      }
       for (const seat of seats)
-        if (seat.ready && this.queuedBytes(seat) <= net.socketHighWaterBytes) {
-          seat.link?.send('standings', standings)
+        if (seat.ready && this.writable(seat)) {
+          if (seat.standingsRevision !== this.standingsRevision) {
+            seat.link?.send('standings', standings)
+            seat.standingsRevision = this.standingsRevision
+          }
           if (seat.debug)
             seat.link?.send('bot-debug', this.bots.observations(seat.view.visibleOwners))
         }
@@ -591,6 +643,7 @@ export function arenaRoom(
           )
           if (ops) ops.counts.reconnected++
           s.link = next
+          s.earliestView = this.arena.tick
           s.view = new InterestView(options.graceSeconds)
           s.ack = s.received
           s.tokens = net.maxInputRate

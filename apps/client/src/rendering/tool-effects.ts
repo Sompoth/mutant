@@ -78,6 +78,7 @@ function bolt(g: Graphics, cast: Cast, t: number, pixel: number, quiet: boolean)
 function dust(
   g: Graphics,
   haze: Texture,
+  grains: Float32Array,
   event: ArenaEvent,
   t: number,
   pixel: number,
@@ -112,45 +113,120 @@ function dust(
   }
   const count = plumes * 5
   for (let i = 0; i < count; i++) {
-    const fraction = Math.sqrt((i + 0.5) / count)
-    const a = i * 2.39996 + event.cellId + 0.2 * progress * Math.sin(i)
+    const fraction = Math.sqrt((i + 0.5) / count),
+      a = i * 2.39996 + event.cellId + 0.2 * progress * Math.sin(i)
     const dx = Math.cos(a),
       dy = Math.sin(a),
       distance = inner + (spread - inner) * fraction
-    const px = x + dx * distance,
-      py = y + dy * distance
-    const size = (1.4 + (i % 3) * 0.65) * pixel
-    g.moveTo(px - dx * size * 3, py - dy * size * 3)
-      .lineTo(px, py)
-      .stroke({ color: 0xd29aef, width: size * 1.4, alpha: 0.55 * alpha })
-    g.circle(px, py, size).fill({ color: i % 3 ? 0xd5a0ff : 0xffdefc, alpha: 0.95 * alpha })
+    const n = i * 4
+    grains[n] = x + dx * distance
+    grains[n + 1] = y + dy * distance
+    grains[n + 2] = dx
+    grains[n + 3] = dy
+  }
+  // Each color and width is one path, including every grain in the original cloud.
+  for (let band = 0; band < 3; band++) {
+    const size = (1.4 + band * 0.65) * pixel
+    for (let i = band; i < count; i += 3) {
+      const n = i * 4,
+        px = grains[n]!,
+        py = grains[n + 1]!
+      g.moveTo(px - grains[n + 2]! * size * 3, py - grains[n + 3]! * size * 3).lineTo(px, py)
+    }
+    g.stroke({ color: 0xd29aef, width: size * 1.4, alpha: 0.55 * alpha })
+    for (let i = band; i < count; i += 3) g.circle(grains[i * 4]!, grains[i * 4 + 1]!, size)
+    g.fill({ color: band ? 0xd5a0ff : 0xffdefc, alpha: 0.95 * alpha })
   }
 }
 
-function wave(g: Graphics, event: ArenaEvent, t: number, pixel: number, quiet: boolean) {
-  const inner = Math.max(0, event.radius - counterTools.wave.range)
-  const progress = quiet ? 1 : 1 - (1 - Math.min(1, t / 0.85)) ** 2
-  const radius = inner + (event.radius - inner) * progress
-  const echo = Math.max(inner, radius - (quiet ? 14 : 6 + progress * 18) * pixel)
-  const alpha = Math.min(1, (1 - t) / 0.32)
-  g.circle(event.x, event.y, radius).stroke({
-    color: 0x3de7b0,
-    width: 9 * pixel,
-    alpha: 0.3 * alpha,
-  })
-  g.circle(event.x, event.y, radius).stroke({ color: 0xc6ffeb, width: 3 * pixel, alpha })
-  g.circle(event.x, event.y, echo).stroke({ color: 0x66efba, width: 2 * pixel, alpha: 0.7 * alpha })
+function wave(
+  g: Graphics,
+  event: ArenaEvent,
+  t: number,
+  pixel: number,
+  quality: Quality,
+  quiet: boolean,
+) {
+  const { x, y, radius } = event
+  const inner = Math.max(0, radius - counterTools.wave.range)
+  const travel = quiet ? 1 : Math.min(1, t / 0.72)
+  const crest = inner + (radius - inner) * (1 - (1 - travel) ** 2)
+  const wake = crest - (crest - inner) * (0.22 + 0.12 * (1 - travel))
+  const alpha = Math.min(1, (1 - t) / 0.35)
+  // The narrow leading edge marks the reach. A broader band and broken wake follow it.
+  const band = Math.min(16 * pixel, crest - inner)
+  if (band > 0)
+    g.circle(x, y, crest - band / 2).stroke({
+      color: 0x23db9a,
+      width: band,
+      alpha: 0.36 * alpha,
+    })
+  g.circle(x, y, crest).stroke({ color: 0xc6ffeb, width: 3 * pixel, alpha })
+  const lobes = quality === 'low' ? 8 : 12
+  const step = tau / lobes
+  if (!quiet && travel < 1) {
+    for (let i = 0; i < lobes; i++) {
+      const a = event.cellId + i * step
+      g.moveTo(x + radius * Math.cos(a), y + radius * Math.sin(a)).arc(
+        x,
+        y,
+        radius,
+        a,
+        a + step * 0.16,
+      )
+    }
+    g.stroke({ color: 0x63e7b9, width: 1.5 * pixel, alpha: 0.5 * (1 - travel) })
+  }
+  for (let i = 0; i < lobes; i++) {
+    const angle = event.cellId + i * step
+    const start = angle - step * 0.33
+    g.moveTo(x + wake * Math.cos(start), y + wake * Math.sin(start)).arc(
+      x,
+      y,
+      wake,
+      start,
+      angle + step * 0.16,
+    )
+  }
+  g.stroke({ color: 0x6cf3c2, width: 2 * pixel, alpha: 0.8 * alpha })
+  // Curved streamlines and suspended grains show the outward push between pulses.
+  for (let i = 0; i < lobes; i++) {
+    const a = event.cellId + i * step
+    const dx = Math.cos(a),
+      dy = Math.sin(a)
+    const tip = wake + (crest - wake) * (0.48 + 0.22 * Math.sin(i * 3.7))
+    const tail = Math.max(inner, tip - Math.min(28 * pixel, (crest - inner) * 0.32))
+    const bend = (tip - tail) * 0.28
+    g.moveTo(x + tail * dx - bend * dy, y + tail * dy + bend * dx).quadraticCurveTo(
+      x + tail * dx,
+      y + tail * dy,
+      x + tip * dx,
+      y + tip * dy,
+    )
+  }
+  g.stroke({ color: 0x83f8d1, width: 2 * pixel, alpha: 0.78 * alpha, cap: 'round' })
+  if (!quiet) {
+    for (let i = 0; i < lobes * 2; i++) {
+      const a = event.cellId + i * 2.39996
+      const r = inner + (crest - inner) * (0.38 + 0.52 * ((i % 7) / 6))
+      g.circle(x + Math.cos(a) * r, y + Math.sin(a) * r, (1.2 + (i % 3) * 0.6) * pixel)
+    }
+    g.fill({ color: 0xbdffdf, alpha: 0.8 * alpha })
+  }
 }
 
 /** Foreground action cues have a separate budget so ambient particles cannot hide a cast. */
 export class ToolEffects {
   readonly node = new Container()
   private ink = new Graphics()
+  private readonly bounds = new Graphics()
+    .rect(0, 0, arenaConfig.size, arenaConfig.size)
+    .fill(0xffffff)
   private casts: Cast[] = []
+  private readonly grains = new Float32Array(12 * 5 * 4)
+  private redrawIn = 0
   constructor(private readonly haze: Texture) {
-    const bounds = new Graphics().rect(0, 0, arenaConfig.size, arenaConfig.size).fill(0xffffff)
-    this.node.addChild(this.ink, bounds)
-    this.ink.mask = bounds
+    this.node.addChild(this.ink)
     this.node.visible = false
   }
   play(event: ArenaEvent, tool: CounterTool, sourceRadius: number, local: boolean) {
@@ -168,23 +244,43 @@ export class ToolEffects {
       path: tool === 'disruptor' ? shotPath(event) : [],
     })
     this.node.visible = true
+    this.redrawIn = 0
   }
-  update(dt: number, zoom: number, quality: Quality, quiet: boolean) {
+  update(dt: number, zoom: number, quality: Quality, quiet: boolean, atEdge: boolean) {
     if (!this.node.visible) return
-    const g = this.ink.clear(),
-      pixel = 1 / zoom
+    if (atEdge && !this.bounds.parent) {
+      this.node.addChild(this.bounds)
+      this.ink.mask = this.bounds
+    } else if (!atEdge && this.bounds.parent) {
+      this.ink.mask = null
+      this.node.removeChild(this.bounds)
+    }
+    this.redrawIn -= dt
     for (let i = this.casts.length - 1; i >= 0; i--) {
       const cast = this.casts[i]!
       cast.age += dt
-      if (cast.age >= duration[cast.tool]) this.casts.splice(i, 1)
+      if (cast.age >= duration[cast.tool]) {
+        this.casts.splice(i, 1)
+        this.redrawIn = 0
+      }
     }
+    if (this.redrawIn > 0.001) return
+    this.redrawIn =
+      1 / (quiet || quality === 'low' || quality === 'medium' ? 30 : quality === 'ultra' ? 120 : 60)
+    const g = this.ink.clear(),
+      pixel = 1 / zoom
     for (const cast of this.casts) {
       const t = cast.age / duration[cast.tool]
       if (cast.tool === 'disruptor') bolt(g, cast, t, pixel, quiet)
-      else if (cast.tool === 'dust') dust(g, this.haze, cast.event, t, pixel, quality, quiet)
-      else wave(g, cast.event, t, pixel, quiet)
+      else if (cast.tool === 'dust')
+        dust(g, this.haze, this.grains, cast.event, t, pixel, quality, quiet)
+      else wave(g, cast.event, t, pixel, quality, quiet)
     }
     this.node.visible = this.casts.length > 0
+  }
+  destroy() {
+    this.ink.mask = null
+    this.bounds.destroy()
   }
   clear() {
     this.casts.length = 0

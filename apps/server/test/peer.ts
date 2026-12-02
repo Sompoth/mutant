@@ -31,7 +31,7 @@ export class ArenaPeer {
     })
     room.onMessage('frame', (wire: ArenaWireFrame) => {
       if (wire.v !== ARENA_PROTOCOL) return
-      const frame = decodeArenaFrame(wire, this.frame?.self)
+      const frame = decodeArenaFrame(wire, this.frame)
       if (frame.baseline) {
         this.bodies.clear()
         this.looks.clear()

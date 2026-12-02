@@ -1,4 +1,4 @@
-export type Quality = 'low' | 'medium' | 'high'
+export type Quality = 'low' | 'medium' | 'high' | 'ultra'
 export type MotionMode = 'system' | 'reduced' | 'full'
 export interface Preferences {
   nickname: string
@@ -24,9 +24,34 @@ const defaults: Preferences = {
   sharePlaytest: false,
 }
 export const graphicsPresets = {
-  low: { dpr: 1, motes: 0, particles: 12, trails: false, deform: false },
-  medium: { dpr: 1.5, motes: 15, particles: 44, trails: false, deform: true },
-  high: { dpr: 2, motes: 32, particles: 80, trails: true, deform: true },
+  low: {
+    minDpr: 0.75,
+    dpr: 1,
+    motes: 0,
+    particles: 12,
+    trails: false,
+    deform: false,
+    membraneHz: 0,
+  },
+  medium: {
+    minDpr: 0.75,
+    dpr: 1.5,
+    motes: 15,
+    particles: 44,
+    trails: false,
+    deform: true,
+    membraneHz: 30,
+  },
+  high: { minDpr: 1, dpr: 2, motes: 32, particles: 80, trails: true, deform: true, membraneHz: 60 },
+  ultra: {
+    minDpr: 1,
+    dpr: 2.5,
+    motes: 48,
+    particles: 112,
+    trails: true,
+    deform: true,
+    membraneHz: 120,
+  },
 } as const
 
 function volume(value: unknown, fallback: number) {
@@ -43,7 +68,10 @@ export function parsePreferences(raw: unknown): Preferences {
     muteSignals: value.muteSignals === true,
     sharePlaytest: value.sharePlaytest === true,
     quality:
-      value.quality === 'low' || value.quality === 'medium' || value.quality === 'high'
+      value.quality === 'low' ||
+      value.quality === 'medium' ||
+      value.quality === 'high' ||
+      value.quality === 'ultra'
         ? value.quality
         : defaults.quality,
     motion:

@@ -46,6 +46,15 @@ it('keeps a guest life through reconnect, hides equipment during stealth, and sa
       player = arena.players.get(id)!,
       cell = [...player.cells][0]!
     await vi.waitFor(() => expect(visitor.looks.get(id)).toEqual({ badge: 'field-scout' }))
+    let repeats = 0
+    const off = visitor.room.onMessage('frame', (wire: { appearances?: { id: number }[] }) => {
+      if (wire.appearances?.some((a) => a.id === id)) repeats++
+    })
+    const before = visitor.frames
+    expect((await equip('equip')).ok).toBe(true)
+    await vi.waitFor(() => expect(visitor.frames).toBeGreaterThan(before + 2))
+    expect(repeats).toBe(0)
+    off()
     arena.setPlayerMass(id, 620)
     owner.input({ ...idleInput, evolve: 'phantom' })
     await vi.waitFor(() => expect(player.species).toBe('phantom'))

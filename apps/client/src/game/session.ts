@@ -23,6 +23,8 @@ import {
   type Arena,
   type Player,
   type Entity,
+  type Cell,
+  type DuelOwner,
   ticksFor,
   FixedStepClock,
   groupCenter,
@@ -80,6 +82,8 @@ export abstract class GameSession {
   showBuckets = false
   /** Development-only overlay of absorption geometry and rejection reasons. */
   showCollisions = false
+  readonly collisionContact = { cursor: 0, count: 0, report: '' }
+  private cursor: Point | null = null
   private pointer: Point | null = null
   private steering: Steering = { mode: 'idle' }
   private pending: Record<Action, number[]> = { split: [], eject: [] }
@@ -91,8 +95,11 @@ export abstract class GameSession {
   private pendingTools: CounterTool[] = []
   private pendingToolPurchases: CounterTool[] = []
   private inputTick = 0
-  private heldEject = false
-  private urgent = false
+  private ejectHolds = new Set<'keyboard' | 'pointer'>()
+  protected get heldEject() {
+    return this.ejectHolds.size > 0
+  }
+  protected urgent = false
   private listeners = new Set<() => void>()
   private hudElapsed = 0
   protected message = ''
@@ -115,10 +122,15 @@ export abstract class GameSession {
       this.listeners.delete(listener)
     }
   }
+  /** Input and local cooldowns use the same simulation timeline. */
+  protected get ownerTick() {
+    return this.world.arena.tick
+  }
   private read() {
     const { arena, player } = this.world
     const center = groupCenter(player)
-    const mergeAt = Math.max(arena.tick, ...Array.from(player.cells, (c) => c.mergeAt))
+    const ownerTick = this.ownerTick
+    const mergeAt = Math.max(ownerTick, ...Array.from(player.cells, (c) => c.mergeAt))
     const survey = surveyArena(arena, player)
     if (this.standings) {
       const rows = this.standings.rows
@@ -135,6 +147,9 @@ export abstract class GameSession {
     }
     return {
       ...survey,
+      collisionDiagnostics: this.showCollisions
+        ? { count: this.collisionContact.count, report: this.collisionContact.report }
+        : null,
       species: player.species,
       charges: { ...player.charges },
       spendableMass: Math.max(0, Math.floor(center.mass - rules.metabolicFloor)),
@@ -145,7 +160,7 @@ export abstract class GameSession {
         purchaseFailure: packMassFailure(center.mass, counterTools[id].pack.cost),
         remaining: Math.max(
           0,
-          Math.ceil(((player.toolReadyAt[id] ?? 0) - arena.tick) / simulationConfig.ticksPerSecond),
+          Math.ceil(((player.toolReadyAt[id] ?? 0) - ownerTick) / simulationConfig.ticksPerSecond),
         ),
       })),
       revealed: player.revealedUntil > arena.tick,
@@ -178,11 +193,10 @@ export abstract class GameSession {
       eventTools: import.meta.env.DEV && (!this.network || this.network.supportsEventTools),
 
       ability: player.species ? speciesRules[player.species].ability : null,
-      abilityUnavailable: player.species ? abilityFailure(player, arena.tick) : undefined,
-      abilityActive:
-        Math.max(0, player.abilityUntil - arena.tick) / simulationConfig.ticksPerSecond,
+      abilityUnavailable: player.species ? abilityFailure(player, ownerTick) : undefined,
+      abilityActive: Math.max(0, player.abilityUntil - ownerTick) / simulationConfig.ticksPerSecond,
       abilityCooldown:
-        Math.max(0, player.abilityReadyAt - arena.tick) / simulationConfig.ticksPerSecond,
+        Math.max(0, player.abilityReadyAt - ownerTick) / simulationConfig.ticksPerSecond,
       distortion: this.network?.distortion ?? survey.distortion,
       network: this.network ? { ...this.network } : null,
       shieldSeconds: Math.max(
@@ -197,8 +211,8 @@ export abstract class GameSession {
       renderFrames: this.renderFrames,
       renderMs: this.renderMs,
       notice: arena.tick < this.noticeUntil ? this.notice : '',
-      splitCooldown: Math.max(0, player.splitAt - arena.tick) / simulationConfig.ticksPerSecond,
-      ejectCooldown: Math.max(0, player.ejectAt - arena.tick) / simulationConfig.ticksPerSecond,
+      splitCooldown: Math.max(0, player.splitAt - ownerTick) / simulationConfig.ticksPerSecond,
+      ejectCooldown: Math.max(0, player.ejectAt - ownerTick) / simulationConfig.ticksPerSecond,
       viewX: this.camera.x / rules.size,
       viewY: this.camera.y / rules.size,
       viewWidth: this.viewport.width / (this.camera.zoom * rules.size),
@@ -216,7 +230,7 @@ export abstract class GameSession {
       ),
       mergeSeconds:
         player.cells.size > 1
-          ? Math.ceil((mergeAt - arena.tick) / simulationConfig.ticksPerSecond)
+          ? Math.ceil((mergeAt - ownerTick) / simulationConfig.ticksPerSecond)
           : 0,
       tick: arena.tick,
       seed: arena.seed,
@@ -267,7 +281,12 @@ export abstract class GameSession {
         'ability-end': event.species ? speciesRules[event.species].ability.name + ' ended' : '',
       }
       if (notices[event.kind]) {
-        this.urgent = true
+        if (
+          (event.kind === 'eject' && !this.network) ||
+          this.notice !== notices[event.kind] ||
+          this.world.arena.tick >= this.noticeUntil
+        )
+          this.urgent = true
         this.notice = notices[event.kind]
         this.noticeUntil = this.world.arena.tick + simulationConfig.ticksPerSecond * 2
       }
@@ -293,8 +312,12 @@ export abstract class GameSession {
     this.controlMode = mode
     this.publish()
   }
-  aimAtScreenOffset(x: number, y: number) {
-    if (this.controlMode === 'pointer') this.pointer = { x, y }
+  aimAtScreenOffset(x: number, y: number, steer = true) {
+    this.cursor = { x, y }
+    if (steer && this.controlMode === 'pointer') this.pointer = this.cursor
+  }
+  clearCursor() {
+    this.cursor = this.pointer = null
   }
   direction(x: number, y: number) {
     this.pointer = null
@@ -302,8 +325,10 @@ export abstract class GameSession {
     this.steering = x || y ? { mode: 'direction', x: x / length, y: y / length } : { mode: 'idle' }
   }
   action(action: Action) {
-    if (this.world.player.cells.size && this.pending[action].length < rules.maxBufferedActions)
+    if (this.world.player.cells.size && this.pending[action].length < rules.maxBufferedActions) {
       this.pending[action].push(this.inputTick + ticksFor(rules.actionBufferSeconds))
+      this.actionQueued()
+    }
   }
   evolve(species: Species) {
     const { player, arena } = this.world
@@ -312,57 +337,76 @@ export abstract class GameSession {
     if (player.abilityUntil > arena.tick)
       return this.actionNotice('Switch after the active ability ends.')
     this.nextEvolution = species
+    this.actionQueued()
   }
   cycleAbility() {
     this.nextCycle = true
+    this.actionQueued()
   }
   buyAbility(species: Species) {
     const player = this.world.player
     const failure = abilityPackFailure(player, species, groupCenter(player).mass)
     if (failure) return this.actionNotice(failure)
-    if (this.abilityPurchases.length < rules.maxBufferedActions) this.abilityPurchases.push(species)
+    if (this.abilityPurchases.length < rules.maxBufferedActions) {
+      this.abilityPurchases.push(species)
+      this.actionQueued()
+    }
   }
   buyTool(tool: CounterTool) {
     const { player } = this.world
     if (!player.cells.size) return
     const failure = packMassFailure(groupCenter(player).mass, counterTools[tool].pack.cost)
     if (failure) return this.actionNotice(failure)
-    this.pendingToolPurchases.push(tool)
+    if (this.pendingToolPurchases.length < rules.maxBufferedActions) {
+      this.pendingToolPurchases.push(tool)
+      this.actionQueued()
+    }
   }
   useTool(tool: CounterTool) {
-    const { player, arena } = this.world
-    const failure = counterToolFailure(player, tool, arena.tick)
+    const failure = counterToolFailure(this.world.player, tool, this.ownerTick + 1)
     if (failure) return this.actionNotice(failure)
-    if (!this.pendingTools.includes(tool)) this.pendingTools.push(tool)
+    if (!this.pendingTools.includes(tool)) {
+      this.pendingTools.push(tool)
+      this.actionQueued()
+    }
   }
   activateAbility() {
-    const { player, arena } = this.world
-    const reason = abilityFailure(player, arena.tick)
+    const reason = abilityFailure(this.world.player, this.ownerTick + 1)
     if (reason) this.actionNotice(reason)
-    else this.nextAbility = true
+    else {
+      this.nextAbility = true
+      this.actionQueued()
+    }
   }
   protected actionNotice(message: string) {
     this.notice = message
     this.noticeUntil = this.world.arena.tick + ticksFor(2)
     this.publish()
   }
-  holdEject(held: boolean) {
-    this.heldEject = held
+  holdEject(held: boolean, source: 'keyboard' | 'pointer' = 'keyboard') {
+    const starting = held && !this.heldEject
+    if (held) this.ejectHolds.add(source)
+    else this.ejectHolds.delete(source)
+    if (starting) this.actionQueued()
+  }
+  releaseEject() {
+    this.ejectHolds.clear()
   }
   private takeAction(kind: Action, readyAt: number) {
     const queue = this.pending[kind]
     while (queue.length && queue[0]! < this.inputTick) queue.shift()
     if (!queue.length && !(kind === 'eject' && this.heldEject)) return false
-    if (this.inputTick < this.available[kind] || this.world.arena.tick + 1 < readyAt) return false
+    if (this.inputTick < this.available[kind] || this.ownerTick + 1 < readyAt) return false
     queue.shift()
     this.available[kind] =
       this.inputTick + ticksFor(kind === 'split' ? rules.splitCooldown : rules.ejectCooldown)
     return true
   }
   stop() {
+    this.clearCursor()
     this.direction(0, 0)
     this.pending.split.length = this.pending.eject.length = 0
-    this.heldEject = false
+    this.releaseEject()
     this.pendingTools.length = 0
     this.pendingToolPurchases.length = 0
     this.abilityPurchases.length = 0
@@ -371,10 +415,10 @@ export abstract class GameSession {
     this.nextCycle = false
   }
   protected currentSteering(): Steering {
-    const pointer = this.pointer
-    if (!pointer) return this.steering
+    return this.pointer ? { mode: 'target', ...this.worldTarget(this.pointer) } : this.steering
+  }
+  private worldTarget(pointer: Point): Point {
     return {
-      mode: 'target',
       x: Math.max(0, Math.min(rules.size, this.camera.x + pointer.x / this.camera.zoom)),
       y: Math.max(0, Math.min(rules.size, this.camera.y + pointer.y / this.camera.zoom)),
     }
@@ -385,6 +429,16 @@ export abstract class GameSession {
   /** Draw-only bodies that are not in the replica's spatial index. */
   previewCells(): readonly Entity[] {
     return []
+  }
+  collectDrawBodies(
+    into: Map<number, Entity>,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ) {
+    into.clear()
+    this.world.arena.index.queryInto(into, left, top, right, bottom)
   }
   bodiesIn(left: number, top: number, right: number, bottom: number) {
     return this.world.arena.index.query(left, top, right, bottom)
@@ -413,27 +467,7 @@ export abstract class GameSession {
       this.frameCount = 0
       this.frameTime = 0
     }
-    this.clock.advance(ms, () => {
-      const steering = this.currentSteering()
-      this.inputTick++
-      const tool = this.pendingTools.shift()
-      const buyTool = this.pendingToolPurchases.shift()
-      const buyAbility = this.abilityPurchases.shift()
-      this.advance({
-        ...(buyAbility ? { buyAbility } : {}),
-        ...(buyTool ? { buyTool } : {}),
-        ...(tool ? { tool } : {}),
-        steering,
-        ...(this.nextEvolution ? { evolve: this.nextEvolution } : {}),
-        ...(this.nextCycle ? { cycle: true } : {}),
-        ...(this.nextAbility ? { ability: true } : {}),
-        split: this.takeAction('split', player.splitAt),
-        eject: this.takeAction('eject', player.ejectAt),
-      })
-      this.nextEvolution = undefined
-      this.nextAbility = false
-      this.nextCycle = false
-    })
+    this.advanceFromRender(ms)
     this.present(ms)
     this.follow(ms, width, height)
     this.hudElapsed += ms
@@ -444,20 +478,29 @@ export abstract class GameSession {
     }
   }
   private follow(ms: number, width: number, height: number) {
-    const { player } = this.world
-    if (!player.cells.size) return
-    const { mass } = groupCenter(player)
-    const alpha = this.clock.alpha
     const visible = this.displayCells()
+    if (!visible.size) return
+    const alpha = this.clock.alpha
     let x = 0,
-      y = 0
-    for (const c of visible) {
-      const point = this.positionOf(c, alpha)
-      x += (point.x * c.mass) / mass
-      y += (point.y * c.mass) / mass
+      y = 0,
+      mass = 0,
+      spread = 1
+    for (const cell of visible) {
+      const body = this.visualBody(cell)
+      const point = this.positionOf(body, alpha)
+      x += point.x * body.mass
+      y += point.y * body.mass
+      mass += body.mass
+      spread = Math.max(spread, body.radius)
     }
-    let spread = 1
-    for (const c of visible) spread = Math.max(spread, Math.hypot(c.x - x, c.y - y) + c.radius)
+    x /= mass
+    y /= mass
+    if (visible.size > 1)
+      for (const cell of visible) {
+        const body = this.visualBody(cell)
+        const point = this.positionOf(body, alpha)
+        spread = Math.max(spread, Math.hypot(point.x - x, point.y - y) + body.radius)
+      }
     const base = Math.min(1.65, Math.max(0.8, width / 650), height / 380)
     const zoom = Math.max(
       0.14,
@@ -467,10 +510,58 @@ export abstract class GameSession {
       ),
     )
     const blend = this.snapCamera ? 1 : 1 - Math.exp(-Math.max(0, ms) / 130)
-    this.camera.x += (x - this.camera.x) * blend
-    this.camera.y += (y - this.camera.y) * blend
+    this.camera.x = x
+    this.camera.y = y
     this.camera.zoom += (zoom - this.camera.zoom) * blend
     this.snapCamera = false
+  }
+  /** Local arenas advance from their frame driver. Online sessions own a separate prediction timer. */
+  protected advanceFromRender(ms: number) {
+    this.clock.advance(ms, () => this.advance(this.sampleInput()))
+  }
+  protected actionQueued() {}
+  protected sampleInput(): PlayerInput
+  protected sampleInput(actionOnly: true): PlayerInput | undefined
+  protected sampleInput(actionOnly = false): PlayerInput | undefined {
+    const { player } = this.world
+    this.inputTick++
+    const tool = this.pendingTools.shift()
+    const buyTool = this.pendingToolPurchases.shift()
+    const buyAbility = this.abilityPurchases.shift()
+    const split = this.takeAction('split', player.splitAt)
+    const eject = this.takeAction('eject', player.ejectAt)
+    if (
+      actionOnly &&
+      !split &&
+      !eject &&
+      !tool &&
+      !buyTool &&
+      !buyAbility &&
+      !this.nextEvolution &&
+      !this.nextCycle &&
+      !this.nextAbility
+    ) {
+      this.inputTick--
+      return
+    }
+    const input = {
+      steering: this.currentSteering(),
+      ...(eject && this.cursor && !this.pointer
+        ? { ejectTarget: this.worldTarget(this.cursor) }
+        : {}),
+      ...(buyAbility ? { buyAbility } : {}),
+      ...(buyTool ? { buyTool } : {}),
+      ...(tool ? { tool } : {}),
+      ...(this.nextEvolution ? { evolve: this.nextEvolution } : {}),
+      ...(this.nextCycle ? { cycle: true } : {}),
+      ...(this.nextAbility ? { ability: true } : {}),
+      split,
+      eject,
+    }
+    this.nextEvolution = undefined
+    this.nextAbility = false
+    this.nextCycle = false
+    return input
   }
   protected abstract advance(input: PlayerInput): void
   protected present(_ms: number) {
@@ -491,6 +582,12 @@ export abstract class GameSession {
   nameOf(id: number) {
     const row = this.standings?.rows.find((r) => r.id === id)
     return row ? (row.bot ? 'AI · ' : '') + row.name : this.network ? 'Specimen' : 'DUMMY'
+  }
+  authoritativeCell(cell: Cell): Cell | undefined {
+    return this.world.arena.entities.get(cell.id) === cell ? cell : undefined
+  }
+  duelOwner(id: number): DuelOwner | undefined {
+    return this.world.arena.players.get(id)
   }
   /** Where the host last placed a body. Local worlds are their own authority. */
   authoritativePose(e: Entity): Point {

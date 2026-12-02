@@ -11,6 +11,14 @@ import {
 } from '@mutant-io/simulation'
 import { ARENA_PROTOCOL, type ArenaSnapshot, type FoodMove } from '@mutant-io/shared'
 
+function hiddenFrom(arena: Arena, body: Entity, owner: number) {
+  return (
+    body.kind === 'cell' &&
+    body.owner !== owner &&
+    isHidden(arena.players.get(body.owner), arena.tick)
+  )
+}
+
 /** Only bodies admitted by this server-side predicate may reach a subscriber. */
 export function visibleTo(
   arena: Arena,
@@ -19,49 +27,71 @@ export function visibleTo(
   center: Point,
   extent: number,
 ) {
-  if (
-    body.kind === 'cell' &&
-    body.owner !== owner &&
-    isHidden(arena.players.get(body.owner), arena.tick)
-  )
-    return false
+  if (hiddenFrom(arena, body, owner)) return false
   return (
     (body.kind === 'cell' && body.owner === owner) ||
     (Math.abs(body.x - center.x) <= extent + body.radius &&
       Math.abs(body.y - center.y) <= extent + body.radius)
   )
 }
+function actionReceipt(kind: ArenaEvent['kind']) {
+  return kind === 'split' || kind === 'eject' || kind === 'tool' || kind === 'ability-start'
+}
+
 export class InterestView {
   constructor(private readonly reconnectSeconds: number = net.graceSeconds) {}
   readonly visibleOwners = new Set<number>()
   private lastFrameTick = -1
   private known = new Map<number, Entity>()
   private next = new Map<number, Entity>()
-  private restingHazards = new Map<number, Point>()
-  private restingCells = new Map<number, Point & { mass: number; mergeAt: number }>()
+  private restingHazards = new Map<number, Point & { mass: number; radius: number }>()
+  private restingCells = new Map<
+    number,
+    Point & {
+      mass: number
+      radius: number
+      mergeAt: number
+      bornAt: number
+      birthX: number
+      birthY: number
+    }
+  >()
   private center: Point = { x: 0, y: 0 }
   baseline = true
   readonly events: ArenaEvent[] = []
-  collect(arena: Arena, player: Player, events: readonly ArenaEvent[]) {
+  collect(arena: Arena, player: Player, events: readonly ArenaEvent[], inputSeq?: number) {
     if (!events.length) return
+    if (!player.cells.size) {
+      const death = events.find((e) => e.kind === 'death' && e.owner === player.id)
+      if (death) this.center = { x: death.x, y: death.y }
+    }
     const { center, extent } = this.area(player)
     for (const event of events) {
-      if (event.owner !== player.id && isHidden(arena.players.get(event.owner), arena.tick))
-        continue
+      const own = event.owner === player.id
+      if (!own) {
+        if (isHidden(arena.players.get(event.owner), arena.tick)) continue
+        const visible =
+          event.kind === 'tool'
+            ? toolInView(event, center, extent, extent)
+            : Math.abs(event.x - center.x) < extent && Math.abs(event.y - center.y) < extent
+        if (!visible && event.victimOwner !== player.id) continue
+      }
       if (this.events.length >= net.maxEventsPerFrame) {
-        // A busy feeding tick must still confirm the owner's accepted cast on this frame.
-        if (event.owner !== player.id || event.kind !== 'tool') continue
-        const replace = this.events.findIndex((e) => e.kind !== 'tool' || e.owner !== player.id)
+        if (!own && event.victimOwner !== player.id) continue
+        let replace = this.events.findIndex(
+          (e) => e.owner !== player.id && e.victimOwner !== player.id,
+        )
+        if (replace < 0 && actionReceipt(event.kind))
+          replace = this.events.findIndex((e) => !actionReceipt(e.kind))
         if (replace < 0) continue
         this.events.splice(replace, 1)
       }
-      if (
-        event.owner === player.id ||
-        (event.kind === 'tool'
-          ? toolInView(event, center, extent, extent)
-          : Math.abs(event.x - center.x) < extent && Math.abs(event.y - center.y) < extent)
-      )
-        this.events.push(event)
+      if (own && inputSeq !== undefined && actionReceipt(event.kind)) {
+        this.events.push({ ...event, inputSeq })
+      } else if (!own && event.kind === 'split') {
+        // The predicted child identity and its launch point belong to the acting seat.
+        this.events.push({ ...event, sourceId: event.cellId, fromX: event.x, fromY: event.y })
+      } else this.events.push(event)
     }
   }
   private area(player: Player) {
@@ -93,59 +123,80 @@ export class InterestView {
       center.x + extent,
       center.y + extent,
     )
-    for (const body of nearby.values()) {
-      if (visibleTo(arena, body, player.id, center, extent)) continue
-      nearby.delete(body.id)
-      if (
-        !distortion &&
-        body.kind === 'cell' &&
-        isHidden(arena.players.get(body.owner), arena.tick)
-      ) {
-        for (const own of player.cells)
-          if (Math.hypot(body.x - own.x, body.y - own.y) <= evolutionConfig.distortionRadius) {
-            distortion = true
-            break
-          }
-      }
-    }
     for (const c of player.cells) nearby.set(c.id, c)
     const bodies: Entity[] = [],
       movedFood: FoodMove[] = [],
       guards = new Set<number>()
     this.visibleOwners.clear()
     for (const body of nearby.values()) {
+      // queryInto has already intersected the actual disc bounds with this seat's area.
+      if (hiddenFrom(arena, body, player.id)) {
+        nearby.delete(body.id)
+        if (!distortion)
+          for (const own of player.cells)
+            if (Math.hypot(body.x - own.x, body.y - own.y) <= evolutionConfig.distortionRadius) {
+              distortion = true
+              break
+            }
+        continue
+      }
       if (body.kind === 'hazard') {
         const last = this.restingHazards.get(body.id)
         if (body.vx || body.vy) this.restingHazards.delete(body.id)
         else {
-          if (!this.baseline && last?.x === body.x && last.y === body.y) continue
-          this.restingHazards.set(body.id, { x: body.x, y: body.y })
+          if (
+            !this.baseline &&
+            last?.x === body.x &&
+            last.y === body.y &&
+            last.mass === body.mass &&
+            last.radius === body.radius
+          )
+            continue
+          this.restingHazards.set(body.id, {
+            x: body.x,
+            y: body.y,
+            mass: body.mass,
+            radius: body.radius,
+          })
         }
       }
       if (body.kind === 'cell') {
         this.visibleOwners.add(body.owner)
         if ((arena.players.get(body.owner)?.protectedUntil ?? 0) > arena.tick)
           guards.add(body.owner)
-        if (body.owner !== player.id) {
-          if (body.vx || body.vy || body.impulseX || body.impulseY)
-            this.restingCells.delete(body.id)
-          else {
-            const last = this.restingCells.get(body.id)
-            if (
-              !this.baseline &&
-              last?.x === body.x &&
-              last.y === body.y &&
-              last.mass === body.mass &&
-              last.mergeAt === body.mergeAt
-            )
-              continue
-            this.restingCells.set(body.id, {
-              x: body.x,
-              y: body.y,
-              mass: body.mass,
-              mergeAt: body.mergeAt,
-            })
-          }
+        if (
+          body.vx ||
+          body.vy ||
+          body.impulseX ||
+          body.impulseY ||
+          body.previousX !== body.x ||
+          body.previousY !== body.y
+        )
+          this.restingCells.delete(body.id)
+        else {
+          const last = this.restingCells.get(body.id)
+          if (
+            !this.baseline &&
+            last?.x === body.x &&
+            last.y === body.y &&
+            last.mass === body.mass &&
+            last.radius === body.radius &&
+            last.bornAt === body.bornAt &&
+            last.birthX === body.birthX &&
+            last.birthY === body.birthY &&
+            last.mergeAt === body.mergeAt
+          )
+            continue
+          this.restingCells.set(body.id, {
+            x: body.x,
+            y: body.y,
+            mass: body.mass,
+            radius: body.radius,
+            bornAt: body.bornAt,
+            birthX: body.birthX,
+            birthY: body.birthY,
+            mergeAt: body.mergeAt,
+          })
         }
       }
       if (body.kind === 'food' && !this.baseline && this.known.has(body.id)) {

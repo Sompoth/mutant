@@ -1,5 +1,6 @@
 import { Application, RendererType } from 'pixi.js'
 import { graphicsPresets, type PresentationSettings } from '../game/preferences'
+import { AdaptiveResolution } from './adaptive-resolution'
 import { Atmosphere, makeLightArt } from './atmosphere'
 import { loadFieldArt } from './specimens'
 
@@ -13,7 +14,7 @@ export async function openSurface(
   await app.init({
     width: Math.max(1, host.clientWidth),
     height: Math.max(1, host.clientHeight),
-    autoDensity: true,
+    autoDensity: false,
     antialias: false,
     preference: ['webgl', 'canvas'],
     backgroundColor: 0x090f23,
@@ -39,23 +40,47 @@ export async function openSurface(
   app.stage.addChild(atmosphere.node)
   app.canvas.setAttribute('aria-label', label)
   host.appendChild(app.canvas)
-  const size = { width: 0, height: 0 }
-  function resize() {
+  const size = { width: Math.max(1, host.clientWidth), height: Math.max(1, host.clientHeight) }
+  const density = new AdaptiveResolution()
+  let quality = settings.get().quality
+  let deviceDpr = devicePixelRatio || 1
+  let reduced = settings.reduced
+  const ceiling = () => Math.min(deviceDpr, graphicsPresets[quality].dpr)
+  density.reset(ceiling(), graphicsPresets[quality].minDpr)
+  app.canvas.dataset.quality = quality
+  app.canvas.dataset.motion = reduced ? 'reduced' : 'full'
+  const apply = () => {
+    app.renderer.resize(size.width, size.height, density.value)
+    // Fractional backing densities must not resize the CSS input and compositing surface.
+    app.canvas.style.width = size.width + 'px'
+    app.canvas.style.height = size.height + 'px'
+  }
+  apply()
+  const observer = new ResizeObserver(() => {
     const width = Math.max(1, host.clientWidth),
       height = Math.max(1, host.clientHeight)
-    const quality = settings.get().quality,
-      motion = settings.reduced ? 'reduced' : 'full'
-    if (app.canvas.dataset.quality !== quality) app.canvas.dataset.quality = quality
-    if (app.canvas.dataset.motion !== motion) app.canvas.dataset.motion = motion
-    const resolution = Math.min(devicePixelRatio || 1, graphicsPresets[quality].dpr)
-    if (width !== size.width || height !== size.height || resolution !== app.renderer.resolution) {
-      size.width = width
-      size.height = height
-      app.renderer.resize(width, height, resolution)
+    if (size.width === width && size.height === height) return
+    size.width = width
+    size.height = height
+    apply()
+  })
+  observer.observe(host)
+  function update(elapsedMs: number) {
+    const current = settings.get().quality,
+      dpr = devicePixelRatio || 1
+    if (current !== quality || deviceDpr !== dpr) {
+      quality = current
+      deviceDpr = dpr
+      app.canvas.dataset.quality = current
+      density.reset(ceiling(), graphicsPresets[quality].minDpr)
+    } else density.sample(document.hidden ? 0 : elapsedMs)
+    if (density.value !== app.renderer.resolution) apply()
+    if (reduced !== settings.reduced) {
+      reduced = settings.reduced
+      app.canvas.dataset.motion = reduced ? 'reduced' : 'full'
     }
   }
-  resize()
-  const resources: (() => void)[] = []
+  const resources: (() => void)[] = [() => observer.disconnect()]
   signal.addEventListener(
     'abort',
     () => {
@@ -66,16 +91,15 @@ export async function openSurface(
     },
     { once: true },
   )
-  // Pixi rounds frame intervals down to whole milliseconds. Accept a 16 ms
-  // interval to keep a normal 60 Hz refresh and still cap high-refresh displays.
-  app.ticker.maxFPS = 1000 / 16
+  // Presentation follows the display. Simulation and transport keep their own fixed clocks.
+  app.ticker.maxFPS = 0
   return {
     app,
     art,
     lights,
     atmosphere,
     size,
-    resize,
+    update,
     resources,
     mesh: app.renderer.type !== RendererType.CANVAS,
   }

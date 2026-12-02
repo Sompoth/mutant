@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import type { Duplex } from 'node:stream'
 import type { ViteDevServer } from 'vite'
 import { openArenaSite } from './arena-site.js'
+import { ArenaPeer } from '../../apps/server/test/peer.js'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { Arena, groupCenter } from '@mutant-io/simulation'
 import { arenaConfig } from '@mutant-io/game-config'
@@ -149,6 +150,95 @@ test('two guests share food, movement, division, recombination, consumption, res
     expect(errors).toEqual([])
   } finally {
     await other.close()
+    await page.close()
+    await game.multiplayer.gracefullyShutdown(false)
+    await site?.close()
+  }
+})
+
+test('split cells fire toward the desktop cursor or the touch heading on the ordinary socket', async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(45000)
+  const arena = new Arena(913, 0, 'off')
+  const game = createGameServer({
+    handleSignals: false,
+    arena: { createWorld: () => arena, populationTarget: 0, protectionSeconds: 0 },
+  })
+  let site: ViteDevServer | undefined
+  let observer: ArenaPeer | undefined
+  try {
+    await game.multiplayer.listen(0, '127.0.0.1')
+    const addr = game.httpServer.address()
+    if (!addr || typeof addr === 'string') throw Error('Missing test listener')
+    const host = await openArenaSite('http://127.0.0.1:' + addr.port)
+    site = host.site
+    if (!isMobile)
+      await page.addInitScript(() =>
+        localStorage.setItem('mutant.presentation.v1', JSON.stringify({ controls: 'wasd' })),
+      )
+    await page.goto(host.origin)
+    const play = page.getByRole('button', { name: 'Quick Play' })
+    if (isMobile) await play.tap()
+    else await play.click()
+    const owned = page.getByLabel('Owned cells')
+    await expect(owned).toHaveText('1')
+    const room = await page.getByLabel('Room ID').textContent(),
+      player = [...arena.players.values()][0]!
+    observer = await ArenaPeer.join('ws://127.0.0.1:' + addr.port, 'Observer', room!)
+    arena.setPlayerMass(player.id, 100)
+    await expect
+      .poll(async () => Number(await page.getByLabel('Player mass').textContent()))
+      .toBeGreaterThan(95)
+    if (isMobile) await page.getByRole('button', { name: 'Split cell' }).tap()
+    else await page.keyboard.press('Space')
+    await expect(owned).toHaveText('2')
+    await expect.poll(() => player.cells.size).toBe(2)
+    const cells = [...player.cells].sort((a, b) => a.id - b.id)
+    const origin = { x: 6000, y: 6000 }
+    const witness = [...arena.players.values()]
+      .find((p) => p.id !== player.id)!
+      .cells.values()
+      .next().value!
+    witness.x = witness.previousX = origin.x
+    witness.y = witness.previousY = origin.y + 500
+    arena.index.update(witness)
+    for (const [i, c] of cells.entries()) {
+      c.x = c.previousX = origin.x + (i ? 140 : -140)
+      c.y = c.previousY = origin.y
+      c.vx = c.vy = c.impulseX = c.impulseY = 0
+      arena.index.update(c)
+    }
+    await expect
+      .poll(() => cells.every((c) => Math.abs((observer!.bodies.get(c.id)?.x ?? 0) - c.x) < 5))
+      .toBe(true)
+    if (isMobile) await page.getByRole('button', { name: 'Eject mass' }).tap()
+    else {
+      const { width, height } = page.viewportSize()!
+      await page.keyboard.down('d')
+      await page.mouse.move(width / 2, height * 0.37)
+      await page.keyboard.press('f')
+      await page.keyboard.up('d')
+    }
+    const shots = () =>
+      observer!.events
+        .filter((e) => e.kind === 'eject' && e.owner === player.id)
+        .sort((a, b) => a.x - b.x)
+    await expect.poll(() => shots().length).toBe(2)
+    const rays = shots().map((e) => ({ x: e.fromX - e.x, y: e.fromY - e.y }))
+    if (isMobile) {
+      expect(rays[0]!.x * rays[1]!.y - rays[0]!.y * rays[1]!.x).toBeCloseTo(0, 4)
+      expect(rays[0]!.x * rays[1]!.x + rays[0]!.y * rays[1]!.y).toBeGreaterThan(0)
+    } else {
+      expect(rays[0]!.x).toBeGreaterThan(0)
+      expect(rays[1]!.x).toBeLessThan(0)
+      expect(rays.every((r) => r.y < 0)).toBe(true)
+    }
+    for (const e of shots()) expect(observer.bodies.get(e.sourceId!)?.kind).toBe('pellet')
+    expect(await page.pageErrors()).toEqual([])
+  } finally {
+    await observer?.leave()
     await page.close()
     await game.multiplayer.gracefullyShutdown(false)
     await site?.close()

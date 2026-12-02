@@ -7,6 +7,7 @@ import type { GameSession } from '../game/session'
 import { attachArenaInput } from '../input/arena-input'
 import { speciesRules } from '@mutant-io/game-config'
 import { glyphFor } from '../rendering/cosmetic-marks'
+import { ArenaActionButton } from './ArenaActionButton'
 import { AbilityControl, EvolutionChoice } from './Evolution'
 import { EventTools, EventBanner } from './WorldEvents'
 import { Icon } from './Icons'
@@ -198,16 +199,28 @@ export function Sandbox({
           )}
           {!tutorial && <Leaderboard state={state} />}
           {import.meta.env.DEV && !tutorial && (
-            <label className="collision-toggle hud-panel">
-              <input
-                type="checkbox"
-                defaultChecked={session.showCollisions}
-                onChange={(e) => {
-                  session.showCollisions = e.currentTarget.checked
-                }}
-              />{' '}
-              Collision diagnostics
-            </label>
+            <div className="collision-toggle hud-panel">
+              <label>
+                <input
+                  type="checkbox"
+                  defaultChecked={session.showCollisions}
+                  onChange={(e) => {
+                    session.showCollisions = e.currentTarget.checked
+                  }}
+                />{' '}
+                Collision diagnostics
+              </label>
+              {state.collisionDiagnostics && (
+                <>
+                  {state.collisionDiagnostics.count > 1 && (
+                    <button type="button" onClick={() => session.collisionContact.cursor++}>
+                      Next contact
+                    </button>
+                  )}
+                  <pre aria-label="Absorption decision">{state.collisionDiagnostics.report}</pre>
+                </>
+              )}
+            </div>
           )}
           {import.meta.env.DEV && !tutorial && live && state.eventTools && (
             <EventTools session={session} />
@@ -329,10 +342,10 @@ export function Sandbox({
                       : 'Regroup to merge'}
                   </span>
                 )}
-                <button
+                <ArenaActionButton
                   className="game-action hud-panel"
                   aria-label="Split cell"
-                  onClick={() => {
+                  activate={() => {
                     session.action('split')
                     surface.current?.focus({ preventScroll: true })
                   }}
@@ -344,11 +357,12 @@ export function Sandbox({
                   ) : (
                     <kbd>Space</kbd>
                   )}
-                </button>
-                <button
+                </ArenaActionButton>
+                <ArenaActionButton
                   className="game-action hud-panel"
                   aria-label="Eject mass"
-                  onClick={() => {
+                  hold={(held) => session.holdEject(held, 'pointer')}
+                  activate={() => {
                     session.action('eject')
                     surface.current?.focus({ preventScroll: true })
                   }}
@@ -360,7 +374,7 @@ export function Sandbox({
                   ) : (
                     <kbd>{state.mode === 'wasd' ? 'F' : 'W'}</kbd>
                   )}
-                </button>
+                </ArenaActionButton>
                 {state.species && (
                   <button
                     className="game-action hud-panel cycle-pack"

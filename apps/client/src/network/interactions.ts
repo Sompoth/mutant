@@ -1,8 +1,9 @@
-import { networkConfig as net } from '@mutant-io/game-config'
+import { arenaConfig, networkConfig as net } from '@mutant-io/game-config'
+import type { ArenaSnapshot } from '@mutant-io/shared'
 import type { CounterTool, Species } from '@mutant-io/game-config'
-import type { Entity, Pellet, Point } from '@mutant-io/simulation'
+import type { ArenaEvent, Entity, Pellet, Point } from '@mutant-io/simulation'
 
-export type InteractionKind = 'feed' | 'eject' | 'fracture' | 'ability' | 'tool'
+export type InteractionKind = 'split' | 'feed' | 'eject' | 'fracture' | 'ability' | 'tool'
 export type Settlement = 'confirmed' | 'rejected'
 
 /**
@@ -19,10 +20,13 @@ export interface PendingInteraction {
   readonly tick: number
   /** Owned cell (authoritative or draw-only) that acts. */
   readonly cellId: number
+  /** Stable provisional descendant of a manually splitting parent. */
+  readonly childId?: number
   /** Food, pellet or hazard claimed by the action. */
   readonly target?: number
   /** Copy of the claimed body, used to replay a fracture deterministically. */
   readonly body?: Entity
+  readonly pieces?: number
   /** Provisional visual mass added to `cellId`. Never enters the simulation or the HUD. */
   readonly mass: number
   /** The last acknowledged input sequence that may still confirm this action. */
@@ -45,11 +49,13 @@ export interface InteractionStats {
   lastConfirmMs: number | null
 }
 
-/** Bounded registry with claim-once targets. Callers perform rollback for returned evictions. */
-export class InteractionRegistry {
+/** Owns prediction identity, claim-once targets and settlement for every gameplay interaction. */
+export class InteractionPredictionManager {
   private nextId = 1
   private readonly items = new Map<number, PendingInteraction>()
   private readonly claims = new Map<number, number>()
+  private readonly receipts = new Set<string>()
+  private readonly rolledBack = new Map<number, PendingInteraction>()
   readonly stats: InteractionStats = {
     predicted: 0,
     confirmed: 0,
@@ -76,22 +82,22 @@ export class InteractionRegistry {
     for (const p of this.items.values()) if (p.kind === kind && match(p)) return p
     return undefined
   }
-  /**
-   * Record a prediction. Returns the stored entry and any entry evicted to respect the bound,
-   * or undefined when the target is already claimed.
-   */
+  canPredict(kind: InteractionKind) {
+    // Leave room for one parent split per existing cell during a dense food contact.
+    const reserved = Math.min(arenaConfig.maxCells, Math.floor(this.limit / 4))
+    return this.size < (kind === 'split' ? this.limit : this.limit - reserved)
+  }
   add(entry: Omit<PendingInteraction, 'id' | 'createdAt'>, now: number) {
-    if (entry.target !== undefined && this.claims.has(entry.target)) return undefined
-    let evicted: PendingInteraction | undefined
-    if (this.items.size >= this.limit) {
-      evicted = this.items.values().next().value
-      if (evicted) this.remove(evicted)
-    }
-    const stored: PendingInteraction = { ...entry, id: this.nextId++, createdAt: now }
+    if (
+      !this.canPredict(entry.kind) ||
+      (entry.target !== undefined && this.claims.has(entry.target))
+    )
+      return undefined
+    const stored = { ...entry, id: this.nextId++, createdAt: now }
     this.items.set(stored.id, stored)
     if (stored.target !== undefined) this.claims.set(stored.target, stored.id)
     this.stats.predicted++
-    return { stored, evicted }
+    return stored
   }
   private remove(p: PendingInteraction) {
     this.items.delete(p.id)
@@ -101,8 +107,13 @@ export class InteractionRegistry {
   settle(p: PendingInteraction, outcome: Settlement, now: number) {
     if (this.items.get(p.id) !== p) return false
     this.remove(p)
-    if (outcome === 'rejected') this.stats.rejected++
-    else {
+    if (outcome === 'rejected') {
+      this.stats.rejected++
+      // A delayed confirmation after timeout must not replay an effect already shown.
+      this.rolledBack.set(p.id, p)
+      if (this.rolledBack.size > this.limit)
+        this.rolledBack.delete(this.rolledBack.keys().next().value!)
+    } else {
       this.stats.confirmed++
       const ms = Math.max(0, now - p.createdAt)
       this.stats.lastConfirmMs = ms
@@ -111,22 +122,114 @@ export class InteractionRegistry {
     }
     return true
   }
-  /** Provisional visual mass for an owned cell. */
-  massFor(cellId: number) {
-    let mass = 0
-    for (const p of this.items.values()) if (p.cellId === cellId) mass += p.mass
-    return mass
+  /** Transfer all outstanding actions and visual mass to the descendant admitted by the host. */
+  adoptCell(temporary: number, host: number) {
+    for (const entries of [this.items, this.rolledBack])
+      for (const [id, p] of entries)
+        if (p.cellId === temporary) entries.set(id, { ...p, cellId: host })
   }
-  /** Predicted mass already spent by a cell. Gains never make an action eligible. */
-  spentBy(cellId: number) {
-    let mass = 0
-    for (const p of this.items.values()) if (p.cellId === cellId && p.mass < 0) mass -= p.mass
-    return mass
+
+  private repeated(e: ArenaEvent, predictedContact: boolean) {
+    let key: string
+    if (e.inputSeq !== undefined) key = `a:${e.owner}:${e.inputSeq}:${e.kind}:${e.cellId}`
+    else if (
+      (e.kind === 'feed' || e.kind === 'fracture' || e.kind === 'eject') &&
+      e.sourceId !== undefined
+    )
+      key = `b:${e.kind}:${e.sourceId}`
+    else return false
+    if (this.receipts.has(key)) return true
+    // Spiky Carapace also emits fracture, and its attacker can fracture several rivals.
+    if (e.kind === 'fracture' && !predictedContact) return false
+    this.receipts.add(key)
+    if (this.receipts.size > net.maxPredictionHistory * net.maxEventsPerFrame)
+      this.receipts.delete(this.receipts.values().next().value!)
+    return false
+  }
+
+  private match(e: ArenaEvent, ack: number, entries = this.items) {
+    if (e.kind === 'feed' || e.kind === 'fracture') {
+      if (e.sourceId === undefined) return undefined
+      if (entries === this.items) return this.byTarget(e.sourceId)
+      for (const p of entries.values()) if (p.target === e.sourceId) return p
+      return undefined
+    }
+    // Unsequenced legacy receipts can settle live predictions, but cannot identify an expired command.
+    if (entries !== this.items && e.inputSeq === undefined) return undefined
+    for (const p of entries.values()) {
+      if (e.inputSeq === undefined ? p.seq > ack : p.seq !== e.inputSeq) continue
+      if (e.kind === 'ability-start' && p.kind === 'ability' && p.species === e.species) return p
+      if (e.kind === 'tool' && p.kind === 'tool' && p.tool === e.tool) return p
+      if ((e.kind === 'split' || e.kind === 'eject') && p.kind === e.kind && p.cellId === e.cellId)
+        return p
+    }
+    return undefined
+  }
+
+  /** Bind descendants before matching ejections from the same input batch. Split receipts name the actual child. */
+  bindSplits(frame: ArenaSnapshot) {
+    const bound = new Map<number, number>()
+    for (const event of frame.events) {
+      if (
+        event.kind !== 'split' ||
+        event.owner !== frame.self.id ||
+        event.inputSeq === undefined ||
+        event.sourceId === undefined ||
+        event.sourceId === event.cellId
+      )
+        continue
+      const p = this.match(event, frame.ack) ?? this.match(event, frame.ack, this.rolledBack)
+      if (p?.childId === undefined) continue
+      this.adoptCell(p.childId, event.sourceId)
+      bound.set(event.sourceId, p.childId)
+    }
+    return bound
+  }
+
+  reconcile(frame: ArenaSnapshot, now: number) {
+    const dispatchable: ArenaEvent[] = []
+    const confirmed: { prediction: PendingInteraction; event: ArenaEvent }[] = []
+    const rejected: PendingInteraction[] = []
+    const reject = (p: PendingInteraction) => {
+      if (this.settle(p, 'rejected', now)) rejected.push(p)
+    }
+    for (const event of frame.events) {
+      const own = event.owner === frame.self.id
+      const p = own
+        ? (this.match(event, frame.ack) ?? this.match(event, frame.ack, this.rolledBack))
+        : event.sourceId === undefined
+          ? undefined
+          : this.byTarget(event.sourceId)
+      if (this.repeated(event, p?.kind === 'fracture')) continue
+      if (own) {
+        if (p && (this.settle(p, 'confirmed', now) || this.rolledBack.delete(p.id))) {
+          confirmed.push({ prediction: p, event })
+          continue
+        }
+      } else if (p && (event.kind === 'feed' || event.kind === 'fracture')) reject(p)
+      dispatchable.push(event)
+    }
+    for (const p of this.items.values())
+      if (frame.ack >= p.deadline || frame.self.diedAt !== null) reject(p)
+    return { confirmed, rejected, dispatchable }
+  }
+
+  expire(now: number) {
+    const rejected: PendingInteraction[] = []
+    const cutoff = now - net.interactionTimeoutSeconds * 1000
+    for (const p of this.items.values()) {
+      if (p.createdAt >= cutoff) break
+      this.settle(p, 'rejected', now)
+      rejected.push(p)
+    }
+    return rejected
   }
   clear() {
     const all = [...this.items.values()]
     this.items.clear()
     this.claims.clear()
+    this.receipts.clear()
+    this.rolledBack.clear()
     return all
   }
 }

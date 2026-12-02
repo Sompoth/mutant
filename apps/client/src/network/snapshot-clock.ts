@@ -12,8 +12,11 @@ export class SnapshotClock {
   private lastStamp = 0
   private latest = 0
   private elapsed = 0
+  private playedAt: number | undefined
   private starved = false
   receive(tick: number, stamp: number, arrival: number, reset: boolean) {
+    if (!reset) this.advanceTo(arrival)
+    this.playedAt = arrival
     if (reset) {
       this.interval = 1000 / net.snapshotHz
       this.delayMs = net.interpolationMs
@@ -45,7 +48,19 @@ export class SnapshotClock {
     this.lastArrival = arrival
     this.elapsed = 0
   }
+  /** A packet, playout timer, or render may sample the same instant without advancing twice. */
+  advanceTo(now: number) {
+    if (this.playedAt === undefined || now <= this.playedAt) return
+    this.advance(now - this.playedAt)
+  }
+  deliveryStalled(now: number) {
+    return (
+      this.playedAt !== undefined &&
+      now - this.lastArrival > Math.max(3 * this.interval, this.delayMs + net.extrapolationMs)
+    )
+  }
   advance(ms: number) {
+    if (this.playedAt !== undefined) this.playedAt += ms
     this.elapsed += ms
     const target = this.latest + (this.elapsed - this.delayMs) / stepMs
     const limit = this.latest + net.extrapolationMs / stepMs

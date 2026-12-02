@@ -1,12 +1,19 @@
-import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
-import { activeAbility, dashHeading, isHidden, toolInView } from '@mutant-io/simulation'
-import { Container, Graphics, Sprite, Text } from 'pixi.js'
+import { arenaConfig } from '@mutant-io/game-config'
+import {
+  activeAbility,
+  dashHeading,
+  isHidden,
+  toolInView,
+  type Entity,
+} from '@mutant-io/simulation'
+import { Container, Graphics, Sprite } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
 import { Organism, type Morphology } from './specimens'
+import { makeLabelArt, SpecimenLabel } from './specimen-label'
 import { glyphFor } from './cosmetic-marks'
 import { drawCosmetics } from './cosmetic-layer'
-import { drawEventField } from './event-field'
+import { EventField } from './event-field'
 import { openSurface } from './surface'
 import { FieldFeedback } from './feedback'
 import { ToolEffects } from './tool-effects'
@@ -14,7 +21,7 @@ import { CollisionOverlay } from './collision-overlay'
 
 interface SpecimenView {
   body: Organism
-  label: Text
+  label: SpecimenLabel
   kind: Morphology
   frame: number
 }
@@ -36,8 +43,7 @@ export async function mountArena(
   const { app, art, lights, mesh, atmosphere } = scene
   const world = new Container(),
     boundary = new Graphics(),
-    eventField = new Graphics(),
-    goldMarks = new Graphics(),
+    eventField = new EventField(),
     nutrients = new Container(),
     creatures = new Container(),
     labels = new Container(),
@@ -46,9 +52,8 @@ export async function mountArena(
   const tools = new ToolEffects(lights.haze)
   world.addChild(
     boundary,
-    eventField,
+    eventField.node,
     nutrients,
-    goldMarks,
     fx.node,
     creatures,
     tools.node,
@@ -66,16 +71,47 @@ export async function mountArena(
     .stroke({ width: 2, color: 0x8d9fe9, alpha: 0.65 })
   const views = new Map<number, SpecimenView>(),
     foodSprites: Sprite[] = []
-  function dropView(id: number, v: SpecimenView) {
-    v.body.destroy()
-    v.label.destroy()
-    views.delete(id)
+  const candidates = new Map<number, Entity>()
+  const idle: SpecimenView[] = []
+  const labelArt = makeLabelArt()
+  let created = 0,
+    reused = 0,
+    shownFood = 0
+  function destroyView(view: SpecimenView) {
+    view.body.destroy()
+    view.label.node.destroy({ children: true })
+  }
+  function releaseView(view: SpecimenView) {
+    if (idle.length >= 32) {
+      destroyView(view)
+      return
+    }
+    view.body.node.visible = view.label.node.visible = false
+    idle.push(view)
+  }
+  function acquireView(kind: Morphology, id: number) {
+    const slot = idle.findIndex((v) => v.kind === kind)
+    if (slot >= 0) {
+      const view = idle.splice(slot, 1)[0]!
+      view.body.reset(id)
+      view.label.node.visible = true
+      reused++
+      return view
+    }
+    const body = new Organism(kind, art, mesh, id),
+      label = new SpecimenLabel(labelArt)
+    creatures.addChild(body.node)
+    labels.addChild(label.node)
+    created++
+    return { body, label, kind, frame }
   }
   const merging: { view: SpecimenView; target: number; age: number; x: number; y: number }[] = []
   function clear() {
-    for (const { view } of merging) view.body.destroy()
+    for (const { view } of merging) releaseView(view)
     merging.length = 0
-    for (const [id, v] of views) dropView(id, v)
+    for (const v of views.values()) releaseView(v)
+    views.clear()
+    spawnTimes.clear()
     fx.clear()
     tools.clear()
   }
@@ -112,7 +148,7 @@ export async function mountArena(
       const view = views.get(event.sourceId)
       if (view) {
         views.delete(event.sourceId)
-        view.label.destroy()
+        view.label.node.visible = false
         merging.push({
           view,
           target: event.cellId,
@@ -137,10 +173,19 @@ export async function mountArena(
     }
     views.get(event.cellId)?.body.kick(kick[event.kind])
   })
-  scene.resources.push(receive, clear)
+  scene.resources.push(
+    receive,
+    () => {
+      clear()
+      for (const view of idle) destroyView(view)
+      idle.length = 0
+    },
+    labelArt.dispose,
+    () => tools.destroy(),
+  )
   session.signalSpawn()
   app.ticker.add((ticker) => {
-    scene.resize()
+    scene.update(ticker.elapsedMS)
     const { width, height } = scene.size
     session.frame(ticker.elapsedMS, width, height)
     const { x, y, zoom } = session.camera
@@ -153,8 +198,7 @@ export async function mountArena(
       arena = session.world.arena
     }
     atmosphere.update(width, height, x, y, seconds, settings)
-    const shake = fx.update(dt, seconds, (id) => arena.entities.get(id))
-    tools.update(dt, zoom, settings.get().quality, settings.reduced)
+    const shake = fx.update(dt, seconds, (id) => views.get(id)?.body.node ?? arena.entities.get(id))
     world.pivot.set(x, y)
     world.position.set(width / 2 + shake.x, height / 2 + shake.y)
     world.scale.set(zoom)
@@ -162,13 +206,19 @@ export async function mountArena(
       top = y - height / (2 * zoom),
       right = x + width / (2 * zoom),
       bottom = y + height / (2 * zoom)
-    drawEventField(eventField, arena.worldEvents.state, seconds, settings.reduced, {
-      left,
-      right,
-      top,
-      bottom,
-    })
-    goldMarks.clear()
+    const edgeX = Math.abs(shake.x) / zoom,
+      edgeY = Math.abs(shake.y) / zoom
+    tools.update(
+      dt,
+      zoom,
+      settings.get().quality,
+      settings.reduced,
+      left <= edgeX ||
+        top <= edgeY ||
+        right >= arenaConfig.size - edgeX ||
+        bottom >= arenaConfig.size - edgeY,
+    )
+    eventField.update(arena.worldEvents.state, seconds, settings.reduced, left, top, right, bottom)
     overlay.clear()
     if (session.showBuckets) {
       const step = arenaConfig.bucketSize
@@ -186,17 +236,25 @@ export async function mountArena(
         overlay.moveTo(Math.max(0, left), gy).lineTo(Math.min(right, arenaConfig.size), gy)
       overlay.stroke({ color: 0xad8cfa, alpha: 0.72, width: 1 / zoom })
     }
-    const margin = arenaConfig.bucketSize,
+    const margin = Math.max(arenaConfig.bucketSize, 100 / zoom),
       alpha = session.clock.alpha
     let foodCount = 0
     const ownLabel = session.world.player.cells.size === 1 ? 'YOU  ' : ''
     const trail = seconds - lastTrail > 0.11
-    const visible = session.bodiesIn(left - margin, top - margin, right + margin, bottom + margin)
-    visible.push(...session.previewCells())
-    for (const raw of visible) {
+    session.collectDrawBodies(
+      candidates,
+      left - margin,
+      top - margin,
+      right + margin,
+      bottom + margin,
+    )
+    for (const raw of candidates.values()) {
       if (raw.kind === 'pellet' && session.hiddenPellet(raw.id)) continue
       const e = session.visualBody(raw)
       const { x: px, y: py } = session.positionOf(e, alpha)
+      const small = e.kind === 'food' || e.kind === 'pellet'
+      const pad = small ? e.radius * 2.4 : e.radius * 1.75 + 100 / zoom
+      if (px + pad < left || py + pad < top || px - pad > right || py - pad > bottom) continue
       if (e.kind === 'food' || e.kind === 'pellet') {
         let sprite = foodSprites[foodCount++]
         if (!sprite) {
@@ -206,85 +264,50 @@ export async function mountArena(
           foodSprites.push(sprite)
         }
         sprite.visible = true
-        sprite.texture = e.kind === 'food' ? lights.food : lights.pellet
         const gold = e.kind === 'food' && e.eventId !== undefined
+        sprite.texture = gold ? lights.gold : e.kind === 'food' ? lights.food : lights.pellet
         sprite.tint = gold
-          ? 0xffc450
+          ? 0xffffff
           : e.kind === 'food'
             ? foodColors[e.id % foodColors.length]!
             : 0xffc36b
-        if (gold) {
-          const r = e.radius * 1.4
-          goldMarks
-            .poly([px, py - r, px + r * 0.68, py, px, py + r, px - r * 0.68, py])
-            .fill(0xffdf81)
-            .stroke({ width: 1, color: 0xfff0c0 })
-        }
-        sprite.width = sprite.height = e.radius * (e.kind === 'food' ? 4.7 : 3.4)
+        sprite.setSize(e.radius * (e.kind === 'food' ? 4.7 : 3.4))
         sprite.position.set(px, py)
       } else {
         const own = e.kind === 'cell' && e.owner === session.world.player.id
-        const player = e.kind === 'cell' ? arena.players.get(e.owner) : undefined
+        const player = own
+          ? session.world.player
+          : e.kind === 'cell'
+            ? arena.players.get(e.owner)
+            : undefined
+        const abilityTick = own ? session.presentationTick(e) : arena.tick
         if (!own && isHidden(player, arena.tick)) continue
         const kind =
           e.kind === 'hazard'
             ? 'phage'
-            : player?.species && player.abilityUntil > arena.tick
+            : player?.species && player.abilityUntil > abilityTick
               ? player.species
               : own
                 ? 'protoform'
                 : 'vesicle'
         let view = views.get(e.id)
         if (view && view.kind !== kind) {
-          dropView(e.id, view)
+          releaseView(view)
+          views.delete(e.id)
           view = undefined
         }
         if (!view) {
-          const body = new Organism(kind, art, mesh, e.id)
-          const label = new Text({
-            text: '',
-            style: {
-              fontFamily: 'monospace',
-              fontSize: 11,
-              letterSpacing: 0.7,
-              fill: own ? 0xaeffe4 : kind === 'phage' ? 0xffc893 : 0xdfc5ff,
-              stroke: { color: 0x0c1023, width: 2 },
-            },
-          })
-          label.anchor.set(0.5, 1)
-          creatures.addChild(body.node)
-          labels.addChild(label)
-          view = { body, label, kind, frame }
+          view = acquireView(kind, e.id)
           views.set(e.id, view)
         }
         view.frame = frame
         const vx = e.kind === 'cell' ? e.vx + e.impulseX : 0,
           vy = e.kind === 'cell' ? e.vy + e.impulseY : 0
         view.body.pose(e.radius, vx, vy, seconds, dt, settings.get().quality, settings.reduced)
-        const budding =
-          e.kind === 'cell' && !settings.reduced && (e.birthX !== e.x || e.birthY !== e.y)
-        const fraction = budding
-          ? Math.min(
-              1,
-              Math.max(
-                0,
-                (session.presentationTick(e) - e.bornAt + alpha) /
-                  (simulationConfig.ticksPerSecond * 0.22),
-              ),
-            )
-          : 1
-        const t = 1 - (1 - fraction) ** 3
-        if (e.kind === 'cell' && t < 1) {
-          view.body.node.position.set(
-            e.birthX + (px - e.birthX) * t,
-            e.birthY + (py - e.birthY) * t,
-          )
-          view.body.node.scale.set(0.48 + 0.52 * t)
-        } else {
-          view.body.node.position.set(px, py)
-          view.body.node.scale.set(1)
-        }
-        const effect = activeAbility(player, arena.tick)?.effect
+        // Keep the visible centres of split children and opponents on their collision poses.
+        // Their membranes, trails and event particles carry the split animation.
+        view.body.node.position.set(px, py)
+        const effect = activeAbility(player, abilityTick)?.effect
         const revealed = effect === 'phase' && (player?.revealedUntil ?? 0) > arena.tick
         view.body.node.alpha = effect === 'phase' && !revealed ? 0.32 : 1
         if (revealed) overlay.circle(px, py, e.radius + 5).stroke({ width: 2.5, color: 0xe2adff })
@@ -324,7 +347,7 @@ export async function mountArena(
             .circle(px, py, r + 4 / zoom)
             .stroke({ color: 0x72bfff, width: 1 / zoom, alpha: 0.78 })
         } else if (effect === 'dash' && player && e.kind === 'cell') {
-          const { x: dx, y: dy } = dashHeading(e, player, arena.tick)
+          const { x: dx, y: dy } = dashHeading(e, player, abilityTick)
           const tip = e.radius + 17 / zoom,
             base = e.radius - 2 / zoom,
             wing = 12 / zoom
@@ -339,12 +362,16 @@ export async function mountArena(
             .circle(px, py, e.radius + 5 / zoom)
             .stroke({ color: 0x8cddff, width: 2 / zoom, alpha: 0.85 })
         const badge = glyphFor(look?.badge)
-        view.label.text =
+        const prefix =
           (badge ? badge + ' ' : '') +
-          (e.kind === 'hazard' ? 'HAZARD  ' : own ? ownLabel : session.nameOf(e.owner) + '  ') +
-          Math.round(e.mass)
-        view.label.scale.set(1 / zoom)
-        view.label.position.set(px, py - e.radius - 8 / zoom)
+          (e.kind === 'hazard' ? 'HAZARD  ' : own ? ownLabel : session.nameOf(e.owner) + '  ')
+        view.label.set(
+          prefix,
+          Math.round(e.mass),
+          own ? 0xaeffe4 : kind === 'phage' ? 0xffc893 : 0xdfc5ff,
+        )
+        view.label.node.scale.set(1 / zoom)
+        view.label.node.position.set(px, py - e.radius - 8 / zoom)
         if (own && trail && Math.hypot(vx, vy) > 80) fx.trail(px, py, e.radius)
       }
       if (session.showBounds)
@@ -356,7 +383,7 @@ export async function mountArena(
       m.age += dt
       const t = Math.min(1, m.age / 0.26)
       if (!target || t === 1 || settings.reduced) {
-        m.view.body.destroy()
+        releaseView(m.view)
         merging.splice(i, 1)
         continue
       }
@@ -367,8 +394,14 @@ export async function mountArena(
     }
     collisions?.update(session, alpha, zoom)
     if (trail) lastTrail = seconds
-    for (let i = foodCount; i < foodSprites.length; i++) foodSprites[i]!.visible = false
-    for (const [id, view] of views) if (view.frame !== frame) dropView(id, view)
+    for (let i = foodCount; i < shownFood; i++) foodSprites[i]!.visible = false
+    shownFood = foodCount
+    if (foodSprites.length > foodCount + 96) foodSprites.pop()!.destroy()
+    for (const [id, view] of views)
+      if (view.frame !== frame) {
+        views.delete(id)
+        releaseView(view)
+      }
     if (app.canvas.hasAttribute('data-profile')) {
       app.canvas.dispatchEvent(
         new CustomEvent('arena-profile', {
@@ -376,7 +409,9 @@ export async function mountArena(
           detail: {
             entities: arena.entities.size,
             drawn: foodCount + views.size,
-            particles: fx.node.children.filter((p) => p.visible).length,
+            created,
+            reused,
+            particles: fx.live,
             pool: fx.node.children.length,
           },
         }),

@@ -10,6 +10,7 @@ export type AbsorptionRejection =
   | 'target-protected'
   | 'attacker-defending'
   | 'target-defending'
+  | 'target-phased'
   | 'mass-ratio'
   | 'owner-grace'
   | 'distance'
@@ -27,19 +28,26 @@ export interface AbsorptionVerdict {
   reach: number
 }
 
+export type DuelOwner = Pick<Player, 'species' | 'protectedUntil' | 'abilityUntil'>
+
+export type DuelCell = Pick<
+  Cell,
+  'kind' | 'id' | 'owner' | 'bornAt' | 'x' | 'y' | 'radius' | 'mass'
+>
+
 export interface AbsorptionWorld {
   readonly tick: number
-  readonly players: ReadonlyMap<number, Player>
+  readonly players: Pick<ReadonlyMap<number, DuelOwner>, 'get'>
 }
 
 /**
  * The single absorption rule for food, pellets and rival cells. Hazards are handled separately.
- * `at` replaces the target's center, which lets the host test a historical pose without moving it.
+ * `at` can provide a presentation pose for diagnostics or a predicted nutrient pickup.
  */
 export function absorptionVerdict(
   world: AbsorptionWorld,
-  cell: Cell,
-  target: Exclude<Entity, { kind: 'hazard' }>,
+  cell: DuelCell,
+  target: DuelCell | Exclude<Entity, { kind: 'hazard' | 'cell' }>,
   at: Point = target,
   targetRadius: number = target.radius,
   targetMass: number = target.mass,
@@ -55,22 +63,24 @@ export function absorptionVerdict(
     reach,
   })
   const player = world.players.get(cell.owner)
-  if (isPhased(player, world.tick)) return verdict('attacker-phased')
   if (target.kind === 'cell') {
     const rival = world.players.get(target.owner)
     const required = rival ? absorptionRatio(rival, world.tick) : rules.consumeRatio
+    if (isPhased(player, world.tick)) return verdict('attacker-phased', required)
     if (target.owner === cell.owner) return verdict('same-owner', required)
     if ((player?.protectedUntil ?? 0) > world.tick) return verdict('attacker-protected', required)
     if ((rival?.protectedUntil ?? 0) > world.tick) return verdict('target-protected', required)
     if (activeAbility(player, world.tick)?.blocksDueling)
       return verdict('attacker-defending', required)
+    if (isPhased(rival, world.tick)) return verdict('target-phased', required)
     if (activeAbility(rival, world.tick)?.blocksDueling)
       return verdict('target-defending', required)
     if (cell.mass < targetMass * required) return verdict('mass-ratio', required)
-    if (distance > reach) return verdict('distance', required)
     if (cell.mass + targetMass > largestFittingMass) return verdict('world-fit', required)
+    if (distance > reach) return verdict('distance', required)
     return verdict(undefined, required)
   }
+  if (isPhased(player, world.tick)) return verdict('attacker-phased')
   if (
     target.kind === 'pellet' &&
     target.owner === cell.owner &&

@@ -5,7 +5,7 @@ import { regionAt } from '../game/arena-hud'
 /** One tiny texture sheet batches food, physical ejecta and optical effects. */
 export function makeLightArt() {
   const tile = 64,
-    tileCount = 5,
+    tileCount = 6,
     canvas = document.createElement('canvas')
   canvas.width = tile * tileCount
   canvas.height = tile
@@ -14,16 +14,30 @@ export function makeLightArt() {
     ctx.save()
     ctx.translate(tile * i + 32, 32)
     const halo = ctx.createRadialGradient(0, 0, 1, 0, 0, 29)
-    halo.addColorStop(0, 'rgba(255,255,255,.68)')
-    halo.addColorStop(0.34, 'rgba(255,255,255,.28)')
-    halo.addColorStop(1, 'rgba(255,255,255,0)')
+    const rgb = i === 5 ? '255,196,80' : '255,255,255'
+    halo.addColorStop(0, 'rgba(' + rgb + ',.68)')
+    halo.addColorStop(0.34, 'rgba(' + rgb + ',.28)')
+    halo.addColorStop(1, 'rgba(' + rgb + ',0)')
     ctx.fillStyle = halo
     ctx.fillRect(-32, -32, 64, 64)
     ctx.beginPath()
-    if (i === 0) {
+    if (i === 0 || i === 5) {
       ctx.ellipse(0, 0, 12, 9, -0.65, 0, Math.PI * 2)
-      ctx.fillStyle = '#fff'
+      ctx.fillStyle = i === 5 ? '#ffc450' : '#fff'
       ctx.fill()
+      if (i === 5) {
+        ctx.beginPath()
+        ctx.moveTo(0, -19)
+        ctx.lineTo(13, 0)
+        ctx.lineTo(0, 19)
+        ctx.lineTo(-13, 0)
+        ctx.closePath()
+        ctx.fillStyle = '#ffdf81'
+        ctx.strokeStyle = '#fff0c0'
+        ctx.lineWidth = 2
+        ctx.fill()
+        ctx.stroke()
+      }
     }
     if (i === 1) {
       ctx.moveTo(0, -16)
@@ -63,6 +77,7 @@ export function makeLightArt() {
     ring: tiles[2]!,
     mote: tiles[3]!,
     haze: tiles[4]!,
+    gold: tiles[5]!,
     dispose() {
       tiles.forEach((t) => t.destroy())
       atlas.destroy(true)
@@ -80,7 +95,7 @@ export class Atmosphere {
     this.plate = new Sprite(texture)
     this.plate.anchor.set(0.5)
     this.node.addChild(this.plate)
-    for (let i = 0; i < graphicsPresets.high.motes; i++) {
+    for (let i = 0; i < graphicsPresets.ultra.motes; i++) {
       const mote = new Sprite(i % 3 === 0 ? lights.mote : lights.food)
       mote.anchor.set(0.5)
       mote.tint = i % 2 ? 0x73dacc : 0xa19adb

@@ -85,7 +85,7 @@ test('applies and remembers presets and motion, honors the OS and keeps settings
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const quality = page.getByRole('combobox', { name: 'Graphics quality' }),
     motion = page.getByRole('combobox', { name: 'Motion', exact: true })
-  for (const preset of ['medium', 'low', 'high', 'low']) {
+  for (const preset of ['medium', 'ultra', 'high', 'low']) {
     await quality.selectOption(preset)
     await expect(canvas(page)).toHaveAttribute('data-quality', preset)
   }
@@ -107,7 +107,10 @@ test('applies and remembers presets and motion, honors the OS and keeps settings
   await expect(canvas(page)).toHaveAttribute('data-motion', 'full')
   expect(
     await canvas(page).evaluate(
-      (c) => c instanceof HTMLCanvasElement && Math.abs(c.width - c.clientWidth) <= 1,
+      (c) =>
+        c instanceof HTMLCanvasElement &&
+        c.width >= c.clientWidth * 0.75 - 1 &&
+        c.width <= c.clientWidth + 1,
     ),
   ).toBe(true)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()

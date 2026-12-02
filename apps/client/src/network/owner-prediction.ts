@@ -3,7 +3,6 @@ import {
   activeForm,
   confine,
   hazardAngle,
-  hazardPieces,
   groupCenter,
   mergeReadyAt,
   moveCell,
@@ -43,10 +42,11 @@ export function moveGroup(
     }
 }
 
-/** Draw-only descendants have stable negative IDs. No preview enters the world, spatial index, inventory or HUD. */
-export class SplitPreview {
+/** Detached owned cells replay spending and divisions. Positive provisional growth is visual only. */
+export class PredictedGroup {
   readonly player: Player
   readonly byId = new Map<number, Cell>()
+  readonly growth = new Map<number, number>()
   private ordinals = new Map<number, number>()
   constructor(source: Player) {
     this.player = {
@@ -69,39 +69,62 @@ export class SplitPreview {
     this.byId.set(child.id, child)
     return child
   }
-  divide(seq: number, tick: number) {
+  private shareGrowth(parent: Cell, pieces: number) {
+    const growth = this.growth.get(parent.id)
+    if (growth === undefined) return 0
+    const share = growth / pieces
+    this.growth.set(parent.id, share)
+    return share
+  }
+  divide(
+    seq: number,
+    tick: number,
+    allow: (parent: Cell) => boolean,
+    onSplit?: (parent: Cell, child: Cell) => void,
+  ) {
     const player = this.player
     if (tick < player.splitAt) return
     const angle = Math.atan2(player.aim.y, player.aim.x)
     for (const parent of [...player.cells]) {
       if (player.cells.size >= rules.maxCells) break
-      if (parent.mass < rules.minSplitMass) continue
+      if (parent.mass < rules.minSplitMass || !allow(parent)) continue
       parent.mergeAt = mergeReadyAt(parent.mass, player, tick)
       setMass(parent, parent.mass / 2)
-      this.launch(
+      const child = this.launch(
         parent,
         angle,
         rules.splitImpulse * (activeForm(player, tick)?.splitImpulse ?? 1),
         seq,
         tick,
       )
+      const share = this.shareGrowth(parent, 2)
+      if (share) this.growth.set(child.id, share)
+      onSplit?.(parent, child)
       player.splitAt = tick + ticksFor(rules.splitCooldown)
     }
   }
   /** Mirror of the host's hazard fracture: absorb the hazard, then divide into equal pieces. */
-  fracture(cellId: number, hazard: Entity, seq: number, tick: number) {
+  fracture(cellId: number, hazard: Entity, seq: number, tick: number, count: number) {
     const parent = this.byId.get(cellId)
     if (!parent || !this.player.cells.has(parent)) return false
-    const pieces = hazardPieces(this.player, parent, hazard, tick)
-    if (!pieces) return false
+    const pieces = Math.min(count, 1 + rules.maxCells - this.player.cells.size)
     const angle = hazardAngle(parent, hazard)
     setMass(parent, parent.mass + hazard.mass)
     if (pieces > 1) {
       const mass = parent.mass / pieces
       parent.mergeAt = mergeReadyAt(parent.mass, this.player, tick)
       setMass(parent, mass)
-      for (let i = 0; i < pieces - 1; i++)
-        this.launch(parent, angle + (i * 2 * Math.PI) / (pieces - 1), rules.splitImpulse, seq, tick)
+      const share = this.shareGrowth(parent, pieces)
+      for (let i = 0; i < pieces - 1; i++) {
+        const child = this.launch(
+          parent,
+          angle + (i * 2 * Math.PI) / (pieces - 1),
+          rules.splitImpulse,
+          seq,
+          tick,
+        )
+        if (share) this.growth.set(child.id, share)
+      }
     }
     return true
   }

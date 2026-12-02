@@ -23,6 +23,26 @@ it('follows the mass-weighted group with a smooth zoom across growth and resize'
   expect(session.camera.zoom).toBeLessThan(growing)
 })
 
+it('centers the same draw on the interpolated owner while keeping zoom smooth', () => {
+  const session = new LocalSession()
+  session.frame(34, 1366, 768)
+  session.direction(1, 0)
+  session.action('split')
+  for (let i = 0; i < 35; i++) {
+    session.frame(1000 / 144, 1366, 768)
+    let x = 0,
+      y = 0,
+      mass = 0
+    for (const c of session.displayCells()) {
+      const p = session.positionOf(c, session.clock.alpha)
+      x += p.x * c.mass
+      y += p.y * c.mass
+      mass += c.mass
+    }
+    expect(session.camera.x).toBeCloseTo(x / mass, 7)
+    expect(session.camera.y).toBeCloseTo(y / mass, 7)
+  }
+})
 it('uses actions once across catch-up ticks and starts a fresh reproducible world on explicit reset', () => {
   const session = new LocalSession()
   session.action('split')
@@ -64,6 +84,18 @@ it('buffers a second quick split, repeats held eject and clears pending presses 
   expect(ejections).toBe(released)
 })
 
+it('keeps ejection held until the last input is released', () => {
+  const session = new LocalSession()
+  session.holdEject(true)
+  session.holdEject(true, 'pointer')
+  session.holdEject(false)
+  session.frame(34, 800, 600)
+  expect(session.world.arena.pellets.size).toBe(1)
+  session.holdEject(false, 'pointer')
+  for (let i = 0; i < 6; i++) session.frame(34, 800, 600)
+  expect(session.world.arena.pellets.size).toBe(1)
+})
+
 it('queues each explicit refill once and clears pending purchases on reset', () => {
   const session = new LocalSession()
   session.setMass(60)
@@ -102,4 +134,24 @@ it('reports the purchase floor and retains prepaid charges after mass loss', () 
   session.frame(34, 800, 600)
   expect(session.world.player.charges.predator).toBe(2)
   expect(session.world.arena.massFlow.abilitySpent).toBe(12)
+})
+
+it('publishes the completed mass debit in the firing frame of each held eject volley', () => {
+  const session = new LocalSession()
+  let fired = false
+  let volleys = 0
+  session.onFeedback((event) => {
+    if (event.owner === session.world.player.id && event.kind === 'eject') fired = true
+  })
+  session.action('eject')
+  session.holdEject(true)
+  for (let frame = 0; frame < 30; frame++) {
+    session.frame(16, 1440, 900)
+    if (fired) {
+      expect(session.getSnapshot().mass).toBe(Math.round(groupCenter(session.world.player).mass))
+      volleys++
+      fired = false
+    }
+  }
+  expect(volleys).toBe(3)
 })

@@ -101,7 +101,7 @@ async function sample(rtt: number) {
         snapshots++
       })
     const off = owner.room.onMessage('frame', (wire: ArenaWireFrame) =>
-      received(decodeArenaFrame(wire, owner.frame?.self)),
+      received(decodeArenaFrame(wire, owner.frame)),
     )
     const start = performance.now()
     let maxMove = 0,
@@ -120,6 +120,8 @@ async function sample(rtt: number) {
         uplink.deliver(() => rival.input({ ...idleInput, evolve: 'phantom', ability: true }))
       const local = replica.world.arena.entities.get(body.id)!
       const before = replica.position(local, 1)
+      replica.stepPredictionTime()
+      replica.clock.advance(1000 / 30)
       replica.present(1000 / 30)
       const after = replica.position(local, 1)
       maxMove = Math.max(maxMove, Math.hypot(after.x - before.x, after.y - before.y))

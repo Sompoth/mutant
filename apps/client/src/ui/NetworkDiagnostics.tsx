@@ -70,6 +70,17 @@ export function NetworkDiagnostics({
               ],
               ['Interpolation buffer', number(m?.bufferMs, 'ms')],
               ['Buffer underruns', m?.underruns ?? '—'],
+              ['Unsent inputs', m?.unsent ?? '—'],
+              [
+                'Transport',
+                m
+                  ? m.congested
+                    ? 'Congested'
+                    : m.deliveryStalled
+                      ? 'Delivery gap'
+                      : 'Ready'
+                  : '—',
+              ],
               ['Socket queue', number(m?.queuedBytes, 'B')],
               ['Server queue', number(m?.serverQueued, 'B')],
               ['Skipped snapshots', m?.skipped ?? '—'],

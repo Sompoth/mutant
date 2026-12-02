@@ -96,7 +96,8 @@ it('sends revealed cells to an independent subscriber only inside the reveal win
       own = [...world.players.get(observer.frame!.self.id)!.cells][0]!
     own.x = 3000
     own.y = 3000
-    cell.x = 3250
+    // A 500-unit centre separation is beyond the former dust range for this pair.
+    cell.x = 3500
     cell.y = 3000
     world.index.update(own)
     world.setPlayerMass(id, 510)
@@ -105,7 +106,12 @@ it('sends revealed cells to an independent subscriber only inside the reveal win
       expect(phantom.frame!.self.abilityUntil).toBeGreaterThan(world.tick)
       expect(observer.bodies.has(cell.id)).toBe(false)
     })
-    observer.input({ ...idleInput, tool: 'dust' })
+    const dustSeq = observer.input({ ...idleInput, tool: 'dust' })
+    await vi.waitFor(() =>
+      expect(observer.events.find((e) => e.tool === 'dust')?.inputSeq).toBe(dustSeq),
+    )
+    await vi.waitFor(() => expect(phantom.events.find((e) => e.tool === 'dust')).toBeDefined())
+    expect(phantom.events.find((e) => e.tool === 'dust')).not.toHaveProperty('inputSeq')
     await vi.waitFor(() =>
       expect(observer.frame!.forms.find((f) => f.id === id)?.revealedUntil).toBeGreaterThan(
         world.tick,

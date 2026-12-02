@@ -23,6 +23,7 @@
     "profile:interest": "pnpm build:packages && tsx tests/performance/interest.ts",
     "profile:network": "pnpm build:packages && tsx tests/performance/network-quality.ts",
     "profile:latency": "pnpm build:packages && tsx tests/performance/browser-network.ts",
+    "profile:absorption": "pnpm build:packages && tsx tests/performance/absorption.ts",
     "profile:interactions": "pnpm build:packages && tsx tests/performance/interaction-latency.ts",
     "soak:arena": "pnpm build:packages && node --expose-gc --import tsx tests/performance/arena-load.ts --counts=25 --seconds=300 --churn --event=golden-rain",
     "load:arena": "pnpm build:packages && tsx tests/performance/arena-load.ts",

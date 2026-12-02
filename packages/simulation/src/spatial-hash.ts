@@ -46,6 +46,10 @@ export class SpatialHash<T extends Disc> {
     })
     this.membership.set(body.id, bounds)
   }
+  clear() {
+    this.buckets.clear()
+    this.membership.clear()
+  }
   remove(body: T) {
     const old = this.membership.get(body.id)
     if (!old) return

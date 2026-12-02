@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Arena } from '@mutant-io/simulation'
 import { parsePreferences } from './preferences'
 import { regionAt, surveyArena } from './arena-hud'
+import { AdaptiveResolution } from '../rendering/adaptive-resolution'
 import { LocalSession } from './local-session'
 
 describe('client presentation', () => {
@@ -13,6 +14,7 @@ describe('client presentation', () => {
       muteSignals: false,
       sharePlaytest: false,
     }
+    expect(parsePreferences({ quality: 'ultra' }).quality).toBe('ultra')
     expect(parsePreferences({ sharePlaytest: true }).sharePlaytest).toBe(true)
     expect(parsePreferences(null)).toEqual({
       ...guest,
@@ -27,6 +29,39 @@ describe('client presentation', () => {
     expect(
       parsePreferences({ quality: 'low', motion: 'reduced', music: 34.6, effects: 0 }),
     ).toEqual({ ...guest, quality: 'low', motion: 'reduced', music: 35, effects: 0 })
+  })
+  it('adapts only after sustained slow frames and recovers with separate headroom', () => {
+    const quality = new AdaptiveResolution()
+    quality.reset(2)
+    const frames = (ms: number, count: number) => {
+      for (let i = 0; i < count; i++) quality.sample(ms)
+    }
+    frames(1000 / 144, 600)
+    quality.sample(85)
+    frames(1000 / 60, 200)
+    expect(quality.value).toBe(2)
+    quality.reset(2)
+    frames(25, 60)
+    expect(quality.value).toBe(1.5)
+    frames(16, 96)
+    frames(16, 180)
+    expect(quality.value).toBe(1.5)
+    frames(16, 1000)
+    expect(quality.value).toBe(2)
+    quality.reset(2)
+    frames(30, 100)
+    expect(quality.value).toBe(2)
+    frames(30, 500)
+    expect(quality.value).toBe(2)
+    quality.reset(1, 1)
+    frames(31, 300)
+    expect(quality.value).toBe(1)
+    quality.reset(1)
+    frames(25, 60)
+    expect(quality.value).toBe(0.75)
+    quality.reset(1)
+    frames(1500, 100)
+    expect(quality.value).toBe(1)
   })
   it('ranks living owners by actual total mass and maps the region from world position', () => {
     const arena = new Arena(3, 0),

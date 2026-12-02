@@ -1679,10 +1679,34 @@
   }
 }
 .collision-toggle {
-  display: flex;
-  gap: 0.4rem;
+  display: grid;
+  grid-template-columns: auto auto;
   align-items: center;
+  gap: 0.4rem;
   padding: 0.45rem 0.7rem;
+  max-width: calc(100vw - 2 * var(--gutter));
+  background: #10192bf7;
   font-size: 0.78rem;
+}
+.collision-toggle label,
+.collision-toggle button {
   cursor: pointer;
+}
+.collision-toggle button {
+  justify-self: end;
+  padding: 0.25rem 0.4rem;
+}
+.collision-toggle pre {
+  grid-column: 1 / -1;
+  margin: 0;
+  max-height: 38dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: 12px/1.4 monospace;
+  color: #f4e9bd;
+}
+@media (max-width: 600px) {
+  .collision-toggle pre {
+    max-height: 19dvh;
+  }
 }

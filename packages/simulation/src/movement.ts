@@ -56,7 +56,14 @@ export function dashHeading(cell: Cell, player: Player, tick: number): Point {
   return { x: cell.vx / speed, y: cell.vy / speed }
 }
 
-export function moveCell(cell: Cell, input: Steering, center: Point, player?: Player, tick = 0) {
+export function moveCell(
+  cell: Cell,
+  input: Steering,
+  center: Point,
+  player?: Player,
+  tick = 0,
+  turns?: Point[],
+) {
   const form = activeForm(player, tick)
   const speed = movementSpeed(cell.mass, player, tick)
   if (
@@ -70,11 +77,11 @@ export function moveCell(cell: Cell, input: Steering, center: Point, player?: Pl
       cell.radius * evolutionConfig.dashStepRadiusFraction,
     )
     const aim = dashHeading(cell, player, tick - 1)
-    const bounce = moveWithinWalls(cell, aim.x * stride, aim.y * stride)
+    const bounce = moveWithinWalls(cell, aim.x * stride, aim.y * stride, turns)
     cell.vx = aim.x * speed * bounce.x
     cell.vy = aim.y * speed * bounce.y
     cell.impulseX = cell.impulseY = 0
-    return
+    return bounce
   }
   const aim = aimVector(input, cell)
   let desiredX = aim.x * speed,
@@ -103,12 +110,14 @@ export function moveCell(cell: Cell, input: Steering, center: Point, player?: Pl
     cell,
     (cell.vx + cell.impulseX) * dt,
     (cell.vy + cell.impulseY) * dt,
+    turns,
   )
   const drag = Math.exp(-rules.impulseDrag * dt)
   cell.vx *= bounce.x
   cell.vy *= bounce.y
   cell.impulseX *= drag * bounce.x
   cell.impulseY *= drag * bounce.y
+  return bounce
 }
 
 /** Soft separation for a pair that is still on its merge cooldown. */

@@ -67,7 +67,7 @@ export async function createObservationField(
   const renderer = mesh ? 'WebGL' : 'Canvas 2D'
   onStats({ renderer, fps: 0, ...scene.size })
   app.ticker.add((ticker) => {
-    scene.resize()
+    scene.update(ticker.elapsedMS)
     const { width: w, height: h } = scene.size,
       { x, y, zoom } = camera.get(),
       compact = w < 700

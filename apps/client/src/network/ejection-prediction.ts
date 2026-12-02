@@ -1,6 +1,5 @@
 import { networkConfig as net, simulationConfig } from '@mutant-io/game-config'
 import {
-  FixedStepClock,
   moveWithinWalls,
   pelletImpact,
   pushHazard,
@@ -43,7 +42,7 @@ export class EjectionPrediction {
   private readonly events = new WorldEvents(0, 'off')
   private readonly turns: Point[] = []
   private step = 0
-  private readonly clock = new FixedStepClock()
+  private alpha = 0
   constructor(private readonly arena: Arena) {}
 
   launch(origin: Pellet) {
@@ -93,7 +92,7 @@ export class EjectionPrediction {
 
   private sample(pose: Pellet | Hazard): Point {
     const at = { x: pose.x, y: pose.y, radius: pose.radius }
-    const dt = this.clock.alpha / simulationConfig.ticksPerSecond
+    const dt = this.alpha / simulationConfig.ticksPerSecond
     moveWithinWalls(at, pose.vx * dt, pose.vy * dt)
     const offset = this.offsets.get(pose.id)
     return { x: at.x + (offset?.x ?? 0), y: at.y + (offset?.y ?? 0) }
@@ -230,9 +229,13 @@ export class EjectionPrediction {
     }
   }
 
-  present(ms: number) {
+  stepPrediction() {
+    this.alpha = 0
     this.events.state = this.arena.worldEvents.state
-    this.clock.advance(ms, () => this.advance(++this.step))
+    this.advance(++this.step)
+  }
+  present(ms: number, alpha: number) {
+    this.alpha = alpha
     const decay = Math.exp(-ms / net.correctionMs)
     for (const [id, offset] of this.offsets) {
       offset.x *= decay

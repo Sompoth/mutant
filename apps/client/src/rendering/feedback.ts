@@ -15,6 +15,7 @@ interface Particle {
   growth: number
   alpha: number
   target: number
+  priority: number
 }
 const colors = {
   evolve: 0xb1ffe6,
@@ -34,6 +35,8 @@ const colors = {
 export class FieldFeedback {
   readonly node = new Container()
   private pool: Particle[] = []
+  live = 0
+  private readonly offset = { x: 0, y: 0 }
   private shake = 0
   constructor(
     private lights: LightArt,
@@ -51,10 +54,16 @@ export class FieldFeedback {
     ring = false,
     target = 0,
     alpha = 1,
+    priority = ring ? 2 : 1,
   ) {
     const limit = graphicsPresets[this.settings.get().quality].particles
-    let p = this.pool.find((particle, index) => index < limit && !particle.sprite.visible)
-    if (!p && this.pool.length < limit) {
+    let slot = this.live
+    if (slot >= limit) {
+      slot = this.pool.findIndex((p, i) => i < this.live && p.priority < priority)
+      if (slot < 0) return
+    } else this.live++
+    let p = this.pool[slot]
+    if (!p) {
       const sprite = new Sprite()
       sprite.anchor.set(0.5)
       this.node.addChild(sprite)
@@ -70,16 +79,26 @@ export class FieldFeedback {
         growth: 0,
         alpha: 1,
         target: 0,
+        priority,
       }
       this.pool.push(p)
     }
-    if (!p) return
-    Object.assign(p, { age: 0, life, x, y, dx, dy, size, growth, alpha, target })
+    p.age = 0
+    p.life = life
+    p.x = x
+    p.y = y
+    p.dx = dx
+    p.dy = dy
+    p.size = size
+    p.growth = growth
+    p.alpha = alpha
+    p.target = target
+    p.priority = priority
     p.sprite.texture = ring ? this.lights.ring : this.lights.food
     p.sprite.visible = true
     p.sprite.tint = color
     p.sprite.position.set(x, y)
-    p.sprite.width = p.sprite.height = size
+    p.sprite.setSize(size)
     p.sprite.alpha = alpha
   }
   event(e: ArenaEvent, local: boolean) {
@@ -131,7 +150,7 @@ export class FieldFeedback {
   }
   trail(x: number, y: number, r: number) {
     if (!this.settings.reduced && graphicsPresets[this.settings.get().quality].trails)
-      this.emit(x, y, 0, 0, r * 1.3, -0.65, 0.32, 0x66e9cc, false, 0, 0.24)
+      this.emit(x, y, 0, 0, r * 1.3, -0.65, 0.32, 0x66e9cc, false, 0, 0.24, 0)
   }
   update(
     dt: number,
@@ -140,11 +159,14 @@ export class FieldFeedback {
   ) {
     const max = graphicsPresets[this.settings.get().quality].particles,
       quiet = this.settings.reduced
-    for (const [i, p] of this.pool.entries()) {
-      if (!p.sprite.visible) continue
+    while (this.live > (quiet ? 0 : max)) this.pool[--this.live]!.sprite.visible = false
+    for (let i = this.live - 1; i >= 0; i--) {
+      const p = this.pool[i]!
       p.age += dt
-      if (p.age >= p.life || i >= max || quiet) {
+      if (p.age >= p.life) {
         p.sprite.visible = false
+        this.pool[i] = this.pool[--this.live]!
+        this.pool[this.live] = p
         continue
       }
       const t = p.age / p.life,
@@ -152,14 +174,16 @@ export class FieldFeedback {
       const dx = end ? end.x - p.x : p.dx,
         dy = end ? end.y - p.y : p.dy
       p.sprite.position.set(p.x + dx * t, p.y + dy * t)
-      p.sprite.width = p.sprite.height = p.size * (1 + t * p.growth)
+      p.sprite.setSize(p.size * (1 + t * p.growth))
       p.sprite.alpha = p.alpha * (1 - t)
     }
     this.shake = quiet ? 0 : this.shake * Math.exp(-dt * 11)
-    return { x: Math.sin(seconds * 84) * this.shake, y: Math.cos(seconds * 69) * this.shake }
+    this.offset.x = Math.sin(seconds * 84) * this.shake
+    this.offset.y = Math.cos(seconds * 69) * this.shake
+    return this.offset
   }
   clear() {
-    for (const p of this.pool) p.sprite.visible = false
+    while (this.live) this.pool[--this.live]!.sprite.visible = false
     this.shake = 0
   }
 }

@@ -57,6 +57,7 @@ export function Settings({
             <option value="low">Low</option>
             <option value="medium">Medium</option>
             <option value="high">High</option>
+            <option value="ultra">Ultra</option>
           </select>
         </label>
         <label>

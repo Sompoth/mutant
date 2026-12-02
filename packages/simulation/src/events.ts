@@ -20,6 +20,8 @@ export interface ArenaEvent extends Point {
   owner: number
   cellId: number
   sourceId?: number
+  /** Private input acknowledgement, attached only in the acting owner's network view. */
+  inputSeq?: number
   /** Launch tick, including shots absorbed before their first snapshot. */
   ejectedAt?: number
   victimOwner?: number

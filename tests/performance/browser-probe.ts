@@ -2,13 +2,26 @@
 export interface BrowserSample {
   draws: number
   textureBytes: number
+  updateMs: number[]
+  submissionMs: number[]
+  backingWrites: number
+  textureUploads: number
+  buffersCreated: number
+  buffersDeleted: number
   shaderCalls: number
   shaderMs: number
   commits: number
   socketMs: number[]
   gpuDrawMs: number[]
   gpuTimer: boolean
-  scene?: { entities: number; drawn: number; particles: number; pool: number }
+  scene?: {
+    entities: number
+    drawn: number
+    particles: number
+    pool: number
+    created?: number
+    reused?: number
+  }
 }
 declare global {
   interface Window {
@@ -19,6 +32,12 @@ export function installBrowserProbe() {
   const p: BrowserSample = {
     draws: 0,
     textureBytes: 0,
+    textureUploads: 0,
+    backingWrites: 0,
+    updateMs: [],
+    submissionMs: [],
+    buffersCreated: 0,
+    buffersDeleted: 0,
     shaderCalls: 0,
     shaderMs: 0,
     commits: 0,
@@ -27,6 +46,17 @@ export function installBrowserProbe() {
     gpuTimer: false,
   }
   window.arenaProbe = p
+  for (const side of ['width', 'height']) {
+    const dimension = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, side)
+    if (!dimension?.set) continue
+    Object.defineProperty(HTMLCanvasElement.prototype, side, {
+      ...dimension,
+      set(value: number) {
+        if (this.hasAttribute('data-profile')) p.backingWrites++
+        dimension.set!.call(this, value)
+      },
+    })
+  }
   Object.assign(window, {
     __REACT_DEVTOOLS_GLOBAL_HOOK__: {
       supportsFiber: true,
@@ -39,7 +69,23 @@ export function installBrowserProbe() {
       checkDCE: () => {},
     },
   })
+  let mark = -1
+  const raf = window.requestAnimationFrame.bind(window)
+  window.requestAnimationFrame = (callback) =>
+    raf((time) => {
+      mark = -1
+      const start = performance.now()
+      try {
+        callback(time)
+      } finally {
+        if (mark >= start) {
+          p.updateMs.push(mark - start)
+          p.submissionMs.push(performance.now() - mark)
+        }
+      }
+    })
   document.addEventListener('arena-profile', (event) => {
+    mark = performance.now()
     p.scene = (event as CustomEvent<NonNullable<BrowserSample['scene']>>).detail
   })
   const message = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'onmessage')
@@ -75,6 +121,9 @@ export function installBrowserProbe() {
       'drawElements',
       'drawArraysInstanced',
       'drawElementsInstanced',
+      'createBuffer',
+      'deleteBuffer',
+      'texSubImage2D',
       'texImage2D',
       'texStorage2D',
       'deleteTexture',
@@ -118,6 +167,10 @@ export function installBrowserProbe() {
               p.shaderMs += performance.now() - start
             }
           }
+          if (name === 'createBuffer') p.buffersCreated++
+          if (name === 'deleteBuffer') p.buffersDeleted++
+          if (name === 'texImage2D' || name === 'texSubImage2D' || name === 'texStorage2D')
+            p.textureUploads++
           if (name === 'deleteTexture') {
             const texture = args[0] as WebGLTexture
             p.textureBytes -= textures.get(texture) ?? 0

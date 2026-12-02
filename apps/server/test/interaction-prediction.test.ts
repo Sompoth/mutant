@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  counterToolIds,
+  simulationConfig,
+  speciesChoices,
+} from '@mutant-io/game-config'
 import {
   Arena,
   groupCenter,
@@ -32,7 +37,7 @@ function link(
   const predicted: ArenaEvent[] = []
   const delivered: ArenaEvent[] = []
   let seq = 0,
-    nextRender = 1 / fps
+    rendered = 0
   return {
     replica,
     predicted,
@@ -42,16 +47,19 @@ function link(
       expect(replica.predict(frame)).toBe(true)
       predicted.push(...replica.takePredicted())
       arena.step(new Map([[self.id, { ...host }]]))
-      view.collect(arena, self, arena.events)
+      view.collect(arena, self, arena.events, seq)
       if (seq % snapshotEvery === 0)
         queue.push({ due: arena.tick + lag, frame: structuredClone(view.frame(arena, self, seq)) })
       while (queue.length && queue[0]!.due <= arena.tick) {
         replica.apply(queue.shift()!.frame)
         delivered.push(...replica.dispatchable)
       }
-      while (nextRender <= seq / simulationConfig.ticksPerSecond + 1e-9) {
-        replica.present(1000 / fps)
-        nextRender += 1 / fps
+      replica.stepPredictionTime()
+      while ((rendered + 1) * simulationConfig.ticksPerSecond <= seq * fps) {
+        rendered++
+        replica.clock.advance(1000 / fps)
+        const phase = ((rendered * simulationConfig.ticksPerSecond) % fps) / fps
+        replica.present(1000 / fps, undefined, phase)
       }
     },
     drain(ticks = lag + 2) {
@@ -115,6 +123,46 @@ describe('predicted food and pellet absorption', () => {
 })
 
 describe('predicted ejection', () => {
+  it.each(['cursor steering', 'independent cursor', 'direction only', 'cursor on cell'] as const)(
+    'matches each separated cell launch on host and predictor with %s',
+    (mode) => {
+      const arena = new Arena(6, 0),
+        owner = arena.addPlayer({ x: 1800, y: 1800 }, 200)
+      arena.step(new Map([[owner.id, { ...right, split: true }]]))
+      const origins = [...owner.cells].sort((a, b) => a.id - b.id)
+      for (const [i, c] of origins.entries()) {
+        c.x = c.previousX = 1700 + i * 200
+        c.y = c.previousY = 1800
+        c.vx = c.vy = c.impulseX = c.impulseY = 0
+        arena.index.update(c)
+      }
+      const points = origins.map((c) => ({ x: c.x, y: c.y }))
+      const cursor = mode === 'cursor on cell' ? points[0]! : { x: 1800, y: 1500 }
+      const input: PlayerInput =
+        mode === 'cursor steering'
+          ? { steering: { mode: 'target', ...cursor }, eject: true }
+          : { ...right, eject: true, ...(mode === 'direction only' ? {} : { ejectTarget: cursor }) }
+      const conn = link(arena, owner)
+      conn.step(input)
+      const hosts = [...arena.pellets],
+        previews = conn.replica.previewCells().filter((p) => p.kind === 'pellet')
+      expect(hosts).toHaveLength(2)
+      expect(previews).toHaveLength(2)
+      for (const [i, p] of points.entries()) {
+        const angle =
+          mode === 'direction only' || (p.x === cursor.x && p.y === cursor.y)
+            ? 0
+            : Math.atan2(cursor.y - p.y, cursor.x - p.x)
+        for (const shot of [hosts[i]!, previews[i]!]) {
+          expect(Math.cos(Math.atan2(shot.vy, shot.vx))).toBeCloseTo(Math.cos(angle), 8)
+          expect(Math.sin(Math.atan2(shot.vy, shot.vx))).toBeCloseTo(Math.sin(angle), 8)
+        }
+      }
+      conn.drain()
+      expect(conn.replica.interactions.stats).toMatchObject({ confirmed: 2, rejected: 0 })
+    },
+  )
+
   it('shows the projectile and mass loss immediately and hands it to the host pellet once', () => {
     const arena = new Arena(4, 0),
       self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
@@ -374,4 +422,269 @@ describe('predicted abilities and counter-tools', () => {
     expect(c.replica.interactions.size).toBe(0)
     expect(c.replica.previewCells()).toHaveLength(0)
   })
+})
+
+describe.each([20, 100, 200, 350, 500])('ability settlement with a %i ms receipt delay', (rtt) => {
+  // Fixed-step link rounds delays up to the next host tick. The browser profile uses wall time.
+  const lag = Math.ceil((rtt * simulationConfig.ticksPerSecond) / 1000)
+  it.each(counterToolIds)(
+    'a denied %s cast restores inventory and leaves rivals to the host',
+    (tool) => {
+      const arena = new Arena(8, 0)
+      const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
+      const rival = arena.addPlayer({ x: 2140, y: 2000 }, 100)
+      rival.species = tool === 'dust' ? 'phantom' : 'titan'
+      rival.abilityUntil = 1000
+      const c = link(arena, self, lag, 60)
+      self.toolReadyAt[tool] = 500
+      c.step({ ...idleInput, tool })
+      expect(c.predicted.filter((e) => e.kind === 'tool')).toHaveLength(1)
+      expect(c.replica.world.player.toolCharges[tool]).toBe(0)
+      expect(c.replica.world.arena.players.get(rival.id)?.abilityUntil).toBe(
+        tool === 'dust' ? undefined : 1000,
+      )
+      c.drain()
+      expect(c.replica.interactions.stats).toMatchObject({ confirmed: 0, rejected: 1 })
+      expect(c.replica.world.player.toolCharges[tool]).toBe(1)
+      expect(rival.abilityUntil).toBe(1000)
+      expect(rival.revealedUntil).toBe(0)
+      expect([...rival.cells][0]!.impulseX).toBe(0)
+    },
+  )
+  it.each(speciesChoices)('confirms %s feedback once and spends exactly one charge', (species) => {
+    const arena = new Arena(7, 0)
+    const self = arena.addPlayer({ x: 2000, y: 2000 }, 600)
+    self.species = species
+    self.charges[species] = 2
+    const c = link(arena, self, lag, 60)
+    c.step({ ...right, ability: true })
+    expect(c.predicted.map((e) => e.kind)).toEqual(['ability-start'])
+    expect(c.replica.world.player.charges[species]).toBe(1)
+    c.drain()
+    expect(c.replica.interactions.stats).toMatchObject({ confirmed: 1, rejected: 0 })
+    expect(c.delivered.some((e) => e.kind === 'ability-start')).toBe(false)
+    expect(self.charges[species]).toBe(1)
+  })
+
+  it.each(speciesChoices)(
+    'a denied %s activation cannot protect the owner from absorption',
+    (species) => {
+      const arena = new Arena(7, 0)
+      const point = { x: 2000, y: 2000 }
+      const self = arena.addPlayer(point, 60)
+      self.species = species
+      self.charges[species] = 1
+      const c = link(arena, self, lag, 60)
+      self.abilityReadyAt = 1000
+      const rival = arena.addPlayer(point, 200)
+      c.step({ ...idleInput, ability: true })
+      expect(c.predicted.map((e) => e.kind)).toEqual(['ability-start'])
+      expect(self.cells.size).toBe(0)
+      expect(rival.opponentsDefeated).toBe(1)
+      c.drain()
+      expect(c.replica.world.player.cells.size).toBe(0)
+      expect(c.replica.world.player.abilityUntil).toBe(self.abilityUntil)
+      expect(c.replica.interactions.size).toBe(0)
+      expect(c.replica.world.player.opponentsDefeated).toBe(0)
+    },
+  )
+})
+
+describe('interaction identity and idle prediction', () => {
+  it.each([20, 100, 200, 350, 500])(
+    'confirms a split and both ejections at %i ms RTT without duplicate feedback',
+    (rtt) => {
+      const arena = new Arena(7, 0)
+      const self = arena.addPlayer({ x: 2500, y: 2500 }, 120)
+      const lag = Math.ceil((rtt * simulationConfig.ticksPerSecond) / 1000)
+      const c = link(arena, self, lag, 60)
+      c.step({ ...right, split: true, eject: true })
+      expect(c.predicted.map((e) => e.kind)).toEqual(['split', 'eject', 'eject'])
+      expect(new Set(c.predicted.filter((e) => e.kind === 'eject').map((e) => e.cellId)).size).toBe(
+        2,
+      )
+      expect(c.replica.displayCells().size).toBe(2)
+      expect(c.replica.world.player.cells.size).toBe(1)
+      c.drain()
+      expect(c.replica.interactions.stats).toMatchObject({ confirmed: 3, rejected: 0 })
+      expect(c.delivered.filter((e) => e.kind === 'split' || e.kind === 'eject')).toEqual([])
+      expect(c.replica.world.player.cells.size).toBe(2)
+      expect(c.replica.previewCells()).toHaveLength(0)
+      expect(ownMass(c.replica)).toBeCloseTo(groupCenter(self).mass)
+    },
+  )
+
+  it('binds an accepted second shot to its own sequence when one snapshot acknowledges both', () => {
+    const arena = new Arena(4, 0)
+    const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
+    const replica = new ArenaReplica()
+    const view = new InterestView()
+    replica.apply(structuredClone(view.frame(arena, self, 0)))
+    for (let seq = 1; seq <= 6; seq++) {
+      const input = { ...idleInput, eject: seq === 1 || seq === 6 }
+      replica.predict({ ...input, seq, v: ARENA_PROTOCOL })
+      arena.step(new Map([[self.id, seq === 1 ? idleInput : input]]))
+      view.collect(arena, self, arena.events, seq)
+    }
+    const shots = [...replica.interactions.values()].filter((p) => p.kind === 'eject')
+    expect(shots.map((p) => p.seq)).toEqual([1, 6])
+    const before = replica.takePredicted().filter((e) => e.kind === 'eject')
+    expect(before).toHaveLength(2)
+    const f = structuredClone(view.frame(arena, self, 6))
+    expect(f.events.find((e) => e.kind === 'eject')?.inputSeq).toBe(6)
+    // The manager's settlement identifies the projectile to hand off to the host body.
+    const result = replica.interactions.reconcile(f, performance.now())
+    expect(result.confirmed.map((p) => p.prediction.projectile?.id)).toEqual([
+      shots[1]!.projectile!.id,
+    ])
+    expect(result.rejected.map((p) => p.projectile?.id)).toEqual([shots[0]!.projectile!.id])
+    expect(replica.interactions.reconcile(f, performance.now()).dispatchable).toEqual([])
+  })
+
+  it('keeps idle claims moving toward a receipt and detects food entering a stationary owner', () => {
+    const arena = new Arena(4, 0)
+    const point = { x: 2000, y: 2000 }
+    const self = arena.addPlayer(point, 100)
+    const view = new InterestView(),
+      replica = new ArenaReplica()
+    replica.apply(structuredClone(view.frame(arena, self, 0)))
+    expect(replica.needsInteractionStep()).toBe(false)
+    const food = arena.addFood(point)
+    arena.tick++
+    replica.apply(structuredClone(view.frame(arena, self, 0)))
+    expect(replica.needsInteractionStep()).toBe(true)
+    replica.predict({ ...idleInput, seq: 1, v: ARENA_PROTOCOL })
+    expect(replica.takePredicted().map((e) => e.sourceId)).toEqual([food.id])
+    expect(replica.needsInteractionStep()).toBe(true)
+    arena.step(new Map([[self.id, idleInput]]))
+    view.collect(arena, self, arena.events, 1)
+    replica.apply(structuredClone(view.frame(arena, self, 1)))
+    expect(replica.needsInteractionStep()).toBe(false)
+  })
+
+  it('restores split, stock and active state on timeout and suppresses a late authoritative echo', () => {
+    let now = 0
+    const arena = new Arena(7, 0)
+    const self = arena.addPlayer({ x: 2500, y: 2500 }, 450)
+    self.species = 'predator'
+    self.charges.predator = 2
+    const view = new InterestView(),
+      replica = new ArenaReplica(() => now)
+    const baseline = structuredClone(view.frame(arena, self, 0))
+    replica.apply(baseline)
+    const input = { ...right, split: true, ability: true, tool: 'wave' as const }
+    replica.predict({ ...input, seq: 1, v: ARENA_PROTOCOL })
+    const shown = replica.takePredicted().map((e) => e.kind)
+    expect(shown).toEqual(['ability-start', 'split', 'tool'])
+    expect(replica.displayCells().size).toBe(2)
+    expect(replica.world.player.toolCharges.wave).toBe(0)
+    expect(replica.apply(baseline)).toBe(false)
+    expect(replica.displayCells().size).toBe(2)
+    now += 4000
+    replica.stepPredictionTime()
+    expect(replica.interactions.size).toBe(0)
+    expect(replica.displayCells().size).toBe(1)
+    expect(replica.world.player).toMatchObject({
+      abilityUntil: 0,
+      charges: { predator: 2 },
+      toolCharges: { wave: 1 },
+    })
+    arena.step(new Map([[self.id, input]]))
+    view.collect(arena, self, arena.events, 1)
+    replica.apply(structuredClone(view.frame(arena, self, 1)))
+    expect(replica.dispatchable.filter((e) => shown.includes(e.kind))).toEqual([])
+    expect(replica.displayCells().size).toBe(2)
+    expect(replica.world.player.charges.predator).toBe(1)
+  })
+})
+
+describe('bounded speculative mass accounting', () => {
+  it('keeps claims hidden and reserves manual split feedback during a dense food pickup', () => {
+    const arena = new Arena(5, 0)
+    const point = { x: 2500, y: 2500 }
+    const self = arena.addPlayer(point, 120)
+    for (let i = 0; i < 90; i++) arena.addFood(point)
+    const c = link(arena, self, 15)
+    c.step()
+    const count = c.predicted.filter((event) => event.kind === 'feed').length
+    expect(count).toBeGreaterThan(0)
+    expect(count).toBeLessThan(90)
+    c.step({ ...idleInput, split: true })
+    expect(c.predicted.filter((event) => event.kind === 'feed')).toHaveLength(count)
+    expect(c.predicted.filter((event) => event.kind === 'split')).toHaveLength(1)
+    expect(c.replica.displayCells().size).toBe(2)
+    const masses = [...c.replica.displayCells()].map((cell) => c.replica.visualBody(cell).mass)
+    expect(masses[0]).toBe(masses[1])
+    c.drain()
+    expect(
+      c.predicted.filter((event) => event.kind === 'feed').length +
+        c.delivered.filter((event) => event.kind === 'feed').length,
+    ).toBe(90)
+  })
+
+  it('subtracts a shot before testing the 64-mass hazard threshold', () => {
+    const arena = new Arena(4, 0)
+    const point = { x: 2000, y: 2000 }
+    const self = arena.addPlayer(point, arenaConfig.hazardMinMass)
+    const hazard = arena.addHazard({ x: point.x - 20, y: point.y })
+    const c = link(arena, self)
+    c.step({ ...right, eject: true })
+    expect(c.predicted.map((event) => event.kind)).toEqual(['eject'])
+    expect(c.replica.displayCells().size).toBe(1)
+    expect(ownMass(c.replica)).toBe(arenaConfig.hazardMinMass - arenaConfig.ejectMass)
+    expect(c.replica.world.arena.index.query(hazard.x, hazard.y, hazard.x, hazard.y)).toContain(
+      c.replica.world.arena.entities.get(hazard.id),
+    )
+    c.drain()
+    expect(self.cells.size).toBe(1)
+    expect(c.replica.interactions.stats.rejected).toBe(0)
+  })
+
+  it('tests manual split against mass remaining after a still-unacknowledged ejection', () => {
+    const arena = new Arena(4, 0)
+    const self = arena.addPlayer({ x: 2500, y: 2500 }, arenaConfig.minSplitMass)
+    const c = link(arena, self)
+    c.step({ ...right, eject: true })
+    c.step({ ...right, split: true })
+    expect(c.predicted.map((e) => e.kind)).toEqual(['eject'])
+    expect(c.replica.displayCells().size).toBe(1)
+    c.drain()
+    expect(self.cells.size).toBe(1)
+  })
+
+  it('rechecks the fractured parent before claiming a second nearby hazard', () => {
+    const arena = new Arena(4, 0)
+    const point = { x: 2500, y: 2500 }
+    const self = arena.addPlayer(point, 120)
+    const first = arena.addHazard(point)
+    const second = arena.addHazard(point)
+    const c = link(arena, self)
+    c.step()
+    expect(c.predicted.filter((e) => e.kind === 'fracture').map((e) => e.sourceId)).toEqual([
+      first.id,
+    ])
+    expect(c.replica.interactions.claimed(second.id)).toBe(false)
+    c.drain()
+    expect(self.cells.size).toBe(c.replica.displayCells().size)
+  })
+})
+
+it('keeps predicted shields out of host collision diagnostics and honors visible rival guards', () => {
+  const arena = new Arena(31, 0, 'off')
+  const self = arena.addPlayer({ x: 3000, y: 3000 }, 400)
+  const rival = arena.addPlayer({ x: 3250, y: 3000 }, 80)
+  self.species = 'titan'
+  self.charges.titan = 1
+  rival.protectedUntil = 2
+  const replica = new ArenaReplica(),
+    view = new InterestView()
+  replica.apply(structuredClone(view.frame(arena, self, 0)))
+  expect(replica.duelOwner(rival.id)!.protectedUntil).toBeGreaterThan(0)
+  expect(replica.predict({ ...idleInput, v: ARENA_PROTOCOL, seq: 1, ability: true })).toBe(true)
+  expect(replica.world.player.abilityUntil).toBeGreaterThan(0)
+  expect(replica.duelOwner(self.id)!.abilityUntil).toBe(0)
+  arena.step()
+  arena.step()
+  replica.apply(structuredClone(view.frame(arena, self, 1)))
+  expect(replica.duelOwner(rival.id)!.protectedUntil).toBe(0)
 })

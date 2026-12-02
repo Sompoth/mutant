@@ -74,16 +74,16 @@ Afterward, a personal summary shows what you collected or how long you were expo
 
 You start at mass 40. Follow the food trail to the right to grow and reach a small purple dummy. Larger dummies can absorb you. A cell with at least 64 mass can eat an amber hazard. It gains the hazard’s 20 base mass plus any pellets the hazard absorbed, then fractures into available cell slots. A fresh hazard appears elsewhere. A single pellet now pushes an unobstructed hazard about 356 world units. The shared food target is 6,400 nutrients.
 
-| Control             | Action                                                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Mouse or arrow keys | Point to steer. Your last mouse aim stays active over controls and outside the window. Release an arrow to brake.         |
-| WASD                | Select **WASD** in the steering menu for keyboard movement.                                                               |
-| Touch               | Drag the joystick to steer. Lift your finger to brake.                                                                    |
-| Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup. |
-| W or **Eject**      | Tap to eject once, or hold the key to keep firing. In WASD mode, F ejects and W moves up.                                 |
-| Q or ability button | Activate your current species ability.                                                                                    |
-| E or **Cycle**      | Equip the next purchased pack with charges left. Open **Ability shop** to buy another pack.                               |
-| **Play again**      | Start another life in the same arena.                                                                                     |
+| Control             | Action                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Mouse or arrow keys | Point to steer. Your last mouse aim stays active over controls and outside the window. Release an arrow to brake.                      |
+| WASD                | Select **WASD** in the steering menu for keyboard movement.                                                                            |
+| Touch               | Drag the joystick to steer. Lift your finger to brake.                                                                                 |
+| Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup.              |
+| W or **Eject**      | Tap or hold to eject. Each split cell aims at the mouse cursor. Touch uses the current heading. In WASD mode, F ejects and W moves up. |
+| Q or ability button | Activate your current species ability.                                                                                                 |
+| E or **Cycle**      | Equip the next purchased pack with charges left. Open **Ability shop** to buy another pack.                                            |
+| **Play again**      | Start another life in the same arena.                                                                                                  |
 
 Open **Ability shop** during a life to buy or refill packs with current mass. Refills add charges without interrupting an active ability or its cooldown. Press **E** to cycle stocked packs and **Q** to use the equipped ability. In online play, **F3** or the ping button opens live network diagnostics.
 
@@ -93,7 +93,7 @@ In development, **Lab tools** can place food, dummies or a hazard ahead of your 
 
 ## Display and sound
 
-Open **Settings** in the header in either the observation field or the arena. **High**, **Medium** and **Low** control the pixel ratio and decorative effects. Each preset keeps opponents, hazards, food, physical pellets and the world boundary visible. **Motion** follows the operating system by default. Choose **Reduced** for a steady background, steady membranes and text feedback for actions.
+Open **Settings** in the header in either the observation field or the arena. **Low**, **Medium**, **High** (default) and **Ultra** control backing resolution, membrane detail, ambient motes and particle budgets. The renderer follows the display refresh rate and can reduce resolution during sustained slow frames. Each preset keeps opponents, hazards, food, physical pellets and the world boundary visible. **Motion** follows the operating system by default. Choose **Reduced** for a steady background, steady membranes and text feedback for actions.
 
 **Ambient music** and **Sound effects** have independent volume sliders. Music starts muted. Playback begins after choosing Play or adjusting a sound control. The browser remembers these preferences locally when storage is available.
 
@@ -127,7 +127,7 @@ During play, rank compares the total mass of living players and practice dummies
 
 To preview a release build without Docker, run `pnpm build`, then `pnpm --filter @mutant-io/server start` and `pnpm --filter @mutant-io/client preview` in separate terminals. Vite prints the preview URL.
 
-Run `pnpm profile:client` to build and measure local play at the three Stage 2 viewport sizes. It prints the active graphics adapter, renderer FPS and browser frame intervals. The command uses full Chromium from the Playwright browser install. `--low` selects the Low preset. `--software` selects the headless shell used by the browser suite.
+Run `pnpm profile:client` to build and measure local play at the three Stage 2 viewport sizes. It reports the active adapter, average and 1% low renderer FPS, p95 frame duration and main-thread stalls. Use `--effects --timing-only` for timings during online play, or `--effects` for the Chromium DevTools, WebGL and React trace. `--webkit` selects the touch WebKit profile. `--low`, `--medium` and `--ultra` select an alternate preset. `--software` selects the Chromium headless shell used by the browser suite. [Rendering benchmark and methodology](RENDERING_PERFORMANCE_REPORT.md)
 
 ## Public playtest deployment
 

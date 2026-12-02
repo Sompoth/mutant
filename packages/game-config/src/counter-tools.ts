@@ -17,7 +17,7 @@ export const counterTools = {
     name: 'Reveal Dust',
     key: '2',
     pack: { cost: 8, uses: 2 },
-    range: 290,
+    range: 450,
     cooldown: 12,
     revealSeconds: 1.5,
     description: 'Expose nearby stealthed rivals to everyone for 1.5 seconds.',

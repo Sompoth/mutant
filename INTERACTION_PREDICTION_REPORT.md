@@ -2,7 +2,9 @@
 
 Online players saw their own movement and manual splits immediately but waited for the server for every other interaction. At the reported 354 ms RTT, food vanished after the cell had passed it, and hazard splits, ejections, abilities and counter-tools appeared late. A cell that visibly covered a smaller rival sometimes did not absorb it. This change predicts those interactions locally for presentation, keeps every outcome on the server, and adds bounded server-side lag compensation for rival absorption.
 
-**Status:** deployed to https://playmutant.io on December 1, 2026 as revision `bc1bf6f70ed5b08fb40b80cd9c80d0da404d664f` (protocol 9) with owner approval, and verified with live guests. [Deployment](#deployment-and-rollback)
+The local gameplay interaction stage and the subsequent absorption audit record the current worktree. The audit updates the earlier collision findings and rewind default. [Interaction stage](#local-gameplay-interaction-stage) · [Enemy absorption audit](ABSORPTION_AUDIT.md)
+
+**Previous release:** deployed to https://playmutant.io on December 1, 2026 as revision `bc1bf6f70ed5b08fb40b80cd9c80d0da404d664f` (protocol 9) with owner approval, and verified with live guests. [Deployment](#deployment-and-rollback)
 
 ## Root causes
 
@@ -188,3 +190,67 @@ These changes address presentation latency. A contested impact can still be corr
 The final packet-loss runs completed with zero browser errors. The first measurements wrote both result rows, then left a loopback socket held by Docker's forwarding process. The fixture now closes each accepted test connection during teardown. All 232 Vitest tests passed with three workers, including the new regressions for both symptoms. Strict type checking, lint, formatting, the production build and the seven-target browser latency regression passed. The latency regression recorded zero brake backstep at every target RTT.
 
 The retained production release is `bc1bf6f`, tagged locally as `rollback/ejection-prediction-v9`. Its live readiness check and all five rollback bundle checksums passed before release preparation.
+
+## Local gameplay interaction stage
+
+The starting checkout was `43290e6`. It already had movement replay, split previews, interaction receipts and shared pellet flight. To reproduce the two remaining timing problems, two Chromium guests played through the ordered loopback proxy at 200 ms target RTT. The camera strayed 872.9 world units from the rendered group when a hazard added mass and split the owner. During a 1.15-second hold of W, the client showed four shots and the host accepted four. The longest visible gap was 434.6 ms in that run and 487.6 ms in an earlier run. The configured cooldown is five simulation ticks, about 167 ms.
+
+The interaction profile now measures the first rendered frame after actual DOM keydown or visible contact. It records food and pellet growth, fracture camera error, each counter-tool, browser Web Audio voices, held launches and host receipts. An eligible 90-mass split child must absorb a 50-mass rival over real sockets, and both players must observe the outcome. [Two-browser fixture](tests/performance/interaction-latency.ts)
+
+The host also had an endpoint-only split collision. A 90-mass child could pass inside the absorption boundary of a 50-mass rival between host samples. The server now checks the closest simultaneous point on an unreflected launch step while the bodies still touch, with the same mass ratio, absorption depth and protection checks. A later mass gain on that tick cannot grant an earlier kill. The regression failed before the change and passed over independent WebSocket clients, including with lag compensation disabled. [Simulation cases](packages/simulation/test/absorption.test.ts) · [Two-client test](apps/server/test/lag-compensation.test.ts)
+
+The caster’s snapshot carries an optional input sequence on split, eject, ability-start and tool receipts. The split receipt links the temporary child to its server ID. A cumulative acknowledgement can therefore reject a first shot and accept a later shot in the same snapshot. The room prioritizes owner receipts in a crowded event batch. Spectators receive public geometry and outcomes. [Interest filtering](apps/server/src/room-snapshot.ts) · [Prediction manager](apps/client/src/network/interactions.ts)
+
+The follow camera now computes its mass-weighted center and extent from the cells being drawn. The renderer places a split child on its gameplay pose immediately. Held eject advances on the owner's predicted clock, and a held pointer fires from initial contact through release or cancellation. Reveal Dust reaches 450 world units from the caster's surface. Repulse Wave marks the cast radius immediately, then draws the crest and wake. The reduced-motion version displays a stationary cue. [Camera and controls](apps/client/src/game/session.ts) · [Counter-tool effects](apps/client/src/rendering/tool-effects.ts)
+
+The client retains the last accepted owner inventory and cell samples for replay, up to 48 input steps and 64 pending interactions. Sixteen slots are reserved for manual division. When speculative contact capacity fills, further outcomes wait for the host. Existing claims stay hidden through older snapshots. Rejection or a three-second timeout restores the host baseline and replays the remaining inputs. A bounded history of presented receipts suppresses late echoes. Provisional pickup growth follows split descendants visually. An ejection debits the detached predicted cell before later split and hazard eligibility checks. [Reconciliation regressions](apps/server/test/interaction-prediction.test.ts)
+
+In the 900-second seeded bot workload, 40 bots finished 27,000 ticks with zero mass balance error and zero protected deaths. They cast Reveal Dust 252 times. The paired 50-subscriber wire-size fixture encoded 202,895 bytes for the same moving frame batch before and after the change. The 250-batch interest-filter p95 was 7.60 ms before and 9.51 ms after. In separate eight-second real-socket runs, p95s were as follows. These short runs varied in room population and activity. [Load fixture](tests/performance/arena-load.ts) · [Wire-size fixture](tests/performance/interest.ts)
+
+| Guests | Tick p95 before / after (ms) | Complete snapshot batch p95 before / after (ms) | Final tick rate (Hz) |
+| -----: | ---------------------------: | ----------------------------------------------: | -------------------: |
+|     10 |                  1.17 / 1.35 |                                     4.88 / 5.65 |                30.06 |
+|     25 |                  0.87 / 0.94 |                                     9.40 / 9.04 |                29.97 |
+|     50 |                  0.95 / 1.08 |                                   16.03 / 16.94 |                29.99 |
+
+For the latency profile, provisional growth is the difference between drawn mass and the owner’s host mass on the same frame. At 500 ms a host sample carried about 0.33 mass of metabolic decay in the frame that drew a two-mass pickup. Comparing consecutive drawn frames produced a 1.67 net gain and incorrectly failed the growth check. The revised probe checks the provisional amount independently of the accumulated decay.
+
+A 350 ms run produced seven local launches and five host launches. The host's 12-entry queue could discard intervening steering commands when a TCP stall released a burst, which shortened the interval between otherwise legal ejections. In a 35-step burst over a real WebSocket, the old host acknowledged the stream and accepted just two of seven legal shots. The host now holds up to the client's existing 48 outstanding steps, still applies the five-tick cooldown, and charges each pellet on the host. The browser checks actual host launches after the final shot's input acknowledgement. [Real-room recovery regression](apps/server/test/network-sync.test.ts)
+
+### Final interaction measurements
+
+Two independent headless Chromium 159.0.8154.6 clients used the ordinary guest UI at 900 × 600. The workstation ran Windows 11 on an i7-13700, Node 20.18.0 and ANGLE Vulkan SwiftShader software WebGL. Each target RTT ran once with the ordered proxy's seeded jitter and head-of-line stalls. Frame counts are measured after DOM keydown or rendered contact. Zero means the effect was visible on the contact frame or earlier. Growth is measured on the rendered cell. The host keeps its own mass ledger.
+
+| Target RTT (ms) | Food removal / growth (frames) | Pellet removal / growth (frames) | Hazard split (frames) | Eject (frames) | Ability (frames) | Disruptor / Dust / Wave (frames) | Held shots shown / accepted | Longest held interval (ms) | Maximum fracture camera offset (world units) |
+| --------------: | -----------------------------: | -------------------------------: | --------------------: | -------------: | ---------------: | -------------------------------: | --------------------------: | -------------------------: | -------------------------------------------: |
+|              20 |                            0/0 |                              0/0 |                     1 |              2 |                1 |                            1/1/1 |                         7/7 |                      173.9 |                                         21.4 |
+|             100 |                            0/0 |                              0/0 |                     1 |              1 |                1 |                            2/1/1 |                         7/7 |                      183.6 |                                         21.5 |
+|             200 |                            1/1 |                              1/1 |                     2 |              1 |                1 |                            2/1/1 |                         7/7 |                        184 |                                         21.5 |
+|             350 |                            0/0 |                              0/0 |                     1 |              1 |                2 |                            1/2/1 |                         7/7 |                      171.3 |                                         21.4 |
+|             500 |                            1/1 |                              1/1 |                     2 |              1 |                1 |                            1/2/1 |                         8/8 |                      178.8 |                                         21.5 |
+
+All 36 locally displayed held shots had matching host launches. The isolated contact and activation scenarios scheduled all eight audio cues at each RTT, with one event per action or consumed body. Both clients observed one authoritative split-child absorption per run. Free pellets showed zero backward travel on the firing screen and the observer in these five samples. At 500 ms, ejection appeared in 2.3 ms and its host body arrived after 1,057.2 ms. Hazard fracture appeared 40.4 ms after visible contact and its host update arrived after 1,103.3 ms.
+
+### Movement and manual split regression
+
+| Target RTT (ms) | First local movement (ms) | Manual split visible (ms) | Braking backstep (units) | Position correction p95 (units) |
+| --------------: | ------------------------: | ------------------------: | -----------------------: | ------------------------------: |
+|              20 |                       1.9 |                      25.6 |                        0 |                               0 |
+|             100 |                         2 |                       8.8 |                        0 |                               0 |
+|             200 |                       1.3 |                      19.3 |                        0 |                               0 |
+|             350 |                       2.2 |                      19.5 |                        0 |                               0 |
+|             500 |                       6.4 |                      18.3 |                        0 |                               0 |
+
+The movement profile also exercised remote interpolation, merge, food, dash, rival absorption and respawn at every target. [Movement profile](tests/performance/browser-network.ts)
+
+### Final local checks
+
+| Check                                                            | Result                                                                                                                 |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm build` | Passed                                                                                                                 |
+| `pnpm test --maxWorkers=3`                                       | 306 passed in 29 files, including real HTTP, WebSocket and PostgreSQL fixtures                                         |
+| `pnpm test:e2e`                                                  | 57 passed in 9.3 minutes. The mouse-only steering case is skipped on the touch project by design.                      |
+| `pnpm profile:interactions 350 500 20 100 200`                   | Five successful two-browser scenarios, including rendered growth, one cue per interaction and held-shot receipt parity |
+| `pnpm profile:latency 20 100 200 350 500`                        | All five movement and manual split scenarios passed                                                                    |
+
+The browser suite captured menu, gameplay and death at 1366 × 768, 1920 × 1080 and 390 × 844. It checked low-graphics counter-tool pixels with full and reduced motion and exercised press, hold, release and touch cancellation. The timing results represent controlled loopback links and software-rendered Chromium on this workstation. This stage was verified locally and has not been deployed.

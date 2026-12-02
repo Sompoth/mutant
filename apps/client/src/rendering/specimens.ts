@@ -61,11 +61,50 @@ export async function loadFieldArt() {
 }
 export type FieldArt = Awaited<ReturnType<typeof loadFieldArt>>
 
+// The mesh topology and anatomical weights are identical for every specimen of a morphology.
+const shapes = new Map<Morphology, Float32Array>()
+function deformation(kind: Morphology, base: Float32Array) {
+  const cached = shapes.get(kind)
+  if (cached) return cached
+  const data = new Float32Array((base.length / 2) * 5)
+  for (let i = 0, j = 0; i < base.length; i += 2, j += 5) {
+    const u = base[i]! / 512,
+      y = base[i + 1]!,
+      v = y / 512
+    const fin =
+      kind === 'titan'
+        ? 0.35
+        : kind === 'predator'
+          ? 1 + 6 * Math.abs(v - 0.5)
+          : kind === 'phantom'
+            ? 1 + 4 * (1 - u)
+            : kind === 'phage'
+              ? 1
+              : 1 + 2 * Math.max(0, 0.5 - u)
+    const a = v * 6 + u * 2,
+      b = u * 8 - v * 3
+    data[j] = 2.9 * fin * Math.cos(a)
+    data[j + 1] = 2.9 * fin * Math.sin(a)
+    data[j + 2] = 4 * fin * Math.cos(b)
+    data[j + 3] = 4 * fin * Math.sin(b)
+    data[j + 4] =
+      kind === 'phage'
+        ? 0
+        : (y - 246) *
+          0.56 *
+          Math.exp(-((u - anatomy[kind].eyeX) ** 2 / 0.012 + (v - 0.5) ** 2 / 0.035))
+  }
+  shapes.set(kind, data)
+  return data
+}
+
 /** The mesh moves the membrane, fins and lens within a few percent of the hit radius. */
 export class Organism {
   readonly node = new Container()
   private readonly tissue: MeshPlane | Sprite
   private readonly original: Float32Array | undefined
+  private readonly weights: Float32Array | undefined
+  private nextShape = 0
   private visualRadius = 0
   private angle = 0
   private pulse = 0
@@ -80,11 +119,19 @@ export class Organism {
     if (mesh) {
       const plane = new MeshPlane({ texture, verticesX: 9, verticesY: 9 })
       this.original = plane.geometry.positions.slice()
+      this.weights = deformation(kind, this.original)
       this.tissue = plane
     } else this.tissue = new Sprite(texture)
     const shape = anatomy[kind]
     this.tissue.pivot.set(shape.centerX, shape.centerY)
     this.node.addChild(this.tissue)
+  }
+  reset(seed: number) {
+    this.seed = seed
+    this.visualRadius = this.angle = this.pulse = this.nextShape = 0
+    this.node.scale.set(1)
+    this.node.alpha = 1
+    this.node.visible = true
   }
   kick(amount: number) {
     this.pulse = Math.max(this.pulse, amount)
@@ -102,7 +149,7 @@ export class Organism {
       speed = Math.hypot(vx, vy)
     const blend = 1 - Math.exp(-dt * 12)
     this.visualRadius =
-      !this.visualRadius || reduced
+      !this.visualRadius || radius < this.visualRadius || reduced
         ? radius
         : Math.max(
             0.7 * radius,
@@ -121,7 +168,9 @@ export class Organism {
     this.tissue.rotation = this.angle
     this.tissue.scale.set(scale * breath * (1 + stretch), scale / breath / (1 + stretch))
     if (!(this.tissue instanceof MeshPlane) || !this.original) return
-    const deform = graphicsPresets[quality].deform && !reduced
+    const preset = graphicsPresets[quality]
+    const deform = preset.deform && !reduced
+    if (deform && this.wasDeformed && seconds + 0.001 < this.nextShape) return
     if (!deform && !this.wasDeformed) return
     const geometry = this.tissue.geometry,
       positions = geometry.positions,
@@ -129,29 +178,17 @@ export class Organism {
     if (!deform) positions.set(base)
     else {
       const blink = Math.max(0, Math.cos(seconds * 1.42 + this.seed)) ** 80
-      for (let i = 0; i < positions.length; i += 2) {
-        const x = base[i]!,
-          y = base[i + 1]!,
-          u = x / 512,
-          v = y / 512
-        const fin =
-          this.kind === 'titan'
-            ? 0.35
-            : this.kind === 'predator'
-              ? 1 + 6 * Math.abs(v - 0.5)
-              : this.kind === 'phantom'
-                ? 1 + 4 * (1 - u)
-                : this.kind === 'phage'
-                  ? 1
-                  : 1 + 2 * Math.max(0, 0.5 - u)
-        positions[i] = x + Math.sin(phase + v * 6 + u * 2) * 2.9 * fin
-        const lens =
-          this.kind === 'phage'
-            ? 0
-            : Math.exp(-((u - shape.eyeX) ** 2 / 0.012 + (v - 0.5) ** 2 / 0.035))
+      const sinX = Math.sin(phase),
+        cosX = Math.cos(phase)
+      const sinY = Math.sin(phase * 0.87),
+        cosY = Math.cos(phase * 0.87)
+      const weights = this.weights!
+      for (let i = 0, j = 0; i < positions.length; i += 2, j += 5) {
+        positions[i] = base[i]! + sinX * weights[j]! + cosX * weights[j + 1]!
         positions[i + 1] =
-          y + Math.sin(phase * 0.87 + u * 8 - v * 3) * 4 * fin - (y - 246) * lens * blink * 0.56
+          base[i + 1]! + sinY * weights[j + 2]! + cosY * weights[j + 3]! - blink * weights[j + 4]!
       }
+      this.nextShape = seconds + 1 / preset.membraneHz
     }
     geometry.getBuffer('aPosition').update()
     this.wasDeformed = deform

@@ -24,6 +24,7 @@ export type {
 export * from './arena.js'
 export * from './ejection.js'
 export * from './absorption.js'
+export { rewindTicks, type RewindDecision } from './absorption-history.js'
 export * from './evolution.js'
 export { counterToolFailure, toolOrigin, traceDisruptor } from './counter-tools.js'
 export { moveWithinWalls } from './walls.js'

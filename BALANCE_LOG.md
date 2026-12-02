@@ -46,3 +46,15 @@ Run `pnpm profile:bots` with seed 1701, 40 normal-difficulty server bots, natura
 | Phantom       |         45 |      11,008 |                  43 |                          14 |
 
 Eliminations are attributed to the equipped form even when its ability was idle. Species access depends on peak mass, and personalities select and switch packs. The cohort cast 263 Disruptors, 256 dust pulses and 1,215 waves. The high number of waves follows the bots' retreat rule. These observations support a human playtest of defensive spacing and reveal readability before revising existing unlock masses, decay, food density or pack prices. [Reproducible workload](tests/performance/bot-arena.ts)
+
+## Reveal Dust range
+
+Reveal Dust now reaches 450 world units from the casting cell’s surface, up from 290. The host checks distance to the target cell’s surface, and the predicted dust cloud uses the same setting. The reveal lasts up to 1.5 seconds and ends when the active phase ends. [Tool settings](packages/game-config/src/counter-tools.ts) · [Stage verification](INTERACTION_PREDICTION_REPORT.md#local-gameplay-interaction-stage)
+
+## Split-flight absorption
+
+A launched child can absorb an eligible rival if the two cells cross the ordinary absorption boundary during a simulation tick and still touch at the tick’s end. The host checks their closest simultaneous positions on a straight segment and skips the sweep on a wall reflection. The existing per-cell mass ratio, depth and defensive checks apply. [Split-flight regression](packages/simulation/test/absorption.test.ts)
+
+## Split-cell pellet aim
+
+With a mouse cursor, each eligible cell ejects along the ray from its own center to the same world point. A shot launched from exactly the cursor position uses the owner’s facing. Touch and direction-only inputs use that facing for every cell. The shared launch rule retains the existing mass cost, cooldown, clearance and impulse.

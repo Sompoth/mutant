@@ -60,14 +60,17 @@ async function viewportFits(page: Page) {
         page.locator('canvas').evaluate((canvas) => {
           if (!(canvas instanceof HTMLCanvasElement)) return false
           const box = canvas.getBoundingClientRect()
-          const dpr = Math.min(2, window.devicePixelRatio)
+          const ceiling = Math.min(2, window.devicePixelRatio)
+          const floor = Math.min(ceiling, Math.max(1, ceiling * 0.5))
+          const density = canvas.width / box.width
           return (
             box.x === 0 &&
             box.y === 0 &&
             box.width === innerWidth &&
             box.height === innerHeight &&
-            Math.abs(canvas.width - box.width * dpr) <= 1 &&
-            Math.abs(canvas.height - box.height * dpr) <= 1 &&
+            density >= floor - 1 / box.width &&
+            density <= ceiling + 1 / box.width &&
+            Math.abs(canvas.height - box.height * density) <= 1 + box.height / box.width &&
             document.documentElement.scrollWidth === innerWidth &&
             document.documentElement.scrollHeight === innerHeight
           )
@@ -165,6 +168,44 @@ test('splits, ejects and naturally merges through the keyboard and touch actions
   }
 })
 
+test('holds the eject button from first contact and stops on release or touch cancellation', async ({
+  page,
+  isMobile,
+}) => {
+  const epoch = new Date('2025-01-01T00:00:00Z')
+  await page.clock.install({ time: epoch })
+  await page.addInitScript(() => {
+    localStorage.setItem('mutant.presentation.v1', JSON.stringify({ controls: 'wasd' }))
+  })
+  await enter(page)
+  const box = await page.getByRole('button', { name: 'Eject mass' }).boundingBox()
+  if (!box) throw Error('Missing eject control')
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2
+  const touch = isMobile ? await page.context().newCDPSession(page) : undefined
+  await page.clock.pauseAt(new Date(+epoch + 60_000))
+  const before = await value(page, 'Player mass')
+  if (touch) {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+  } else {
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+  }
+  await page.clock.runFor(80)
+  expect(await value(page, 'Player mass')).toBe(before - 4)
+  await page.clock.runFor(360)
+  const held = await value(page, 'Player mass')
+  expect(held).toBeLessThanOrEqual(before - 12)
+  if (touch) {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+    await touch.detach()
+  } else {
+    await page.mouse.up()
+  }
+  await page.clock.runFor(600)
+  expect(await value(page, 'Player mass')).toBe(held)
+})
+
 test('lab controls change the world, a hazard fractures a large cell, and seeded reset starts a new arena', async ({
   page,
 }, info) => {
@@ -185,6 +226,16 @@ test('lab controls change the world, a hazard fractures a large cell, and seeded
   await page.getByLabel('Collision bounds').check()
   await page.getByLabel('Spatial buckets').check()
   await toolsToggle(page).click()
+  const diagnostics = page.getByLabel('Collision diagnostics')
+  await diagnostics.check()
+  const decision = page.getByLabel('Absorption decision')
+  await expect(decision).toContainText('Host center / reach')
+  await expect(decision).toContainText('Contact 1/')
+  await page.getByRole('button', { name: 'Next contact' }).click()
+  await expect(decision).toContainText('Contact 2/')
+  await page.screenshot({ path: info.outputPath('absorption-diagnostics.png') })
+  await diagnostics.uncheck()
+  await page.getByLabel('Local arena controls').focus()
   await page.keyboard.down('ArrowRight')
   await expect.poll(() => value(page, 'Owned cells'), poll).toBeGreaterThan(1)
   await page.keyboard.up('ArrowRight')
@@ -208,6 +259,8 @@ test('plays locally through two deaths and respawns while the server is unavaila
   await expect(page.getByText('Server offline', { exact: true }).first()).toBeVisible()
   if (!isMobile) await page.getByLabel('Steering mode').selectOption('wasd')
   for (let life = 0; life < 2; life++) {
+    // A new life can pass completely through the dummy while its spawn shield is active.
+    if (life) await expect(page.getByText(/^Spawn shield ·/)).toHaveCount(0, { timeout: 8000 })
     // Lab tools place the dummy along the last aim. Establish the heading on each fresh spawn.
     await page.keyboard.down('ArrowRight')
     await waitTicks(page, 2)

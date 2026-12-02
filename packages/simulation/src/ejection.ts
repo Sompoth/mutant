@@ -6,6 +6,7 @@ import {
   type Hazard,
   type Pellet,
   type Point,
+  type PlayerInput,
 } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 import type { SpatialHash } from './spatial-hash.js'
@@ -21,8 +22,15 @@ export function launchPellet(
   tick: number,
   cell: Point,
   remainingRadius: number,
-  aim: Point,
+  heading: Point,
+  input: PlayerInput,
 ): Pellet {
+  const target =
+    input.ejectTarget ?? (input.steering.mode === 'target' ? input.steering : undefined)
+  const dx = target ? target.x - cell.x : 0,
+    dy = target ? target.y - cell.y : 0
+  const length = Math.hypot(dx, dy)
+  const aim = length ? { x: dx / length, y: dy / length } : heading
   const radius = radiusForMass(rules.ejectMass)
   const distance = remainingRadius + radius + rules.ejectClearance
   const x = cell.x + aim.x * distance,

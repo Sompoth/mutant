@@ -1,18 +1,19 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { matchMaker } from '@colyseus/core'
-import { expect, it } from 'vitest'
-import { networkConfig, simulationConfig } from '@mutant-io/game-config'
-import { Arena, groupCenter, idleInput } from '@mutant-io/simulation'
+import { expect, it, vi } from 'vitest'
+import { arenaConfig, networkConfig, simulationConfig } from '@mutant-io/game-config'
+import { Arena, groupCenter, idleInput, ticksFor } from '@mutant-io/simulation'
 import {
   ARENA_PROTOCOL,
   decodeArenaFrame,
   encodeArenaFrame,
-  OwnerDelta,
+  FrameDelta,
   packControls,
   unpackControls,
 } from '@mutant-io/shared'
 import { ArenaReplica } from '../../client/src/network/replica.js'
 import { SnapshotClock } from '../../client/src/network/snapshot-clock.js'
+import { every } from '../src/room-timer.js'
 import { InterestView } from '../src/room-snapshot.js'
 import { createGameServer } from '../src/server.js'
 import { ArenaPeer } from './peer.js'
@@ -34,11 +35,68 @@ it('preserves independent action edges when compressing and validating consecuti
     expect(unpackControls(bad)).toBeUndefined()
 })
 
+it('preserves the host cooldown and every eligible ejection in an ordered 35-step recovery burst', async () => {
+  const world = new Arena(13, 0, 'off')
+  const game = createGameServer({
+    handleSignals: false,
+    arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+  })
+  const guests: ArenaPeer[] = []
+  try {
+    await game.multiplayer.listen(0, '127.0.0.1')
+    const address = game.httpServer.address()
+    if (!address || typeof address === 'string') throw Error('Missing test listener')
+    const peer = await ArenaPeer.join('ws://127.0.0.1:' + address.port, 'Firing')
+    guests.push(peer)
+    await expect.poll(() => peer.frame).toBeTruthy()
+    const player = world.players.get(peer.frame!.self.id)!
+    world.setPlayerMass(player.id, 70)
+    const initialDecay = world.massFlow.decayed
+    const cooldown = ticksFor(arenaConfig.ejectCooldown)
+    const edges = Array.from({ length: 7 }, (_, i) => 1 + i * cooldown)
+    const last = edges.at(-1)!
+    const controls = Array.from({ length: 7 * cooldown }, (_, i) => ({
+      v: ARENA_PROTOCOL,
+      seq: i + 1,
+      ...idleInput,
+      // One extra, too-early command directly after the last valid edge must be refused.
+      ...(edges.includes(i + 1) || i + 1 === last + 1 ? { eject: true } : {}),
+    }))
+    // TCP can release many small valid batches together after a head-of-line stall.
+    for (let i = 0; i < controls.length; i += networkConfig.inputBatchTicks)
+      peer.room.send('controls', packControls(controls.slice(i, i + networkConfig.inputBatchTicks)))
+    await expect.poll(() => peer.frame?.ack, { timeout: 5000 }).toBe(controls.length)
+    const receipts = peer.events.filter((event) => event.kind === 'eject')
+    expect(receipts.map((event) => event.inputSeq)).toEqual(edges)
+    for (const [i, event] of receipts.entries())
+      if (i) expect(event.ejectedAt! - receipts[i - 1]!.ejectedAt!).toBeGreaterThanOrEqual(cooldown)
+    expect(world.pellets.size).toBe(edges.length)
+    expect(
+      groupCenter(player).mass +
+        (world.massFlow.decayed - initialDecay) +
+        edges.length * arenaConfig.ejectMass,
+    ).toBeCloseTo(70, 8)
+
+    world.setPlayerMass(player.id, arenaConfig.ejectMinRemaining + arenaConfig.ejectMass - 1)
+    const dry = controls.length + 1
+    peer.room.send('input', { v: ARENA_PROTOCOL, seq: dry, ...idleInput, eject: true })
+    await expect.poll(() => peer.frame?.ack).toBe(dry)
+    world.setPlayerMass(player.id, 70)
+    const refilledAt = world.tick
+    await expect.poll(() => world.tick).toBeGreaterThanOrEqual(refilledAt + cooldown)
+    expect(peer.events.filter((event) => event.kind === 'eject')).toHaveLength(edges.length)
+    expect(world.pellets.size).toBe(edges.length)
+  } finally {
+    await Promise.all(guests.map((guest) => guest.leave()))
+    await game.multiplayer.gracefullyShutdown(false)
+  }
+})
+
 it('sends nested owner stock changes once and reconstructs the owner on a fresh stream', () => {
   const arena = new Arena(2, 0),
     owner = arena.addPlayer({ x: 600, y: 600 }, 200)
   const view = new InterestView(),
-    writer = new OwnerDelta()
+    writer = new FrameDelta()
   const wire = () =>
     structuredClone(encodeArenaFrame(view.frame(arena, owner, 0), undefined, writer))
   const baseline = decodeArenaFrame(wire())
@@ -46,7 +104,7 @@ it('sends nested owner stock changes once and reconstructs the owner on a fresh 
   arena.step(new Map([[owner.id, { ...idleInput, buyAbility: 'predator' as const }]]))
   const delta = wire()
   expect(delta.self).toBeUndefined()
-  const updated = decodeArenaFrame(delta, baseline.self)
+  const updated = decodeArenaFrame(delta, baseline)
   expect(updated.self.charges.predator).toBe(3)
   expect(baseline.self.charges.predator).toBeUndefined()
   expect(wire().ownerChanges).toBeUndefined()
@@ -131,52 +189,217 @@ it('suppresses settled remote geometry, preserves visible owners and re-announce
   }
 })
 
-it('defers one slow seat without losing its next delta and closes at the hard queue limit', async () => {
-  const world = new Arena(9, 0)
+it.each(['hard', 'sustained'] as const)(
+  'defers one slow seat and recovers its baseline after %s backpressure',
+  async (mode) => {
+    const world = new Arena(9, 0)
+    const game = createGameServer({
+      handleSignals: false,
+      arena: {
+        createWorld: () => world,
+        populationTarget: 0,
+        graceSeconds: 1,
+      },
+    })
+    const guests: ArenaPeer[] = []
+    try {
+      await game.multiplayer.listen(0, '127.0.0.1')
+      const address = game.httpServer.address()
+      if (!address || typeof address === 'string') throw Error('Missing test listener')
+      const endpoint = 'ws://127.0.0.1:' + address.port
+      const slow = await ArenaPeer.join(endpoint, 'Slow')
+      guests.push(slow)
+      const fast = await ArenaPeer.join(endpoint, 'Observer', slow.room.roomId)
+      guests.push(fast)
+      await expect.poll(() => slow.frame && fast.frame).toBeTruthy()
+      const socket = matchMaker
+        .getLocalRoomById(slow.room.roomId)
+        .clients.find((c) => c.sessionId === slow.room.sessionId)!.ref
+      let buffered = networkConfig.socketHighWaterBytes + 1
+      Object.defineProperty(socket, 'bufferedAmount', { configurable: true, get: () => buffered })
+      await delay(110)
+      const initial = slow.frames
+      for (const [i, player] of [...world.players.values()].entries()) {
+        const [cell] = player.cells
+        cell!.x = 5000 + i * 300
+        cell!.y = 5000
+        world.index.update(cell!)
+      }
+      const food = world.addFood({ x: 5100, y: 5140 })
+      await expect.poll(() => fast.bodies.has(food.id), { timeout: 4000 }).toBe(true)
+      expect(slow.frames).toBe(initial)
+      expect(slow.bodies.has(food.id)).toBe(false)
+      buffered = 0
+      await expect.poll(() => slow.bodies.has(food.id)).toBe(true)
+      const closed = new Promise<number>((resolve) => slow.room.onLeave.once(resolve))
+      const token = slow.room.reconnectionToken
+      buffered =
+        mode === 'hard'
+          ? networkConfig.socketHardLimitBytes + 1
+          : networkConfig.socketHighWaterBytes + 1
+      expect(await closed).toBe(4001)
+      expect(fast.room.connection.isOpen).toBe(true)
+      const recovered = await ArenaPeer.reconnect(endpoint, token)
+      guests.push(recovered)
+      await expect.poll(() => recovered.frame?.self.id).toBe(slow.frame!.self.id)
+      expect(recovered.bodies.has(food.id)).toBe(true)
+    } finally {
+      await Promise.all(guests.map((guest) => guest.leave()))
+      await game.multiplayer.gracefullyShutdown(false)
+    }
+  },
+)
+
+it('sends only changed snapshot state and round-trips full-precision body variants', () => {
+  const world = new Arena(800, 0)
+  const player = world.addPlayer({ x: 2200.125, y: 2100.25 }, 180)
+  const cell = [...player.cells][0]!
+  const view = new InterestView(),
+    delta = new FrameDelta()
+  const packet = () =>
+    structuredClone(encodeArenaFrame(view.frame(world, player, 0), undefined, delta))
+  const first = decodeArenaFrame(packet())
+  const quiet = packet()
+  expect(quiet).toEqual({ v: ARENA_PROTOCOL, tick: world.tick, ack: 0 })
+  expect(decodeArenaFrame(quiet, first).worldEvent).toEqual(world.worldEvents.state)
+  world.worldEvents.trigger(world, 'black-hole', { x: 3200, y: 2100 })
+  const change = packet()
+  expect(change.worldEvent?.kind).toBe('black-hole')
+  expect(packet().worldEvent).toBeUndefined()
+  const current = decodeArenaFrame(change, first)
+  const reset = { ...quiet, baseline: true }
+  expect(() => decodeArenaFrame(reset, current)).toThrow(/baseline/)
+  const f = world.addFood({ x: 2345.125, y: 2222.5 })
+  const h = world.addHazard({ x: 2134.25, y: 2289.75 })
+  expect(decodeArenaFrame(packet(), current).bodies.some((b) => b.id === h.id)).toBe(true)
+  expect(decodeArenaFrame(packet(), current).bodies.some((b) => b.id === h.id)).toBe(false)
+  h.mass += 4
+  expect(decodeArenaFrame(packet(), current).bodies.find((b) => b.id === h.id)?.mass).toBe(h.mass)
+  world.step(new Map([[player.id, { ...idleInput, eject: true }]]))
+  const pellet = [...world.pellets][0]!
+  const snapshot = {
+    ...view.frame(world, player, 1),
+    bodies: [
+      cell,
+      f,
+      { ...f, movedAt: 11 },
+      { ...f, eventId: 9 },
+      { ...f, eventId: 9, movedAt: 13 },
+      h,
+      { ...h, previousX: h.x - 3, vy: 3.75 },
+      pellet,
+      { ...pellet, pullSpeed: 0 },
+      { ...pellet, pullSpeed: 12.34 },
+    ],
+  }
+  expect(decodeArenaFrame(structuredClone(encodeArenaFrame(snapshot)))).toEqual(snapshot)
+})
+
+it('keeps unchanged standings off the gameplay stream and sends the next ranking to both guests', async () => {
+  const world = new Arena(46, 0, 'off')
   const game = createGameServer({
     handleSignals: false,
-    arena: {
-      createWorld: () => world,
-      populationTarget: 0,
-      graceSeconds: 1,
-    },
+    arena: { createWorld: () => world, populationTarget: 0 },
   })
   const guests: ArenaPeer[] = []
   try {
     await game.multiplayer.listen(0, '127.0.0.1')
-    const address = game.httpServer.address()
-    if (!address || typeof address === 'string') throw Error('Missing test listener')
-    const endpoint = 'ws://127.0.0.1:' + address.port
-    const slow = await ArenaPeer.join(endpoint, 'Slow')
-    guests.push(slow)
-    const fast = await ArenaPeer.join(endpoint, 'Observer', slow.room.roomId)
-    guests.push(fast)
-    await expect.poll(() => slow.frame && fast.frame).toBeTruthy()
-    const socket = matchMaker
-      .getLocalRoomById(slow.room.roomId)
-      .clients.find((c) => c.sessionId === slow.room.sessionId)!.ref
-    let buffered = networkConfig.socketHighWaterBytes + 1
-    Object.defineProperty(socket, 'bufferedAmount', { configurable: true, get: () => buffered })
-    await delay(110)
-    const initial = slow.frames
-    for (const [i, player] of [...world.players.values()].entries()) {
-      const [cell] = player.cells
-      cell!.x = 5000 + i * 300
-      cell!.y = 5000
-      world.index.update(cell!)
-    }
-    const food = world.addFood({ x: 5100, y: 5140 })
-    await expect.poll(() => fast.bodies.has(food.id), { timeout: 4000 }).toBe(true)
-    expect(slow.frames).toBe(initial)
-    expect(slow.bodies.has(food.id)).toBe(false)
-    buffered = 0
-    await expect.poll(() => slow.bodies.has(food.id)).toBe(true)
-    const closed = new Promise<number>((resolve) => slow.room.onLeave.once(resolve))
-    buffered = networkConfig.socketHardLimitBytes + 1
-    expect(await closed).toBe(4001)
-    expect(fast.room.connection.isOpen).toBe(true)
+    const addr = game.httpServer.address()
+    if (!addr || typeof addr === 'string') throw Error('Missing test listener')
+    const endpoint = 'ws://127.0.0.1:' + addr.port
+    guests.push(await ArenaPeer.join(endpoint, 'First'))
+    guests.push(await ArenaPeer.join(endpoint, 'Second', guests[0]!.room.roomId))
+    await expect.poll(() => guests.every((g) => g.standings.connected === 2)).toBe(true)
+    for (const p of world.players.values()) world.setPlayerMass(p.id, arenaConfig.metabolicFloor)
+    await expect
+      .poll(() =>
+        guests.every((g) => g.standings.rows.every((r) => r.mass === arenaConfig.metabolicFloor)),
+      )
+      .toBe(true)
+    const rankMessages = [0, 0],
+      start = guests.map((g) => g.frames)
+    for (const [i, g] of guests.entries())
+      g.room.onMessage('standings', () => {
+        rankMessages[i] = rankMessages[i]! + 1
+      })
+    await delay(networkConfig.standingsMs * 2 + 100)
+    expect(rankMessages).toEqual([0, 0])
+    expect(guests.every((g, i) => g.frames - start[i]! >= 12)).toBe(true)
+    const owner = guests[0]!.frame!.self.id
+    world.setPlayerMass(owner, 160)
+    await expect
+      .poll(() =>
+        guests.every((g) => g.standings.rows[0]?.id === owner && g.standings.rows[0].mass > 150),
+      )
+      .toBe(true)
+    expect(rankMessages.every((n) => n >= 1)).toBe(true)
   } finally {
-    await Promise.all(guests.map((guest) => guest.leave()))
+    await Promise.all(guests.map((g) => g.leave()))
     await game.multiplayer.gracefullyShutdown(false)
   }
+})
+
+it('paces simulation and snapshots on independent deadlines and skips obsolete deliveries after a stall', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  let jump = 0
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => Date.now() + jump)
+  const ticks = vi.fn(),
+    frames = vi.fn()
+  const endTicks = every(1000 / 30, ticks),
+    endFrames = every(50, frames)
+  try {
+    vi.advanceTimersByTime(1002)
+    expect(ticks).toHaveBeenCalledTimes(30)
+    expect(frames).toHaveBeenCalledTimes(20)
+    jump = 3000
+    vi.advanceTimersByTime(50)
+    expect(frames).toHaveBeenCalledTimes(21)
+    expect(frames.mock.lastCall![0]).toBeGreaterThan(3000)
+    endFrames()
+    vi.advanceTimersByTime(200)
+    expect(frames).toHaveBeenCalledTimes(21)
+    expect(ticks.mock.calls.length).toBeGreaterThan(35)
+  } finally {
+    endTicks()
+    endFrames()
+    now.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
+it('hints only at an actual rendered tick when the independent playout timer advances', () => {
+  const arena = new Arena(21, 0),
+    owner = arena.addPlayer({ x: 1600, y: 1600 })
+  const replica = new ArenaReplica(),
+    view = new InterestView()
+  for (let i = 0; i < 12; i++) arena.step()
+  replica.apply(view.frame(arena, owner, 0), 100)
+  expect(replica.presentedTick).toBeUndefined()
+  replica.present(0)
+  const last = replica.presentedTick!
+  replica.clock.advanceTo(300)
+  expect(replica.clock.displayTick).toBeGreaterThan(last + 1)
+  expect(replica.presentedTick).toBe(last)
+  replica.present(16)
+  expect(replica.presentedTick).toBe(Math.round(replica.clock.displayTick))
+  replica.resetStream()
+  expect(replica.presentedTick).toBeUndefined()
+})
+
+it('credits held motion after the host acknowledges an edge before its local prediction slot', () => {
+  const arena = new Arena(62, 0),
+    owner = arena.addPlayer({ x: 1400, y: 1400 }, 100)
+  const view = new InterestView(),
+    replica = new ArenaReplica()
+  replica.apply(view.frame(arena, owner, 0), 0)
+  const steering = { mode: 'direction' as const, x: 0, y: 1 }
+  const edge = { v: ARENA_PROTOCOL, seq: 1, steering, tool: 'dust' as const }
+  arena.step(new Map([[owner.id, edge]]))
+  replica.apply(view.frame(arena, owner, 1), 40, [edge])
+  expect(replica.nextSeq).toBe(2)
+  replica.predict({ v: ARENA_PROTOCOL, seq: 2, steering })
+  arena.step(new Map([[owner.id, { steering }]]))
+  replica.apply({ ...view.frame(arena, owner, 1), heldTicks: 1 }, 80)
+  expect(replica.localTick).toBe(arena.tick)
+  expect([...replica.displayCells()][0]!.y).toBeCloseTo([...owner.cells][0]!.y, 8)
 })

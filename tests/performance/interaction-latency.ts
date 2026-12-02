@@ -2,18 +2,17 @@
  * Interaction latency over real sockets with two independent browser clients.
  * For each RTT, measures how long after the decisive moment (contact or key press) the player
  * sees feedback, and separately when the host's authoritative result reaches the client.
- * The probe uses only APIs present before and after interaction prediction, so the same script
- * can profile an older build for comparison.
+ * The baseline mode records the preceding interaction-prediction build for comparison.
  *
  *   pnpm profile:interactions [rtt ...] [--netem] [--baseline]
  */
 import assert from 'node:assert/strict'
-import { arenaConfig } from '@mutant-io/game-config'
+import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
 import { mkdir, writeFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, expect, type Page } from '@playwright/test'
-import { Arena, type Cell, type Entity, type Player } from '@mutant-io/simulation'
+import { Arena, radiusForMass, type Cell, type Entity, type Player } from '@mutant-io/simulation'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { openArenaSite } from '../browser/arena-site.js'
 import { orderedLink } from './ordered-link.js'
@@ -28,6 +27,10 @@ interface Frame {
   food: number
   ownPellets: number
   previewPellets: number
+  ack: number
+  shownMass: number
+  confirmedMass: number
+  cameraError: number
   pelletTravel?: number
   pushed?: number
   rawPush?: number
@@ -38,8 +41,14 @@ interface Frame {
 }
 interface Probe {
   frames: Frame[]
-  events: { t: number; kind: string }[]
-  watch: { id: number; kind: 'food' | 'hazard'; x: number; y: number; radius: number } | null
+  events: { t: number; kind: string; cellId: number; voices: number; inputSeq?: number }[]
+  watch: {
+    id: number
+    kind: 'food' | 'pellet' | 'hazard'
+    x: number
+    y: number
+    radius: number
+  } | null
   trajectory?: {
     owner: number
     x: number
@@ -53,16 +62,18 @@ interface Probe {
 }
 interface BrowserSession {
   frame(ms: number, w: number, h: number): void
-  dispatch(e: { kind: string; owner: number }): void
+  dispatch(e: { kind: string; owner: number; cellId: number; inputSeq?: number }): void
   network: { state: string } | null
   world: { arena: Arena; player: Player }
   clock: { alpha: number }
+  camera: { x: number; y: number }
   displayCells(): Iterable<Cell>
+  bodiesIn(left: number, top: number, right: number, bottom: number): Entity[]
   previewCells(): readonly Entity[]
   visualBody?(e: Entity): Entity
   hiddenPellet?(id: number): boolean
   positionOf(e: Entity, alpha: number): { x: number; y: number }
-  replica?: { interactions?: { stats: { confirmed: number } } }
+  replica?: { lastAck?: number; interactions?: { stats: { confirmed: number } } }
 }
 declare global {
   interface Window {
@@ -84,11 +95,40 @@ async function installProbe(tab: Page) {
     }
     const probe: Probe = { frames: [], events: [], watch: null, marks: {} }
     window.interactionProbe = probe
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (!e.repeat) probe.marks[e.code] = performance.now()
+      },
+      true,
+    )
+    // Count real Web Audio voices scheduled synchronously by the feedback listener.
+    let voices = 0
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        probe.marks['up' + e.code] = performance.now()
+      },
+      true,
+    )
+    const start = OscillatorNode.prototype.start
+    OscillatorNode.prototype.start = function (when) {
+      voices++
+      start.call(this, when)
+    }
     const dispatch = Session.prototype.dispatch
     Session.prototype.dispatch = function (e) {
-      if (e.owner === this.world.player.id)
-        probe.events.push({ t: performance.now(), kind: e.kind })
+      const before = voices,
+        t = performance.now()
       dispatch.call(this, e)
+      if (e.owner === this.world.player.id)
+        probe.events.push({
+          t,
+          kind: e.kind,
+          cellId: e.cellId,
+          voices: voices - before,
+          ...(e.inputSeq === undefined ? {} : { inputSeq: e.inputSeq }),
+        })
     }
     const frame = Session.prototype.frame
     Session.prototype.frame = function (ms, w, h) {
@@ -101,15 +141,15 @@ async function installProbe(tab: Page) {
       if (watch) {
         const body = arena.entities.get(watch.id)
         const at = body ? this.positionOf(body, this.clock.alpha) : watch
-        watchHidden = !arena.index
-          .query(at.x - 1, at.y - 1, at.x + 1, at.y + 1)
-          .some((e) => e.id === watch.id)
+        watchHidden = !this.bodiesIn(at.x - 1, at.y - 1, at.x + 1, at.y + 1).some(
+          (e) => e.id === watch.id && !this.hiddenPellet?.(e.id),
+        )
         watchTouch = [...this.displayCells()].some((c) => {
           const shown = this.visualBody ? this.visualBody(c) : c
           const p = this.positionOf(shown, this.clock.alpha)
           const d = Math.hypot(p.x - at.x, p.y - at.y)
           // Base radius: provisional growth must not make the probe report contact earlier.
-          return watch.kind === 'food'
+          return watch.kind !== 'hazard'
             ? d <= c.radius - watch.radius * 0.35
             : d <= c.radius + watch.radius
         })
@@ -135,6 +175,16 @@ async function installProbe(tab: Page) {
           trajectory.rawPush = (hazard.x - trace.x) * trace.dx + (hazard.y - trace.y) * trace.dy
         }
       }
+      let weightedX = 0,
+        weightedY = 0,
+        shownMass = 0
+      for (const cell of this.displayCells()) {
+        const body = this.visualBody?.(cell) ?? cell
+        const at = this.positionOf(body, this.clock.alpha)
+        weightedX += at.x * body.mass
+        weightedY += at.y * body.mass
+        shownMass += body.mass
+      }
       probe.frames.push({
         ...trajectory,
         t: performance.now(),
@@ -143,6 +193,12 @@ async function installProbe(tab: Page) {
         food: player.foodEaten,
         ownPellets: [...arena.pellets].filter((p) => p.owner === player.id).length,
         previewPellets: this.previewCells().filter((e) => e.kind === 'pellet').length,
+        ack: this.replica?.lastAck ?? 0,
+        shownMass,
+        confirmedMass: [...player.cells].reduce((m, cell) => m + cell.mass, 0),
+        cameraError: shownMass
+          ? Math.hypot(this.camera.x - weightedX / shownMass, this.camera.y - weightedY / shownMass)
+          : 0,
         abilityActive: player.abilityUntil > arena.tick,
         confirmed: this.replica?.interactions?.stats.confirmed ?? null,
         watchTouch,
@@ -154,6 +210,16 @@ async function installProbe(tab: Page) {
 }
 const after = (frames: Frame[], t: number, test: (f: Frame) => boolean) =>
   frames.find((f) => f.t >= t && test(f))?.t
+
+// Count actual session render callbacks between input/contact and presentation, independent of FPS.
+function shownFrames(frames: Frame[], start: number, shown: number) {
+  return frames.filter((f) => f.t > start && f.t <= shown).length
+}
+function growthFrame(frames: Frame[], start: number, mass: number) {
+  // A snapshot may deliver several ticks of metabolic decay on the same render frame as
+  // collection. Compare both layers on that frame to isolate the provisional gain.
+  return frames.find((f) => f.t >= start && f.shownMass - f.confirmedMass >= mass - 1e-6)?.t
+}
 
 const kernel = process.argv.includes('--netem')
 const baseline = process.argv.includes('--baseline')
@@ -175,11 +241,20 @@ const browser = await chromium.launch({
 })
 const rows: Record<string, unknown>[] = []
 try {
-  for (const rtt of matrix.length ? matrix : [20, 50, 100, 150, 250, 350, 500]) {
+  for (const rtt of matrix.length ? matrix : [20, 50, 100, 150, 200, 250, 350, 500]) {
     const world = new Arena(92, 0, 'off')
+    const shotCount = new Map<number, number>()
     const game = createGameServer({
       handleSignals: false,
-      arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+      arena: {
+        createWorld: () => world,
+        populationTarget: 0,
+        protectionSeconds: 0,
+        onTick: (_ms, arena) => {
+          for (const e of arena.events)
+            if (e.kind === 'eject') shotCount.set(e.owner, 1 + (shotCount.get(e.owner) ?? 0))
+        },
+      },
     })
     const connections = new Set<Socket>()
     game.httpServer.on('connection', (socket) => {
@@ -241,6 +316,12 @@ try {
       const food = world.addFood({ x: lead().x + 95, y: lead().y })
       await settle()
       await watch({ id: food.id, kind: 'food', x: food.x, y: food.y, radius: food.radius })
+      await expect
+        .poll(async () => (await probe()).frames.at(-1)?.watchHidden, {
+          message: 'Food visible before approach',
+          timeout: 8000,
+        })
+        .toBe(false)
       await mark('food')
       await a.keyboard.down('ArrowRight')
       await expect
@@ -249,13 +330,41 @@ try {
           timeout: 8000,
         })
         .toBe(1)
+      // With buffered snapshots the host can finish before the drawn cell reaches the point.
+      // Keep steering through it so the contact-to-feedback interval has a visible start.
+      await expect
+        .poll(
+          async () => {
+            const { frames, marks } = await probe()
+            return after(frames, marks.food!, (f) => f.watchTouch === true) !== undefined
+          },
+          { message: 'Drawn owner crosses the watched food', timeout: 6000 },
+        )
+        .toBe(true)
       await a.keyboard.up('ArrowRight')
       await settle()
       let p = await probe()
       const foodTouch = after(p.frames, p.marks.food!, (f) => f.watchTouch === true)
       const foodHidden = after(p.frames, p.marks.food!, (f) => f.watchHidden === true)
       const foodHost = after(p.frames, p.marks.food!, (f) => f.food >= 1)
-      assert(foodTouch && foodHidden && foodHost, 'food timings')
+      const foodGrowth = growthFrame(p.frames, p.marks.food!, food.mass)
+      assert(
+        foodTouch && foodHidden && foodHost && foodGrowth,
+        'food contact, growth and confirmation ' +
+          JSON.stringify({
+            foodTouch,
+            foodHidden,
+            foodHost,
+            foodGrowth,
+            shownMass: p.frames
+              .filter((f) => f.t >= p.marks.food!)
+              .map((f) => f.shownMass)
+              .filter((m, i, arr) => !i || m !== arr[i - 1])
+              .slice(0, 12),
+          }),
+      )
+      const foodShownFrames = shownFrames(p.frames, foodTouch, foodHidden)
+      const foodGrowthFrames = shownFrames(p.frames, foodTouch, foodGrowth)
 
       // Hazard ahead: contact on screen → drawn pieces, and → host pieces arrive.
       await watch(null)
@@ -279,6 +388,15 @@ try {
       const hazardShown = after(p.frames, p.marks.hazard!, (f) => f.drawn > 1)
       const hazardHost = after(p.frames, p.marks.hazard!, (f) => f.cells > 1)
       assert(hazardTouch && hazardShown && hazardHost, 'hazard timings')
+      const hazardShownFrames = shownFrames(p.frames, hazardTouch, hazardShown)
+      const fractureCameraError = Math.max(
+        ...p.frames.filter((f) => f.t >= hazardShown).map((f) => f.cameraError),
+      )
+      if (!baseline)
+        assert(
+          fractureCameraError < lead().radius * 3,
+          'fracture camera left the group by ' + fractureCameraError,
+        )
       await watch(null)
       for (const c of owner.cells) {
         c.mergeAt = 0
@@ -308,48 +426,60 @@ try {
       }
       // Ejection: key press → projectile drawn, and → host pellet arrives.
       await traceBoth(lead().x, lead().y)
-      await mark('eject')
       await a.keyboard.press('KeyW')
       await expect
         .poll(() => world.pellets.size, { message: 'Host accepts free ejection', timeout: 8000 })
         .toBe(1)
       await settle()
       p = await probe()
+      const ejectPress = p.marks.KeyW!
       const ejectShown = after(
         p.frames,
-        p.marks.eject!,
+        ejectPress,
         (f) => f.previewPellets > 0 || f.ownPellets > 0,
       )
-      const ejectHost = after(p.frames, p.marks.eject!, (f) => f.ownPellets > 0)
+      const ejectHost = after(p.frames, ejectPress, (f) => f.ownPellets > 0)
       assert(ejectShown && ejectHost, 'eject timings')
 
       // Ability: activation shown (before any intended windup), and host confirmation.
       const confirmedBefore = (await probe()).frames.at(-1)?.confirmed ?? null
-      await mark('ability')
       await a.keyboard.press('KeyQ')
       await expect.poll(() => owner.abilityUntil > world.tick, { timeout: 8000 }).toBe(true)
       await settle()
       p = await probe()
-      const abilityShown = after(p.frames, p.marks.ability!, (f) => f.abilityActive)
+      const abilityPress = p.marks.KeyQ!
+      const abilityShown = after(p.frames, abilityPress, (f) => f.abilityActive)
       const abilityHost =
         confirmedBefore === null
           ? abilityShown
-          : after(p.frames, p.marks.ability!, (f) => (f.confirmed ?? 0) > confirmedBefore)
+          : after(p.frames, abilityPress, (f) => (f.confirmed ?? 0) > confirmedBefore)
       assert(abilityShown && abilityHost, 'ability timings')
 
-      // Counter-tool: key press → effect dispatched, and host confirmation.
-      const toolConfirmedBefore = p.frames.at(-1)?.confirmed ?? null
-      await mark('tool')
-      await a.keyboard.press('Digit3')
-      await expect.poll(() => owner.toolCharges.wave, { timeout: 8000 }).toBe(0)
-      await settle()
-      p = await probe()
-      const toolShown = p.events.find((e) => e.t >= p.marks.tool! && e.kind === 'tool')?.t
-      const toolHost =
-        toolConfirmedBefore === null
-          ? toolShown
-          : after(p.frames, p.marks.tool!, (f) => (f.confirmed ?? 0) > toolConfirmedBefore)
-      assert(toolShown && toolHost, 'tool timings')
+      // Counter-tool: each tool uses an independent stock. The sender should see exactly one cast.
+      const casts: Record<string, { ms: number; frames: number; hostMs: number }> = {}
+      for (const [key, tool] of [
+        ['Digit1', 'disruptor'],
+        ['Digit2', 'dust'],
+        ['Digit3', 'wave'],
+      ] as const) {
+        const confirmed = p.frames.at(-1)?.confirmed ?? null
+        await a.keyboard.press(key)
+        await expect.poll(() => owner.toolCharges[tool], { timeout: 8000 }).toBe(0)
+        await settle()
+        p = await probe()
+        const press = p.marks[key]!
+        const effects = p.events.filter((e) => e.t >= press && e.kind === 'tool')
+        assert.equal(effects.length, 1, tool + ' cast feedback')
+        const shown = after(p.frames, effects[0]!.t, () => true)
+        const host =
+          confirmed === null ? shown : after(p.frames, press, (f) => (f.confirmed ?? 0) > confirmed)
+        assert(shown && host, tool + ' timings')
+        casts[tool] = {
+          ms: round(shown - press),
+          frames: shownFrames(p.frames, press, shown),
+          hostMs: round(host - press),
+        }
+      }
 
       const maxReverse = (frames: Frame[]) => {
         const travel = frames.flatMap((f) => (f.pelletTravel === undefined ? [] : [f.pelletTravel]))
@@ -359,6 +489,29 @@ try {
       const ownerReverse = maxReverse(p.frames)
       const observerReverse = maxReverse((await b.evaluate(() => window.interactionProbe)).frames)
       if (!baseline) assert(ownerReverse < 1, 'free local pellet reversed by ' + ownerReverse)
+      // Retrieve the real shot after its owner grace has elapsed, approaching from outside its reach.
+      const pellet = [...world.pellets].find((body) => body.owner === owner.id)!
+      assert(pellet, 'free shot available for collection')
+      place(lead(), pellet.x - lead().radius - 70, pellet.y)
+      await settle()
+      await watch({
+        id: pellet.id,
+        kind: 'pellet',
+        x: pellet.x,
+        y: pellet.y,
+        radius: pellet.radius,
+      })
+      await mark('pellet')
+      await a.keyboard.down('ArrowRight')
+      await expect.poll(() => world.entities.has(pellet.id), { timeout: 8000 }).toBe(false)
+      await a.keyboard.up('ArrowRight')
+      await settle()
+      p = await probe()
+      const pelletTouch = after(p.frames, p.marks.pellet!, (f) => f.watchTouch === true)
+      const pelletHidden = after(p.frames, p.marks.pellet!, (f) => f.watchHidden === true)
+      const pelletGrowth = growthFrame(p.frames, p.marks.pellet!, pellet.mass)
+      assert(pelletTouch && pelletHidden && pelletGrowth, 'pellet contact, removal and growth')
+      await watch(null)
       place(lead(), 3500, 3800)
       place([...other.cells][0]!, 3500, 4350)
       const target = world.addHazard({
@@ -419,10 +572,115 @@ try {
         ability: p.events.filter((e) => e.kind === 'ability-start').length,
         tool: p.events.filter((e) => e.kind === 'tool').length,
       }
+      const interactionEffects = p.events.filter((e) =>
+        ['feed', 'fracture', 'eject', 'ability-start', 'tool'].includes(e.kind),
+      )
+      const audible = interactionEffects.filter((e) => e.voices > 0).length
+      if (!baseline) {
+        assert.deepEqual(duplicates, { feed: 2, fracture: 1, eject: 1, ability: 1, tool: 3 })
+        assert.equal(
+          audible,
+          interactionEffects.length,
+          'every isolated interaction scheduled its audio cue',
+        )
+      }
+      // Exercise the real held keyboard path with a stationary owner. Count every launch processed
+      // on the host, including pellets that subsequently leave the visible area or hit something.
+      place(lead(), 7500, 7200)
+      await settle()
+      const massBefore = lead().mass
+      const shotsBefore = shotCount.get(owner.id) ?? 0
+      await a.keyboard.down('KeyW')
+      await wait(1150)
+      await a.keyboard.up('KeyW')
+      await settle()
+      const burst = await probe()
+      const burstStart = burst.marks.KeyW!
+      const heldMs = burst.marks.upKeyW! - burstStart
+      const launches = burst.events.filter((e) => e.kind === 'eject' && e.t >= burstStart)
+      const lastShotSeq = launches.at(-1)?.inputSeq
+      if (lastShotSeq !== undefined)
+        await expect
+          .poll(() => a.evaluate(() => window.interactionProbe.frames.at(-1)?.ack ?? 0), {
+            timeout: 8000,
+          })
+          .toBeGreaterThanOrEqual(lastShotSeq)
+      const hostShots = (shotCount.get(owner.id) ?? 0) - shotsBefore
+      assert(launches.length && hostShots, 'held ejection emitted a first shot')
+      if (!baseline)
+        assert.equal(
+          hostShots,
+          launches.length,
+          'Every legal held shot must reach the host after its input acknowledgement: ' +
+            JSON.stringify(launches.map((e) => e.inputSeq)),
+        )
+      assert(
+        lead().mass <= massBefore - hostShots * arenaConfig.ejectMass + 0.01,
+        'host paid for each pellet',
+      )
+      const gaps = launches.slice(1).map((e, i) => e.t - launches[i]!.t)
+      const firstLaunchFrame = after(burst.frames, launches[0]!.t, () => true)!
+      if (!baseline) {
+        // Allow a skipped tick and normal render scheduling in this real-time fixture.
+        const intervalMs =
+          (Math.ceil(arenaConfig.ejectCooldown * simulationConfig.ticksPerSecond) * 1000) /
+          simulationConfig.ticksPerSecond
+        assert(
+          launches.length >= Math.floor(heldMs / intervalMs) - 1,
+          'local cooldown lost repeated shots',
+        )
+        assert(
+          Math.max(...gaps) < intervalMs * 2,
+          'local ejection cadence stalled for ' + Math.max(...gaps) + ' ms',
+        )
+      }
+      // Only the launched child can cover this target. Both browsers must receive the host result.
+      const parent = lead()
+      const victim = [...other.cells][0]!
+      world.setPlayerMass(owner.id, 180)
+      world.setPlayerMass(other.id, 50)
+      place(parent, 9000, 4000)
+      const childRadius = radiusForMass(parent.mass / 2)
+      const forward = baseline ? 105 : childRadius + 8
+      const side = baseline ? 0 : childRadius - victim.radius * arenaConfig.consumeDepth - 0.2
+      place(
+        victim,
+        parent.x + owner.aim.x * forward - owner.aim.y * side,
+        parent.y + owner.aim.y * forward + owner.aim.x * side,
+      )
+      await settle()
+      assert.equal(other.cells.size, 1)
+      await a.keyboard.press('Space')
+      await expect(b.getByRole('dialog', { name: 'Specimen absorbed' })).toBeVisible({
+        timeout: 8000,
+      })
+      await expect
+        .poll(async () => (await probe()).events.filter((e) => e.kind === 'consume').length)
+        .toBe(1)
+      const splitResult = await probe()
+      const eater = splitResult.events.find((e) => e.kind === 'consume')!.cellId
+      assert(
+        eater !== parent.id && [...owner.cells].some((c) => c.id === eater),
+        'split child absorbed the rival',
+      )
+      assert.equal(owner.opponentsDefeated, 1)
       assert.deepEqual(errors, [])
       const row = {
         build: label,
         targetRtt: rtt,
+        renderer: await a.locator('canvas').evaluate((canvas) => {
+          if (!(canvas instanceof HTMLCanvasElement)) throw Error('Missing arena canvas')
+          const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
+          const ext = gl?.getExtension('WEBGL_debug_renderer_info')
+          return ext
+            ? String(gl!.getParameter(ext.UNMASKED_RENDERER_WEBGL))
+            : gl
+              ? 'WebGL (masked)'
+              : 'Canvas'
+        }),
+        chromium: browser.version(),
+        fractureCameraErrorUnits: round(fractureCameraError),
+        splitChildAbsorptions: owner.opponentsDefeated,
         foodShownMs: round(foodHidden - foodTouch),
         foodHostMs: round(foodHost - foodTouch),
         hazardShownMs: round(hazardShown - hazardTouch),
@@ -432,12 +690,29 @@ try {
         hazardPushLeadMs: round(pushLead),
         lastPelletToPushMs: round(pushShown.t - lastPellet.t),
         finalPushUnits: round(distance),
-        ejectShownMs: round(ejectShown - p.marks.eject!),
-        ejectHostMs: round(ejectHost - p.marks.eject!),
-        abilityShownMs: round(abilityShown - p.marks.ability!),
-        abilityHostMs: round(abilityHost - p.marks.ability!),
-        toolShownMs: round(toolShown - p.marks.tool!),
-        toolHostMs: round(toolHost - p.marks.tool!),
+        ejectShownMs: round(ejectShown - ejectPress),
+        ejectHostMs: round(ejectHost - ejectPress),
+        abilityShownMs: round(abilityShown - abilityPress),
+        abilityHostMs: round(abilityHost - abilityPress),
+        counterTools: casts,
+        pelletShownMs: round(Math.max(0, pelletHidden - pelletTouch)),
+        shownFrames: {
+          food: foodShownFrames,
+          foodGrowth: foodGrowthFrames,
+          hazard: hazardShownFrames,
+          pellet: shownFrames(p.frames, pelletTouch, pelletHidden),
+          pelletGrowth: shownFrames(p.frames, pelletTouch, pelletGrowth),
+          eject: shownFrames(p.frames, ejectPress, ejectShown),
+          ability: shownFrames(p.frames, abilityPress, abilityShown),
+          heldFirst: shownFrames(burst.frames, burstStart, firstLaunchFrame),
+        },
+        heldEject: {
+          heldMs: round(heldMs),
+          shown: launches.length,
+          host: hostShots,
+          largestGapMs: round(Math.max(...gaps)),
+        },
+        audibleInteractionCues: audible,
         feedbackEvents: duplicates,
         ...(await link.stats()),
       }

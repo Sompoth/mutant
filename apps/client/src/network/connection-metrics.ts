@@ -16,6 +16,9 @@ export interface NetworkMeasurements {
   bufferMs: number
   underruns: number
   queuedBytes: number
+  unsent: number
+  congested: boolean
+  deliveryStalled: boolean
   serverQueued: number | null
   skipped: number
   /** Locally predicted interactions awaiting the host. */
