@@ -26,6 +26,8 @@
     "profile:absorption": "pnpm build:packages && tsx tests/performance/absorption.ts",
     "profile:interactions": "pnpm build:packages && tsx tests/performance/interaction-latency.ts",
     "soak:arena": "pnpm build:packages && node --expose-gc --import tsx tests/performance/arena-load.ts --counts=25 --seconds=300 --churn --event=golden-rain",
+    "profile:final": "pnpm build:packages && tsx tests/performance/interaction-latency.ts --netem --final",
+    "load:multiplayer": "pnpm build && tsx tests/performance/final-capacity.ts",
     "load:arena": "pnpm build:packages && tsx tests/performance/arena-load.ts",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "pnpm build:packages && pnpm -r typecheck && tsc --noEmit",

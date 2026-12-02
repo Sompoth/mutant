@@ -402,13 +402,14 @@ export async function mountArena(
         views.delete(id)
         releaseView(view)
       }
+    session.visibleEntities = foodCount + views.size
     if (app.canvas.hasAttribute('data-profile')) {
       app.canvas.dispatchEvent(
         new CustomEvent('arena-profile', {
           bubbles: true,
           detail: {
             entities: arena.entities.size,
-            drawn: foodCount + views.size,
+            drawn: session.visibleEntities,
             created,
             reused,
             particles: fx.live,

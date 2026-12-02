@@ -111,6 +111,8 @@ export abstract class GameSession {
   private frameCount = 0
   private fps = 0
   private renderFrames = 0
+  /** Gameplay bodies submitted by the most recent culled arena render. */
+  visibleEntities: number | null = null
   private renderMs = 0
   private viewport = { width: 0, height: 0 }
   private snapshot: ReturnType<GameSession['read']>

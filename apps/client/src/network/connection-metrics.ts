@@ -12,15 +12,16 @@ export interface NetworkMeasurements {
   upBps: number | null
   frameBytes: number | null
   pending: number
-  correction: number
+  correction: number | null
   bufferMs: number
   underruns: number
-  queuedBytes: number
+  queuedBytes: number | null
   unsent: number
   congested: boolean
   deliveryStalled: boolean
   serverQueued: number | null
-  skipped: number
+  skipped: number | null
+  visibleEntities: number | null
   /** Locally predicted interactions awaiting the host. */
   pendingInteractions: number
   /** Smoothed delay from local feedback to host confirmation, in ms. */
@@ -34,8 +35,7 @@ export class ConnectionMeter {
   private outgoing = 0
   private frames = 0
   private started = performance.now()
-  private firstFrame = 0
-  private lastFrame = 0
+  private lastFrame: number | undefined
   private download: number | null = null
   private upload: number | null = null
   private hz: number | null = null
@@ -47,6 +47,7 @@ export class ConnectionMeter {
     const transport = room.connection.transport
     const ws = 'ws' in transport ? transport.ws : undefined
     if (!(ws instanceof WebSocket)) return () => {}
+    this.started = performance.now()
     this.socket = ws
     const received = (e: MessageEvent<ArrayBuffer>) => {
       this.incoming += e.data.byteLength
@@ -66,26 +67,22 @@ export class ConnectionMeter {
   }
   snapshot(now: number, timing: ArenaSnapshot['timing']) {
     if (timing) this.timing = timing
-    if (this.lastFrame) this.interval = now - this.lastFrame
+    if (this.lastFrame !== undefined) this.interval = now - this.lastFrame
     this.lastFrame = now
-    if (!this.frames) this.firstFrame = now
     this.frames++
+  }
+  get queued() {
+    return this.socket?.bufferedAmount ?? null
+  }
+  rates(now = performance.now()) {
     const elapsed = now - this.started
     if (elapsed >= 1000) {
-      this.hz =
-        this.frames > 1 && now > this.firstFrame
-          ? (1000 * (this.frames - 1)) / (now - this.firstFrame)
-          : null
-      this.download = (this.incoming * 1000) / elapsed
-      this.upload = (this.outgoing * 1000) / elapsed
+      this.hz = this.lastFrame === undefined ? null : (this.frames * 1000) / elapsed
+      this.download = this.socket ? (this.incoming * 1000) / elapsed : null
+      this.upload = this.socket ? (this.outgoing * 1000) / elapsed : null
       this.incoming = this.outgoing = this.frames = 0
       this.started = now
     }
-  }
-  get queued() {
-    return this.socket?.bufferedAmount ?? 0
-  }
-  rates() {
     return {
       snapshotHz: this.hz,
       intervalMs: this.interval,

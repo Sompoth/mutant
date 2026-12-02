@@ -1,9 +1,11 @@
+import { resolve } from 'node:path'
 import { createServer } from 'vite'
 
 /** Serve the ordinary guest UI against the game server owned by this test. */
 export async function openArenaSite(target: string) {
   const site = await createServer({
-    root: 'apps/client',
+    root: process.env.PROFILE_CLIENT_ROOT ?? 'apps/client',
+    publicDir: resolve('assets'),
     configFile: 'apps/client/vite.config.ts',
     logLevel: 'error',
     server: {

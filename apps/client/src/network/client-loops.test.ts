@@ -3,6 +3,7 @@ import { networkConfig as net, simulationConfig } from '@mutant-io/game-config'
 import { ARENA_PROTOCOL, unpackControls, type InputFrame } from '@mutant-io/shared'
 import { ControlOutbox, PredictionClock } from './client-loops'
 import { SnapshotClock } from './snapshot-clock'
+import { ConnectionMeter } from './connection-metrics'
 
 const input = (seq: number): InputFrame => ({
   v: ARENA_PROTOCOL,
@@ -92,4 +93,30 @@ it('samples a monotonic remote timeline once per timestamp and detects a deliver
   )
   clock.receive(126, 4050, 5000, false)
   expect(clock.deliveryStalled(5000)).toBe(false)
+})
+
+it('reports actual arrival rates during silence and keeps unavailable transport counters unknown', () => {
+  vi.useFakeTimers({ toFake: ['performance'] })
+  const meter = new ConnectionMeter()
+  expect(meter.queued).toBeNull()
+  expect(meter.rates().snapshotHz).toBeNull()
+  const start = performance.now()
+  meter.snapshot(start + 50, undefined)
+  meter.snapshot(start + 90, undefined)
+  expect(meter.rates(start + 1000)).toEqual({
+    snapshotHz: 2,
+    intervalMs: 40,
+    downBps: null,
+    upBps: null,
+  })
+  expect(meter.rates(start + 2000).snapshotHz).toBe(0)
+  const clock = new SnapshotClock()
+  clock.receive(1, 50, 100, true)
+  expect(clock.measuredJitter).toBeNull()
+  clock.receive(2, 100, 150, false)
+  expect(clock.measuredJitter).toBe(0)
+  clock.receive(3, 150, 230, false)
+  expect(clock.measuredJitter).toBeGreaterThan(0)
+  clock.receive(4, 200, 300, true)
+  expect(clock.measuredJitter).toBeNull()
 })

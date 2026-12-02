@@ -325,11 +325,11 @@ export function arenaRoom(
       const socket = s.link?.ref
       return socket && 'bufferedAmount' in socket && typeof socket.bufferedAmount === 'number'
         ? socket.bufferedAmount
-        : 0
+        : undefined
     }
     private writable(s: Seat) {
       if (!s.link) return false
-      const queued = this.queuedBytes(s)
+      const queued = this.queuedBytes(s) ?? 0
       if (queued <= net.socketHighWaterBytes) {
         s.blockedSince = undefined
         return true
@@ -352,9 +352,10 @@ export function arenaRoom(
       frame.sentAt = now
       if (seat.held) frame.heldTicks = seat.held
       if (this.measuredTiming && now - seat.lastTiming >= 1000) {
+        const queued = this.queuedBytes(seat)
         frame.timing = {
           ...this.measuredTiming,
-          queuedBytes: this.queuedBytes(seat),
+          ...(queued === undefined ? {} : { queuedBytes: queued }),
           skipped: seat.skipped,
           ...(seat.skipped > seat.lastReportedSkipped ? { congested: true } : {}),
         }

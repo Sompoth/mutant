@@ -13,6 +13,7 @@ const output = join('.tools', 'stage10', origin.hostname)
 await mkdir(output, { recursive: true })
 const args: string[] = []
 const engineReadyMs: Record<string, number> = {}
+const liveDiagnostics: Record<string, Record<string, string>> = {}
 // Trust the single rehearsal leaf only after Node validates its hostname and the supplied test CA.
 if (origin.hostname === 'localhost') {
   const leaf = await new Promise<Buffer>((resolve, reject) => {
@@ -114,6 +115,40 @@ try {
         diagnostics.locator('div').filter({ has: page.getByText(key!, { exact: true }) }),
       ).toContainText(new RegExp('\\d+ ' + unit))
     }
+    const rows = () =>
+      diagnostics
+        .locator('dl')
+        .evaluate((dl) =>
+          Object.fromEntries(
+            [...dl.querySelectorAll('div')].map((row) => [
+              row.querySelector('dt')!.textContent!,
+              row.querySelector('dd')!.textContent!,
+            ]),
+          ),
+        )
+    const measured = [
+      'Client frames',
+      'Frame time',
+      'WebSocket RTT',
+      'Arrival jitter',
+      'Server ticks',
+      'Tick work',
+      'Snapshots',
+      'Inbound / outbound',
+      'Pending inputs',
+      'Predicted actions pending',
+      'Correction',
+      'Buffer underruns',
+      'Socket queue',
+      'Visible entities',
+    ]
+    await expect
+      .poll(async () => {
+        const sampled = await rows()
+        return measured.filter((key) => !sampled[key] || sampled[key]!.includes('—'))
+      })
+      .toEqual([])
+    liveDiagnostics[label] = await rows()
     await shot(page, label + '-diagnostics')
     await diagnostics.getByRole('button', { name: 'Close network diagnostics' }).click()
   }
@@ -190,7 +225,7 @@ try {
       inPlayShop: true,
       wrongPasswordRejected: true,
       split: true,
-      diagnosticsDesktopAndMobile: true,
+      liveDiagnostics,
       deathAndRespawn: true,
       screenshots: output,
       pageErrors: errors.length,

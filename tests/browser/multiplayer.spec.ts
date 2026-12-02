@@ -61,6 +61,21 @@ test('two guests share food, movement, division, recombination, consumption, res
       diagnostics.locator('div').filter({ has: page.getByText('WebSocket RTT', { exact: true }) }),
     ).toContainText(/\d+ ms/)
     await expect(diagnostics).toContainText('Buffer underruns')
+    const visible = diagnostics
+      .locator('div')
+      .filter({ has: page.getByText('Visible entities', { exact: true }) })
+      .locator('dd')
+    const [anchor, nearby] = [...world.players.values()].map((player) => [...player.cells][0]!)
+    nearby!.x = nearby!.previousX = anchor!.x
+    nearby!.y = nearby!.previousY = anchor!.y + 100
+    world.index.update(nearby!)
+    await expect(visible).toHaveText('2')
+    world.addFood({ x: anchor!.x - 110, y: anchor!.y + 30 })
+    world.addFood({ x: 5, y: 5 })
+    await expect(visible).toHaveText('3')
+    await expect(spectator.getByRole('complementary', { name: 'Network diagnostics' })).toHaveCount(
+      0,
+    )
     await expect(
       diagnostics
         .locator('div')

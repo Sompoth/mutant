@@ -87,7 +87,7 @@ export class ArenaReplica {
   private readonly ejections = new EjectionPrediction(this.world.arena)
   readonly clock = new SnapshotClock()
   readonly interactions = new InteractionPredictionManager()
-  correction = 0
+  correction: number | null = null
   /** Last actual draw sample. The independent playout timer can progress while the screen is paused. */
   presentedTick: number | undefined
   private lastAlpha = 1
@@ -693,7 +693,7 @@ export class ArenaReplica {
     this.replayOwner()
     this.offsets.clear()
     this.project()
-    this.correction = 0
+    this.correction = null
     for (const cell of this.displayCells()) {
       const before = previous.get(cell.id)
       if (!before) continue
@@ -702,8 +702,8 @@ export class ArenaReplica {
         dy = before.y - pose.y,
         d = Math.hypot(dx, dy)
       const raw = physics.get(cell.id)
-      if (raw)
-        this.correction = Math.max(this.correction, Math.hypot(raw.x - cell.x, raw.y - cell.y))
+      if (raw && !frame.baseline)
+        this.correction = Math.max(this.correction ?? 0, Math.hypot(raw.x - cell.x, raw.y - cell.y))
       if (d > 0.01 && d < Math.max(net.snapDistance, cell.radius * 2))
         this.offsets.set(cell.id, { x: dx, y: dy })
     }

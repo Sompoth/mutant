@@ -128,6 +128,7 @@ export class OnlineSession extends GameSession {
     this.room = room
     this.replica.resetStream()
     this.stopLoops()
+    this.frameMs = this.snapshotBytes = this.visibleEntities = null
     this.meter = new ConnectionMeter()
     this.detachMeter = this.meter.attach(room)
     let previous: ArenaSnapshot | undefined
@@ -416,7 +417,7 @@ export class OnlineSession extends GameSession {
     const now = performance.now()
     const status = this.outbox.flush(
       now,
-      () => this.meter.queued,
+      () => this.meter.queued ?? 0,
       (batch) => room.send('controls', batch),
     )
     this.congested = status !== 'ready'
@@ -456,11 +457,13 @@ export class OnlineSession extends GameSession {
       this.network.measurements = {
         ...this.meter.rates(),
         frameMs: this.frameMs,
-        jitterMs: clock.jitter,
+        jitterMs: clock.measuredJitter,
         tickHz: t?.tickHz ?? null,
         tickMs: t?.tickMs ?? null,
         frameBytes: this.snapshotBytes,
-        pending: this.replica.pending,
+        pending:
+          this.replica.pending +
+          this.reserved.filter((input) => input.seq > this.replica.acknowledged).length,
         correction: this.replica.correction,
         bufferMs: clock.delayMs,
         underruns: clock.underruns,
@@ -469,7 +472,8 @@ export class OnlineSession extends GameSession {
         deliveryStalled: clock.deliveryStalled(performance.now()),
         congested: this.congested || (t?.congested ?? false),
         serverQueued: t?.queuedBytes ?? null,
-        skipped: t?.skipped ?? 0,
+        skipped: t?.skipped ?? null,
+        visibleEntities: this.visibleEntities,
         pendingInteractions: this.replica.interactions.size,
         confirmMs: this.replica.interactions.stats.confirmMs,
         rejectedPredictions: this.replica.interactions.stats.rejected,
@@ -529,7 +533,7 @@ export class OnlineSession extends GameSession {
     return this.replica.position(e, alpha)
   }
   private sendOptional(type: string, data: unknown) {
-    if (this.network?.state === 'live' && this.meter.queued <= net.socketHighWaterBytes)
+    if (this.network?.state === 'live' && (this.meter.queued ?? 0) <= net.socketHighWaterBytes)
       this.room?.send(type, data)
   }
   override setBotDiagnostics(open: boolean) {

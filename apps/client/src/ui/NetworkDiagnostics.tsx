@@ -22,6 +22,7 @@ export function NetworkDiagnostics({
     return () => window.removeEventListener('keydown', key)
   }, [])
   const m = connection.state === 'live' ? connection.measurements : undefined
+  const ping = connection.state === 'live' ? connection.ping : null
   return (
     <>
       <button
@@ -33,7 +34,7 @@ export function NetworkDiagnostics({
         title="Network diagnostics (F3)"
         onClick={() => setOpen(!open)}
       >
-        Ping {number(connection.ping, 'ms')}
+        Ping {number(ping, 'ms')}
       </button>
       {open && (
         <aside className="network-diagnostics hud-panel" aria-label="Network diagnostics">
@@ -47,7 +48,8 @@ export function NetworkDiagnostics({
             {[
               ['Client frames', number(fps || null, 'FPS')],
               ['Frame time', number(m?.frameMs, 'ms', 1)],
-              ['WebSocket RTT', number(connection.ping, 'ms')],
+              ['Visible entities', m?.visibleEntities ?? '—'],
+              ['WebSocket RTT', number(ping, 'ms')],
               ['Arrival jitter', number(m?.jitterMs, 'ms', 1)],
               ['Server ticks', number(m?.tickHz, 'Hz', 1)],
               ['Tick work', number(m?.tickMs, 'ms', 2)],
@@ -68,7 +70,7 @@ export function NetworkDiagnostics({
                 'Predictions confirmed / rejected',
                 m ? m.confirmedPredictions + ' / ' + m.rejectedPredictions : '—',
               ],
-              ['Interpolation buffer', number(m?.bufferMs, 'ms')],
+              ['Interpolation target', number(m?.bufferMs, 'ms')],
               ['Buffer underruns', m?.underruns ?? '—'],
               ['Unsent inputs', m?.unsent ?? '—'],
               [

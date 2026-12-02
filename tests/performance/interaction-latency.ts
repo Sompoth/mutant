@@ -10,6 +10,13 @@ import assert from 'node:assert/strict'
 import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
 import { mkdir, writeFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
+import type { Duplex } from 'node:stream'
+import {
+  installLifecycleProbe,
+  recordMass,
+  verifyLifecycle,
+  type MassHistory,
+} from './final-lifecycle.js'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, expect, type Page } from '@playwright/test'
 import { Arena, radiusForMass, type Cell, type Entity, type Player } from '@mutant-io/simulation'
@@ -223,6 +230,7 @@ function growthFrame(frames: Frame[], start: number, mass: number) {
 
 const kernel = process.argv.includes('--netem')
 const baseline = process.argv.includes('--baseline')
+const final = process.argv.includes('--final')
 const matrix = process.argv
   .slice(2)
   .filter((arg) => !arg.startsWith('--'))
@@ -241,8 +249,11 @@ const browser = await chromium.launch({
 })
 const rows: Record<string, unknown>[] = []
 try {
-  for (const rtt of matrix.length ? matrix : [20, 50, 100, 150, 200, 250, 350, 500]) {
+  const defaults = final ? [20, 50, 100, 200, 350, 500] : [20, 50, 100, 150, 200, 250, 350, 500]
+  for (const rtt of matrix.length ? matrix : defaults) {
     const world = new Arena(92, 0, 'off')
+    const history: MassHistory = new Map()
+    let maxLedgerError = 0
     const shotCount = new Map<number, number>()
     const game = createGameServer({
       handleSignals: false,
@@ -250,12 +261,28 @@ try {
         createWorld: () => world,
         populationTarget: 0,
         protectionSeconds: 0,
+        ...(final ? { onSnapshotBatch: () => recordMass(world, history) } : {}),
         onTick: (_ms, arena) => {
+          if (final) {
+            const f = arena.massFlow
+            const expected =
+              f.spawned +
+              f.adjusted -
+              f.departed -
+              f.decayed -
+              f.expired -
+              f.abilitySpent -
+              f.toolSpent
+            const actual = [...arena.entities.values()].reduce((sum, e) => sum + e.mass, 0)
+            maxLedgerError = Math.max(maxLedgerError, Math.abs(actual - expected))
+          }
           for (const e of arena.events)
             if (e.kind === 'eject') shotCount.set(e.owner, 1 + (shotCount.get(e.owner) ?? 0))
         },
       },
     })
+    const upgraded: Duplex[] = []
+    game.httpServer.on('upgrade', (_req, s) => upgraded.push(s))
     const connections = new Set<Socket>()
     game.httpServer.on('connection', (socket) => {
       connections.add(socket)
@@ -280,6 +307,7 @@ try {
       for (const [i, page] of [a, b].entries()) {
         await page.goto(origin)
         await installProbe(page)
+        if (final) await installLifecycleProbe(page)
         await page.getByLabel('Guest name').fill('Probe ' + i)
         await page.getByRole('button', { name: 'Quick Play' }).click()
         await expect(page.getByLabel('Owned cells')).toHaveText('1', { timeout: 20000 })
@@ -398,6 +426,7 @@ try {
           'fracture camera left the group by ' + fractureCameraError,
         )
       await watch(null)
+      const mergeMark = final ? await a.evaluate(() => performance.now()) : 0
       for (const c of owner.cells) {
         c.mergeAt = 0
         place(c, 5000, 5000)
@@ -664,9 +693,41 @@ try {
         'split child absorbed the rival',
       )
       assert.equal(owner.opponentsDefeated, 1)
+      const lifecycle = final
+        ? await verifyLifecycle({
+            a,
+            b,
+            world,
+            owner,
+            other,
+            victim: victim.id,
+            rtt,
+            place,
+            history,
+            mergeMark,
+            disconnect: () => {
+              assert.equal(upgraded.length, 2)
+              upgraded[1]!.destroy()
+            },
+            foodId: food.id,
+            pelletId: pellet.id,
+            foodTouch,
+            pelletTouch,
+            foodGrowth,
+            pelletGrowth,
+            hazardTouch,
+            hazardShown,
+            ejectPress,
+            ejectShown,
+            abilityPress,
+            abilityShown,
+          })
+        : undefined
+      if (final) assert(maxLedgerError < 1e-6, 'mass ledger error ' + maxLedgerError)
       assert.deepEqual(errors, [])
       const row = {
         build: label,
+        ...(lifecycle ? { lifecycle, maxLedgerError } : {}),
         targetRtt: rtt,
         renderer: await a.locator('canvas').evaluate((canvas) => {
           if (!(canvas instanceof HTMLCanvasElement)) throw Error('Missing arena canvas')

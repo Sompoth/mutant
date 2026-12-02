@@ -11,10 +11,10 @@ import {
   type Player,
 } from '@mutant-io/simulation'
 interface DiagnosticsSample {
-  correction: number
+  correction: number | null
   bufferMs: number
   underruns: number
-  queuedBytes: number
+  queuedBytes: number | null
   serverQueued: number | null
   jitterMs: number | null
 }
@@ -67,6 +67,10 @@ declare global {
   }
 }
 const round = (n: number) => +n.toFixed(2)
+function measured(values: (number | null)[], statistic: (n: number[]) => number) {
+  const samples = values.filter((x): x is number => x !== null)
+  return samples.length ? statistic(samples) : null
+}
 function p95(v: number[]) {
   return round([...v].sort((a, b) => a - b)[Math.max(0, Math.ceil(v.length * 0.95) - 1)] ?? 0)
 }
@@ -481,12 +485,24 @@ try {
         ),
         ...(metrics.length
           ? {
-              correctionP95: p95(metrics.map((m) => m.correction)),
+              correctionP95: measured(
+                metrics.map((m) => m.correction),
+                p95,
+              ),
               bufferP95: p95(metrics.map((m) => m.bufferMs)),
-              jitterP95: p95(metrics.map((m) => m.jitterMs ?? 0)),
+              jitterP95: measured(
+                metrics.map((m) => m.jitterMs),
+                p95,
+              ),
               underruns: metrics.at(-1)!.underruns - metrics[0]!.underruns,
-              maxClientQueue: Math.max(...metrics.map((m) => m.queuedBytes)),
-              maxServerQueue: Math.max(...metrics.map((m) => m.serverQueued ?? 0)),
+              maxClientQueue: measured(
+                metrics.map((m) => m.queuedBytes),
+                (a) => Math.max(...a),
+              ),
+              maxServerQueue: measured(
+                metrics.map((m) => m.serverQueued),
+                (a) => Math.max(...a),
+              ),
             }
           : {}),
         ...wire,

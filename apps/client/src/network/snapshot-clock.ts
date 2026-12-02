@@ -5,6 +5,7 @@ const stepMs = 1000 / simulationConfig.ticksPerSecond
 export class SnapshotClock {
   delayMs: number = net.interpolationMs
   jitter = 0
+  measuredJitter: number | null = null
   interval: number = 1000 / net.snapshotHz
   underruns = 0
   displayTick = 0
@@ -21,6 +22,7 @@ export class SnapshotClock {
       this.interval = 1000 / net.snapshotHz
       this.delayMs = net.interpolationMs
       this.jitter = 0
+      this.measuredJitter = null
       this.underruns = 0
       this.starved = false
       this.displayTick = tick - this.delayMs / stepMs
@@ -32,6 +34,7 @@ export class SnapshotClock {
       if (sentGap > 0 && gap >= 0) {
         const deviation = Math.abs(gap - sentGap)
         this.jitter += (deviation - this.jitter) * 0.125
+        this.measuredJitter = this.jitter
         this.interval += (Math.min(250, sentGap) - this.interval) * 0.1
         const target = Math.max(
           net.interpolationMinMs,

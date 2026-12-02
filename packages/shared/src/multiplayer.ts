@@ -62,7 +62,7 @@ export interface ArenaSnapshot {
   timing?: {
     tickHz: number
     tickMs: number
-    queuedBytes: number
+    queuedBytes?: number
     skipped: number
     congested?: boolean
   }
