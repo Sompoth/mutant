@@ -335,7 +335,8 @@ export class WorldEvents {
         }
       if (hp !== s.progress) this.state = { ...s, progress: hp }
       if (!hp) {
-        for (const p of this.participation.values()) p.qualified = (p.points ?? 0) >= boss.minHits
+        for (const [id, p] of this.participation)
+          p.qualified = !!arena.players.get(id)?.cells.size && (p.points ?? 0) >= boss.minHits
         this.finish(arena, false)
         return
       }

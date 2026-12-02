@@ -282,6 +282,30 @@ it('defeats the boss only with real spent pellets and credits contributors', () 
   expect(a.massFlow.expired).toBeGreaterThanOrEqual(config['world-boss'].health * rules.ejectMass)
   ledger(a)
 })
+it('requires a contributor to survive through the boss defeat', () => {
+  const arena = new Arena(21, 0)
+  arena.worldEvents.trigger(arena, 'world-boss', center)
+  phase(arena)
+  const position = { x: center.x - 165, y: center.y }
+  const early = arena.addPlayer(position, 180)
+  const shoot = { ...idleInput, eject: true, ejectTarget: center }
+  const deadline = arena.tick + ticksFor(35)
+  while (
+    (arena.worldEvents.report(early.id)?.points ?? 0) < config['world-boss'].minHits &&
+    arena.tick < deadline
+  )
+    arena.step(new Map([[early.id, shoot]]))
+  expect(arena.worldEvents.report(early.id)?.points).toBe(config['world-boss'].minHits)
+  const survivor = arena.addPlayer(position, 450)
+  arena.step()
+  expect(early.cells.size).toBe(0)
+  while (arena.worldEvents.state.phase !== 'completed' && arena.tick < deadline)
+    arena.step(new Map([[survivor.id, shoot]]))
+  expect(arena.worldEvents.state.progress).toBe(0)
+  expect(arena.worldEvents.report(early.id)?.qualified).toBe(false)
+  expect(arena.worldEvents.report(survivor.id)?.qualified).toBe(true)
+  ledger(arena)
+})
 it('transits a living group once, denies occupied exits and preserves mass and index', () => {
   const a = new Arena(21, 0)
   a.worldEvents.trigger(a, 'portals', center)
