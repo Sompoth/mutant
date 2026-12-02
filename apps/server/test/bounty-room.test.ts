@@ -59,6 +59,7 @@ it('publishes a coarse bounty to three guests and settles a real final defeat on
     c.y = t.y
     arena.index.update(c)
     await vi.waitFor(() => expect(target.cells.size).toBe(0))
+    await vi.waitFor(() => expect(peers[1]!.notices).toContain('Bounty target defeated'))
     await peers[1]!.leave()
     await vi.waitFor(async () =>
       expect((await db.repo.profile(accounts[1]!)).coins).toBeGreaterThanOrEqual(

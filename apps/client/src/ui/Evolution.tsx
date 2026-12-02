@@ -25,6 +25,7 @@ export function EvolutionChoice({
   close: () => void
 }) {
   const [mutations, setMutations] = useState(!!(state.species && mutationParents[state.species]))
+  const choices = speciesChoices.filter((id) => !!mutationParents[id] === mutations)
   const panel = useRef<HTMLElement>(null)
   useEffect(() => {
     function outside(event: PointerEvent) {
@@ -63,70 +64,75 @@ export function EvolutionChoice({
         </button>
       </header>
       <div className={'evolution-options' + (mutations ? ' branches' : '')}>
-        {speciesChoices
-          .filter((id) => !!mutationParents[id] === mutations)
-          .map((id) => {
-            const species = speciesRules[id]
-            return (
-              <div className="pack-choice" key={id}>
-                <button
-                  className={'species-card ' + id}
-                  aria-label={
-                    (state.charges[id] === undefined ? 'Buy ' : 'Equip ') + species.ability.name
-                  }
-                  title={counterplay[species.ability.effect]}
-                  aria-describedby={'trait-' + id + ' power-' + id + ' tier-' + id}
-                  disabled={
-                    !!state.purchaseFailures[id] || state.species === id || state.abilityActive > 0
-                  }
-                  onClick={() => choose(id)}
-                >
-                  <span className="species-art" aria-hidden="true" />
-                  {mutations && (
-                    <small className="mutation-lineage">
-                      {mutationParents[id]!.map((p) => speciesRules[p].name).join(' / ')} →{' '}
-                      {species.name}
-                    </small>
-                  )}
-                  <strong>{species.ability.name}</strong>
-                  <span className="trait" id={'trait-' + id}>
-                    {species.description}
-                  </span>
-                  <span className="choice-ability" id={'power-' + id}>
-                    {state.charges[id] === undefined
-                      ? species.ability.cost + ' mass · ' + usesLabel(species.ability.charges)
-                      : usesLabel(state.charges[id]) + ' left'}{' '}
-                    · {species.ability.duration}s
-                  </span>
-                  <small className="unlock-tier" id={'tier-' + id}>
-                    {state.species === id
-                      ? 'Equipped'
-                      : (state.purchaseFailures[id] ??
-                        (state.charges[id] === undefined ? 'Buy pack' : 'Equip'))}
+        {choices.map((id) => {
+          const species = speciesRules[id]
+          return (
+            <div className="pack-choice" key={id}>
+              <button
+                className={'species-card ' + id}
+                aria-label={
+                  (state.charges[id] === undefined ? 'Buy ' : 'Equip ') + species.ability.name
+                }
+                title={counterplay[species.ability.effect]}
+                aria-describedby={'trait-' + id + ' power-' + id + ' tier-' + id}
+                disabled={
+                  !!state.purchaseFailures[id] || state.species === id || state.abilityActive > 0
+                }
+                onClick={() => choose(id)}
+              >
+                <span className="species-art" aria-hidden="true" />
+                {mutations && (
+                  <small className="mutation-lineage">
+                    {mutationParents[id]!.map((p) => speciesRules[p].name).join(' / ')} →{' '}
+                    {species.name}
                   </small>
-                </button>
-                {(state.charges[id] !== undefined || state.abilityActive > 0) && (
-                  <button
-                    type="button"
-                    className="pack-refill"
-                    aria-label={
-                      (state.charges[id] === undefined ? 'Stock ' : 'Refill ') +
-                      species.ability.name
-                    }
-                    disabled={!!state.refillFailures[id]}
-                    title={state.refillFailures[id]}
-                    onClick={() => refill(id)}
-                  >
-                    +{usesLabel(species.ability.charges)} · {species.ability.cost} mass
-                  </button>
                 )}
-              </div>
-            )
-          })}
+                <strong>{species.ability.name}</strong>
+                <span className="trait" id={'trait-' + id}>
+                  {species.description}
+                </span>
+                <span className="choice-ability" id={'power-' + id}>
+                  {state.charges[id] === undefined
+                    ? species.ability.cost + ' mass · ' + usesLabel(species.ability.charges)
+                    : usesLabel(state.charges[id]) + ' left'}{' '}
+                  · {species.ability.duration}s
+                </span>
+                <small className="unlock-tier" id={'tier-' + id}>
+                  {state.species === id
+                    ? 'Equipped'
+                    : (state.purchaseFailures[id] ??
+                      (state.charges[id] === undefined ? 'Buy pack' : 'Equip'))}
+                </small>
+              </button>
+              {(state.charges[id] !== undefined || state.abilityActive > 0) && (
+                <button
+                  type="button"
+                  className="pack-refill"
+                  aria-label={
+                    (state.charges[id] === undefined ? 'Stock ' : 'Refill ') + species.ability.name
+                  }
+                  disabled={!!state.refillFailures[id]}
+                  title={state.refillFailures[id]}
+                  onClick={() => refill(id)}
+                >
+                  +{usesLabel(species.ability.charges)} · {species.ability.cost} mass
+                </button>
+              )}
+            </div>
+          )
+        })}
       </div>
       <details className="mutation-reference">
-        <summary>Counterplay</summary>
+        <summary>{mutations ? 'Traits and counterplay' : 'Counterplay'}</summary>
         <ul>
+          {mutations &&
+            choices.map((id) => (
+              <li key={id}>
+                <strong>{speciesRules[id].name}</strong>
+                {' · '}
+                {speciesRules[id].description} {speciesRules[id].ability.cooldown}s cooldown.
+              </li>
+            ))}
           {(['dash', 'shield', 'spikes', 'phase'] as const).map((effect) => (
             <li key={effect}>{counterplay[effect]}</li>
           ))}

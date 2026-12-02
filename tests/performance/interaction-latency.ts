@@ -13,7 +13,7 @@ import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
   installLifecycleProbe,
-  recordMass,
+  traceSentMass,
   verifyLifecycle,
   type MassHistory,
 } from './final-lifecycle.js'
@@ -262,6 +262,7 @@ try {
   for (const rtt of matrix.length ? matrix : defaults) {
     const world = new Arena(92, 0, field ? 'standard' : 'off')
     const history: MassHistory = new Map()
+    const stopTracingMass = final ? traceSentMass(world, history) : undefined
     let maxLedgerError = 0
     const shotCount = new Map<number, number>()
     const game = createGameServer({
@@ -270,7 +271,6 @@ try {
         createWorld: () => world,
         populationTarget: 0,
         protectionSeconds: 0,
-        ...(final ? { onSnapshotBatch: () => recordMass(world, history) } : {}),
         onTick: (_ms, arena) => {
           if (final) {
             const f = arena.massFlow
@@ -393,7 +393,10 @@ try {
         }
         await settle()
         const end = await probe()
-        assert.equal(end.events.filter((e) => e.kind === 'transit').length, 1)
+        const gateCues = end.events.filter((e) => e.kind === 'transit').length
+        const castFrames = shownFrames(cast.frames, press, shown)
+        assert.equal(gateCues, 1)
+        assert(castFrames <= 2, 'specialist feedback exceeded two rendered frames')
         assert(Math.hypot(lead().x - exit.x, lead().y - exit.y) < 650, 'host exit')
         assert.deepEqual(errors, [])
         const last = end.frames.at(-1)!
@@ -403,8 +406,8 @@ try {
           abilityForm: owner.species,
           abilityShownMs: round(shown - press),
           abilityHostMs: round(host - press),
-          shownFrames: shownFrames(cast.frames, press, shown),
-          gateCues: 1,
+          shownFrames: castFrames,
+          gateCues,
           hostTrips: world.worldEvents.report(owner.id)?.points,
           measuredRtt: last.ping,
           jitter: last.jitter,
@@ -865,6 +868,7 @@ try {
       await link.close()
       for (const socket of connections) socket.destroy()
       await game.multiplayer.gracefullyShutdown(false)
+      stopTracingMass?.()
     }
   }
 } finally {

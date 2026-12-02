@@ -3,6 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { expect, type Page } from '@playwright/test'
 import type { ArenaSnapshot, InputFrame } from '@mutant-io/shared'
 import type { Cell, Arena, Player } from '@mutant-io/simulation'
+import { InterestView } from '../../apps/server/src/room-snapshot.js'
 interface ArenaReplica {
   authoritative: Map<number, Cell>
   interactions: { size: number }
@@ -21,10 +22,12 @@ interface ObservedSession {
 }
 
 interface Receipt {
+  sentAt: number
   t: number
   tick: number
   id: number
   ids: number[]
+  masses: number[]
   mass: number
   x: number
   vx: number
@@ -83,10 +86,12 @@ export async function installLifecycleProbe(page: Page) {
       const cells = [...this.authoritative.values()]
       log.duplicateRows += frame.bodies.length - new Set(frame.bodies.map((b) => b.id)).size
       log.receipts.push({
+        sentAt: frame.sentAt!,
         t: performance.now(),
         tick: frame.tick,
         id: frame.self.id,
         ids: cells.map((c) => c.id),
+        masses: cells.map((c) => c.mass),
         mass: cells.reduce((v, c) => v + c.mass, 0),
         x: cells[0]?.x ?? 0,
         vx: cells[0]?.vx ?? 0,
@@ -162,17 +167,37 @@ const result = (start: number, drawn: number, authority: number) => ({
   authorityMs: round(authority - start),
 })
 const getLog = (p: Page) => p.evaluate(() => window.finalTrace)
-export type MassHistory = Map<number, Map<number, number>>
-export function recordMass(world: Arena, history: MassHistory) {
-  history.set(
-    world.tick,
-    new Map(
-      [...world.players.values()].map((p) => [
-        p.id,
-        [...p.cells].reduce((sum, c) => sum + c.mass, 0),
-      ]),
-    ),
-  )
+type HostMass = { tick: number; mass: number; cells: Map<number, number> }
+export type MassHistory = Map<number, Map<number, HostMass>>
+/** Sample the live owner at frame construction, including ready/reconnect baselines.
+ * The room assigns sentAt synchronously before encoding. A batch deadline can skip a seat,
+ * and fixtures may reposition or resize cells between deadlines within one simulation tick.
+ */
+export function traceSentMass(world: Arena, history: MassHistory) {
+  const original = InterestView.prototype.frame
+  InterestView.prototype.frame = function (arena, player, ack) {
+    const frame = original.call(this, arena, player, ack)
+    if (arena === world) {
+      const cells = new Map<number, number>()
+      let mass = 0
+      for (const cell of player.cells) {
+        cells.set(cell.id, cell.mass)
+        mass += cell.mass
+      }
+      const sample = { tick: arena.tick, mass, cells }
+      queueMicrotask(() => {
+        assert(frame.sentAt !== undefined, 'host frame lacks its transmission timestamp')
+        let sent = history.get(player.id)
+        if (!sent) history.set(player.id, (sent = new Map()))
+        sent.set(frame.sentAt, sample)
+        if (sent.size > 8000) sent.delete(sent.keys().next().value!)
+      })
+    }
+    return frame
+  }
+  return () => {
+    InterestView.prototype.frame = original
+  }
 }
 export async function verifyLifecycle(options: {
   a: Page
@@ -328,17 +353,40 @@ export async function verifyLifecycle(options: {
     assert.equal(log.duplicateRows + log.duplicateDrawIds, 0)
     assert(host.t > steering && host.food === before[i]! + wins[i]!)
     let pairs = 0,
-      maxMassError = 0
+      maxMassError = 0,
+      maxCellMassError = 0
     for (const f of log.receipts) {
-      const m = options.history.get(f.tick)?.get(f.id)
-      if (m === undefined) continue
+      const sent = options.history.get(f.id)?.get(f.sentAt)
+      assert(
+        sent && sent.tick === f.tick,
+        'missing exact host transmission at tick ' + f.tick + ' for owner ' + f.id,
+      )
       pairs++
-      maxMassError = Math.max(maxMassError, Math.abs(f.mass - m))
+      assert.equal(f.ids.length, sent.cells.size, 'owned cell count at tick ' + f.tick)
+      for (const [index, id] of f.ids.entries()) {
+        const expected = sent.cells.get(id)
+        assert(expected !== undefined, 'missing authoritative cell ' + id + ' at tick ' + f.tick)
+        const delta = Math.abs(f.masses[index]! - expected)
+        assert(delta < 0.002, 'cell ' + id + ' mass error ' + delta + ' at tick ' + f.tick)
+        maxCellMassError = Math.max(maxCellMassError, delta)
+      }
+      const error = Math.abs(f.mass - sent.mass)
+      assert(
+        error < 0.002,
+        'mass mismatch at tick ' +
+          f.tick +
+          ', owner ' +
+          f.id +
+          ', host ' +
+          sent.mass +
+          ', received ' +
+          f.mass +
+          ', cell IDs ' +
+          f.ids.join(','),
+      )
+      maxMassError = Math.max(maxMassError, error)
     }
-    assert(
-      pairs > 100 && maxMassError < 0.002,
-      'host tick mass mismatch ' + maxMassError + ' across ' + pairs + ' snapshots',
-    )
+    assert(pairs > 100, 'too few matched authoritative snapshots: ' + pairs)
     return {
       movement: result(steering, first.t, hostMove.t),
       brake: result(release, brakeDraw.t, brakeHost.t),
@@ -347,6 +395,7 @@ export async function verifyLifecycle(options: {
       won: wins[i],
       pairs,
       maxMassError,
+      maxCellMassError,
       idleMassError,
       idlePositionError,
       duplicateRows: log.duplicateRows,

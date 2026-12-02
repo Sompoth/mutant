@@ -505,7 +505,7 @@ export function arenaRoom(
               ? 'Revenge recorded'
               : role === 'bounty-survive'
                 ? 'Bounty survived'
-                : 'Bounty claimed',
+                : 'Bounty target defeated',
           )
       })
       s.progress = 'tracking'
