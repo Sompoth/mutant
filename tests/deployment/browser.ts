@@ -3,13 +3,14 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
-import { chromium, expect as playwrightExpect, type Page } from '@playwright/test'
+import { chromium, devices, expect as playwrightExpect, webkit, type Page } from '@playwright/test'
 import { arenaConfig, sandboxConfig } from '@mutant-io/game-config'
 
 const origin = new URL(process.env.PLAYTEST_BASE_URL || 'https://localhost:18443')
 assert.equal(origin.protocol, 'https:')
 const expect = playwrightExpect.configure({ timeout: 20000 })
-const output = join('.tools', 'stage10', origin.hostname)
+const webKitTouch = process.argv.includes('--webkit-touch')
+const output = join('.tools', 'stage10', origin.hostname, ...(webKitTouch ? ['webkit-touch'] : []))
 await mkdir(output, { recursive: true })
 const args: string[] = []
 const engineReadyMs: Record<string, number> = {}
@@ -34,18 +35,37 @@ if (origin.hostname === 'localhost') {
 }
 const browser = await chromium.launch({ args })
 const desktop = await browser.newContext({ viewport: { width: 1366, height: 768 } })
-const mobile = await browser.newContext({
+const touchBrowser = webKitTouch ? await webkit.launch() : browser
+const mobile = await touchBrowser.newContext({
+  ...(webKitTouch ? devices['iPhone 13'] : {}),
   viewport: { width: 390, height: 844 },
   isMobile: true,
   hasTouch: true,
   deviceScaleFactor: 2,
 })
+const webKitFallbacks: string[] = []
+if (webKitTouch)
+  await mobile.addInitScript(() => {
+    const events: string[] = []
+    Object.defineProperty(window, 'fieldRuntimeErrors', { value: events })
+    window.addEventListener('error', (e) => events.push(e.message))
+    window.addEventListener('unhandledrejection', (e) => events.push(String(e.reason)))
+  })
 const a = await desktop.newPage(),
   b = await mobile.newPage()
 const errors: string[] = [],
   sockets: string[] = []
 for (const page of [a, b]) {
-  page.on('pageerror', (err) => errors.push(err.name + ': ' + err.message))
+  page.on('pageerror', (err) => {
+    // WebKit also reports this caught exception from the SDK's Node-headers feature detection.
+    if (
+      webKitTouch &&
+      page === b &&
+      err.message === "Wrong protocol for WebSocket '[object Object]'"
+    )
+      webKitFallbacks.push(err.message)
+    else errors.push(err.name + ': ' + err.message)
+  })
   page.on('websocket', (ws) => sockets.push(new URL(ws.url()).protocol))
 }
 async function shot(page: Page, name: string) {
@@ -178,6 +198,61 @@ try {
   await a.getByRole('button', { name: 'Split cell' }).click()
   await expect(a.getByLabel('Owned cells')).toHaveText('2')
   await expect(observer).toHaveText(/2 cells/)
+  await b.getByRole('button', { name: 'Split cell' }).tap()
+  await expect(b.getByLabel('Owned cells')).toHaveText('2')
+  await expect(a.locator('svg circle[aria-label="Release guest"]')).toHaveText(/2 cells/)
+  const touchSamples = webKitTouch
+    ? await b.locator('canvas').evaluate(async (canvas) => {
+        if (!(canvas instanceof HTMLCanvasElement)) throw Error('Missing mobile arena canvas')
+        const samples: number[] = []
+        const controller = new AbortController()
+        const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
+        const ext = gl?.getExtension('WEBGL_debug_renderer_info')
+        const renderer = ext
+          ? String(gl!.getParameter(ext.UNMASKED_RENDERER_WEBGL))
+          : gl
+            ? 'WebGL (masked)'
+            : 'Canvas'
+        const stalls: number[] = []
+        const monitor = PerformanceObserver.supportedEntryTypes.includes('longtask')
+          ? new PerformanceObserver((list) =>
+              stalls.push(...list.getEntries().map((e) => e.duration)),
+            )
+          : undefined
+        monitor?.observe({ type: 'longtask' })
+        canvas.addEventListener('arena-profile', () => samples.push(performance.now()), {
+          signal: controller.signal,
+        })
+        canvas.setAttribute('data-profile', '')
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 6000))
+        } finally {
+          monitor?.disconnect()
+          canvas.removeAttribute('data-profile')
+          controller.abort()
+        }
+        if (samples.length < 10) throw Error('Too few measured mobile frames')
+        return { renderer, samples, longTasks: monitor ? stalls.length : null }
+      })
+    : undefined
+  function summarizeTouch(sample: NonNullable<typeof touchSamples>) {
+    const { samples, renderer, longTasks } = sample
+    const gaps = samples
+        .slice(1)
+        .map((v, i) => v - samples[i]!)
+        .sort((a, b) => a - b),
+      slow = gaps.slice(-Math.ceil(gaps.length * 0.01))
+    const round = (n: number) => +n.toFixed(2)
+    return {
+      renderer,
+      longTasks,
+      frames: samples.length,
+      averageFps: round((1000 * gaps.length) / (samples.at(-1)! - samples[0]!)),
+      low1Fps: round((1000 * slow.length) / slow.reduce((a, b) => a + b, 0)),
+      p95Ms: round(gaps[Math.ceil(0.95 * gaps.length) - 1]!),
+    }
+  }
+  const touchRendering = touchSamples ? summarizeTouch(touchSamples) : undefined
   for (const page of [a, b]) await page.getByRole('button', { name: 'Leave arena' }).click()
   for (const [page, label] of [
     [a, 'desktop'],
@@ -211,11 +286,16 @@ try {
     await expect(page.getByLabel('Owned cells')).toHaveText('1')
   }
   assert.ok(sockets.length >= 2 && sockets.every((s) => s === 'wss:'))
-  assert.deepEqual(errors, [])
+  const windowErrors = webKitTouch
+    ? await b.evaluate(() => Reflect.get(window, 'fieldRuntimeErrors') as string[])
+    : []
   console.info(
     JSON.stringify({
       origin: origin.origin,
       chromium: browser.version(),
+      touchEngine: { name: touchBrowser.browserType().name(), version: touchBrowser.version() },
+      touchSplitObserved: true,
+      ...(touchRendering ? { touchRendering } : {}),
       engineReadyMs,
       independentBrowserContexts: 2,
       secureSockets: sockets.length,
@@ -229,8 +309,11 @@ try {
       deathAndRespawn: true,
       screenshots: output,
       pageErrors: errors.length,
+      ...(webKitTouch ? { caughtSdkFallbackReports: webKitFallbacks.length, windowErrors } : {}),
     }),
   )
+  assert.deepEqual(errors, [])
+  assert.deepEqual(windowErrors, [])
 } catch (error) {
   for (const [label, page] of [
     ['desktop', a],
@@ -244,5 +327,6 @@ try {
   }
   throw error
 } finally {
+  if (touchBrowser !== browser) await touchBrowser.close()
   await browser.close()
 }
