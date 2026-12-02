@@ -1,15 +1,16 @@
-import { arenaConfig } from '@mutant-io/game-config'
+import { arenaConfig, speciesRules } from '@mutant-io/game-config'
 import {
   activeAbility,
   dashHeading,
   isHidden,
   toolInView,
+  ticksFor,
   type Entity,
 } from '@mutant-io/simulation'
 import { Container, Graphics, Sprite } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
-import { Organism, type Morphology } from './specimens'
+import { Organism, drawMutationMarks, type Morphology } from './specimens'
 import { makeLabelArt, SpecimenLabel } from './specimen-label'
 import { glyphFor } from './cosmetic-marks'
 import { drawCosmetics } from './cosmetic-layer'
@@ -169,6 +170,7 @@ export async function mountArena(
       fracture: 0.13,
       eject: 0.06,
       spawn: 0.08,
+      transit: 0.1,
       death: 0,
     }
     views.get(event.cellId)?.body.kick(kick[event.kind])
@@ -218,7 +220,16 @@ export async function mountArena(
         right >= arenaConfig.size - edgeX ||
         bottom >= arenaConfig.size - edgeY,
     )
-    eventField.update(arena.worldEvents.state, seconds, settings.reduced, left, top, right, bottom)
+    eventField.update(
+      arena.worldEvents.state,
+      seconds,
+      settings.reduced,
+      left,
+      top,
+      right,
+      bottom,
+      arena.tick,
+    )
     overlay.clear()
     if (session.showBuckets) {
       const step = arenaConfig.bucketSize
@@ -285,7 +296,7 @@ export async function mountArena(
         const kind =
           e.kind === 'hazard'
             ? 'phage'
-            : player?.species && player.abilityUntil > abilityTick
+            : player?.species
               ? player.species
               : own
                 ? 'protoform'
@@ -307,6 +318,7 @@ export async function mountArena(
         // Keep the visible centres of split children and opponents on their collision poses.
         // Their membranes, trails and event particles carry the split animation.
         view.body.node.position.set(px, py)
+        drawMutationMarks(overlay, kind, px, py, e.radius, zoom)
         const effect = activeAbility(player, abilityTick)?.effect
         const revealed = effect === 'phase' && (player?.revealedUntil ?? 0) > arena.tick
         view.body.node.alpha = effect === 'phase' && !revealed ? 0.32 : 1
@@ -348,6 +360,15 @@ export async function mountArena(
             .stroke({ color: 0x72bfff, width: 1 / zoom, alpha: 0.78 })
         } else if (effect === 'dash' && player && e.kind === 'cell') {
           const { x: dx, y: dy } = dashHeading(e, player, abilityTick)
+          const winding =
+            player.species &&
+            abilityTick <
+              player.abilityStartedAt + ticksFor(speciesRules[player.species].ability.windup)
+          if (winding)
+            overlay
+              .moveTo(px + dx * e.radius, py + dy * e.radius)
+              .lineTo(px + dx * (e.radius + 65 / zoom), py + dy * (e.radius + 65 / zoom))
+              .stroke({ color: 0xffcb86, width: 2 / zoom, alpha: 0.85 })
           const tip = e.radius + 17 / zoom,
             base = e.radius - 2 / zoom,
             wing = 12 / zoom

@@ -7,7 +7,7 @@
  *   pnpm profile:interactions [rtt ...] [--netem] [--baseline]
  */
 import assert from 'node:assert/strict'
-import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
+import { arenaConfig, simulationConfig, speciesRules } from '@mutant-io/game-config'
 import { mkdir, writeFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
@@ -43,6 +43,8 @@ interface Frame {
   rawPush?: number
   abilityActive: boolean
   confirmed: number | null
+  ping?: number | null
+  jitter?: number | null
   watchTouch: boolean | null
   watchHidden: boolean | null
 }
@@ -70,7 +72,11 @@ interface Probe {
 interface BrowserSession {
   frame(ms: number, w: number, h: number): void
   dispatch(e: { kind: string; owner: number; cellId: number; inputSeq?: number }): void
-  network: { state: string } | null
+  network: {
+    state: string
+    ping?: number | null
+    measurements?: { jitterMs?: number | null }
+  } | null
   world: { arena: Arena; player: Player }
   clock: { alpha: number }
   camera: { x: number; y: number }
@@ -208,6 +214,8 @@ async function installProbe(tab: Page) {
           : 0,
         abilityActive: player.abilityUntil > arena.tick,
         confirmed: this.replica?.interactions?.stats.confirmed ?? null,
+        ping: this.network.ping ?? null,
+        jitter: this.network.measurements?.jitterMs ?? null,
         watchTouch,
         watchHidden,
       })
@@ -231,6 +239,7 @@ function growthFrame(frames: Frame[], start: number, mass: number) {
 const kernel = process.argv.includes('--netem')
 const baseline = process.argv.includes('--baseline')
 const final = process.argv.includes('--final')
+const field = process.argv.includes('--field')
 const matrix = process.argv
   .slice(2)
   .filter((arg) => !arg.startsWith('--'))
@@ -239,7 +248,7 @@ assert(
   matrix.every((ms) => Number.isFinite(ms) && ms >= 0 && ms <= 1500),
   'Expected RTT in ms',
 )
-const label = process.env.PROFILE_LABEL ?? 'current'
+const label = process.env.PROFILE_LABEL ?? (field ? 'gameplay-field' : 'current')
 const browser = await chromium.launch({
   args: [
     '--disable-background-timer-throttling',
@@ -251,7 +260,7 @@ const rows: Record<string, unknown>[] = []
 try {
   const defaults = final ? [20, 50, 100, 200, 350, 500] : [20, 50, 100, 150, 200, 250, 350, 500]
   for (const rtt of matrix.length ? matrix : defaults) {
-    const world = new Arena(92, 0, 'off')
+    const world = new Arena(92, 0, field ? 'standard' : 'off')
     const history: MassHistory = new Map()
     let maxLedgerError = 0
     const shotCount = new Map<number, number>()
@@ -326,6 +335,15 @@ try {
       await a.getByRole('button', { name: 'Buy Rapid Dash' }).click()
       await expect(a.getByLabel('Use Rapid Dash')).toBeVisible()
       await link.setRtt(rtt)
+      if (field) {
+        world.setPlayerMass(owner.id, speciesRules.lancer.unlockMass + 5)
+        await a.getByRole('button', { name: 'Ability shop', exact: true }).click()
+        await a.getByRole('button', { name: 'Mutation tree' }).click()
+        await a.getByRole('button', { name: 'Buy Lance Rush' }).click()
+        await expect(a.getByLabel('Use Lance Rush')).toBeVisible()
+        assert.equal(owner.species, 'lancer')
+        world.setPlayerMass(owner.id, 180 - speciesRules.predator.ability.cost)
+      }
       await wait(1000 + rtt * 2)
       const controls = a.getByLabel('Online arena controls')
       await controls.focus()
@@ -340,6 +358,62 @@ try {
         }, name)
       const settle = () => wait(700 + rtt * 2)
 
+      if (field) {
+        const before = (await probe()).frames.at(-1)!.confirmed ?? 0
+        await a.keyboard.press('KeyQ')
+        await expect
+          .poll(async () => (await probe()).frames.at(-1)?.confirmed ?? 0, { timeout: 12000 })
+          .toBeGreaterThan(before)
+        const cast = await probe(),
+          press = cast.marks.KeyQ!,
+          shown = after(cast.frames, press, (f) => f.abilityActive),
+          host = after(cast.frames, press, (f) => (f.confirmed ?? 0) > before)
+        assert(shown && host, 'specialist cast drawn and confirmed')
+        assert.equal(
+          cast.events.filter((e) => e.t >= press && e.kind === 'ability-start').length,
+          1,
+        )
+        assert.equal(owner.charges.lancer, 1)
+        const entry = { x: 6000, y: 6000 }
+        assert(world.worldEvents.trigger(world, 'portals', entry))
+        while (world.worldEvents.state.phase === 'announced') world.step()
+        const exit = world.worldEvents.state.exit!
+        place(lead(), entry.x - 165, entry.y)
+        await settle()
+        await expect(b.getByLabel('Twin Gates region')).toHaveCount(1)
+        await expect(a.getByLabel('Twin Gates region')).toHaveCount(1)
+        await controls.focus()
+        await a.keyboard.down('ArrowRight')
+        try {
+          await expect
+            .poll(() => world.worldEvents.report(owner.id)?.points, { timeout: 14000 })
+            .toBe(1)
+        } finally {
+          await a.keyboard.up('ArrowRight')
+        }
+        await settle()
+        const end = await probe()
+        assert.equal(end.events.filter((e) => e.kind === 'transit').length, 1)
+        assert(Math.hypot(lead().x - exit.x, lead().y - exit.y) < 650, 'host exit')
+        assert.deepEqual(errors, [])
+        const last = end.frames.at(-1)!
+        const row = {
+          build: label,
+          targetRtt: rtt,
+          abilityForm: owner.species,
+          abilityShownMs: round(shown - press),
+          abilityHostMs: round(host - press),
+          shownFrames: shownFrames(cast.frames, press, shown),
+          gateCues: 1,
+          hostTrips: world.worldEvents.report(owner.id)?.points,
+          measuredRtt: last.ping,
+          jitter: last.jitter,
+          ...(await link.stats()),
+        }
+        rows.push(row)
+        console.info(JSON.stringify(row))
+        continue
+      }
       // Food on the path: contact on screen → food hidden, and → host count arrives.
       const food = world.addFood({ x: lead().x + 95, y: lead().y })
       await settle()
@@ -727,6 +801,7 @@ try {
       assert.deepEqual(errors, [])
       const row = {
         build: label,
+        ...(field ? { abilityForm: 'lancer' } : {}),
         ...(lifecycle ? { lifecycle, maxLedgerError } : {}),
         targetRtt: rtt,
         renderer: await a.locator('canvas').evaluate((canvas) => {

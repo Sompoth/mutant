@@ -688,3 +688,55 @@ it('keeps predicted shields out of host collision diagnostics and honors visible
   replica.apply(structuredClone(view.frame(arena, self, 1)))
   expect(replica.duelOwner(rival.id)!.protectedUntil).toBe(0)
 })
+
+describe('mutation and gate anticipation', () => {
+  it.each([20, 50, 100, 200, 350, 500])(
+    'keeps local selection and gate anticipation cosmetic under %d ms RTT',
+    (rtt) => {
+      const lag = Math.max(1, Math.ceil((rtt * simulationConfig.ticksPerSecond) / 2000))
+      const arena = new Arena(32, 0),
+        center = { x: 5200, y: 5200 }
+      arena.worldEvents.trigger(arena, 'portals', center)
+      while (arena.worldEvents.state.phase === 'announced') arena.step()
+      const p = arena.addPlayer(center, 650)
+      p.species = 'predator'
+      p.charges = { predator: 1 }
+      const exit = arena.worldEvents.state.exit!
+      arena.addPlayer(exit, 650)
+      const client = link(arena, p, lag)
+      client.step({ ...idleInput, evolve: 'lancer' }, idleInput)
+      expect(client.predicted.filter((e) => e.kind === 'evolve')).toHaveLength(1)
+      expect(client.predicted.filter((e) => e.kind === 'transit')).toHaveLength(1)
+      expect(groupCenter(p).x).toBe(center.x)
+      expect(client.replica.world.player.species).toBe('predator')
+      client.drain(lag + 30)
+      expect(client.replica.interactions.size).toBe(0)
+      expect(arena.massFlow.abilitySpent).toBe(0)
+      expect(client.delivered.some((e) => e.kind === 'transit')).toBe(false)
+      client.step({ ...idleInput, evolve: 'lancer' })
+      client.drain()
+      expect(client.replica.world.player.species).toBe('lancer')
+      expect(client.delivered.filter((e) => e.kind === 'evolve')).toHaveLength(0)
+    },
+  )
+  it('confirms a predicted gate once and snaps the group to the host exit', () => {
+    const arena = new Arena(24, 0),
+      center = { x: 4000, y: 4000 }
+    arena.worldEvents.trigger(arena, 'portals', center)
+    while (arena.worldEvents.state.phase === 'announced') arena.step()
+    const p = arena.addPlayer(center)
+    const client = link(arena, p)
+    client.step()
+    client.drain(18)
+    expect(client.predicted.filter((e) => e.kind === 'transit')).toHaveLength(1)
+    expect(client.delivered.filter((e) => e.kind === 'transit')).toHaveLength(0)
+    expect(groupCenter(client.replica.world.player).x).toBeCloseTo(arena.worldEvents.state.exit!.x)
+
+    const resumed = new ArenaReplica()
+    const baseline = new InterestView().frame(arena, p, 0)
+    expect(baseline.participation?.gateReadyAt).toBeGreaterThan(arena.tick)
+    expect(resumed.apply(baseline)).toBe(true)
+    expect(resumed.predict({ v: ARENA_PROTOCOL, seq: 1, ...idleInput })).toBe(true)
+    expect(resumed.takePredicted().filter((e) => e.kind === 'transit')).toHaveLength(0)
+  })
+})

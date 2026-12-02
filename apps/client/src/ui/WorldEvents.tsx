@@ -1,5 +1,12 @@
 import { useEffect, useRef } from 'react'
-import { arenaConfig, simulationConfig, worldEventRules } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  simulationConfig,
+  objectiveColors,
+  objectiveHints,
+  worldEventKinds,
+  worldEventRules,
+} from '@mutant-io/game-config'
 import { eventRegion, type EventControl, type WorldEventState } from '@mutant-io/simulation'
 import type { ArenaAudio } from '../audio/arena-audio'
 import type { GameSession } from '../game/session'
@@ -33,23 +40,50 @@ export function EventBanner({
     }
     if (!live || played.current === key || (phase !== 'announced' && phase !== 'active')) return
     played.current = key
-    audio.play(phase === 'announced' ? `${kind}-warning` : kind)
+    const cue = kind === 'world-boss' || kind === 'black-hole' ? 'black-hole' : 'golden-rain'
+    audio.play(
+      phase === 'announced'
+        ? cue === 'black-hole'
+          ? 'black-hole-warning'
+          : 'golden-rain-warning'
+        : cue,
+    )
   }, [audio, id, kind, phase, live])
   if (!live || !kind || phase === 'scheduled' || phase === 'cooldown') return null
   const finished = phase === 'completed'
   const when = finished && event.cancelled ? 'Cancelled' : phaseLabel[phase]
-  let description =
-    kind === 'golden-rain'
-      ? 'Collect gold for ' + worldEventRules['golden-rain'].foodMultiplier + '× food mass.'
-      : 'Move out of the inner ring to avoid mass loss.'
+  let description = objectiveHints[kind]
+  if (event.phase !== 'announced' && kind === 'world-boss')
+    description +=
+      ' ' +
+      event.progress +
+      '/' +
+      worldEventRules[kind].health +
+      ' HP · pulse in ' +
+      state.pulseSeconds +
+      's'
+  if (event.phase !== 'announced' && kind === 'king-arena')
+    description += event.contested
+      ? ' Contested.'
+      : ' ' + event.progress + '/' + worldEventRules[kind].captureSeconds + 's'
+  const stats = state.participation
+  if (!finished && kind === 'treasure-zone')
+    description += ' ' + (stats?.points ?? 0) + '/' + worldEventRules[kind].quota
   if (finished) {
-    const stats = state.participation
     description = 'No recorded interaction'
     if (stats)
       description =
         kind === 'golden-rain'
-          ? `${stats.goldCollected} collected · +${stats.massGained} mass`
-          : `${(stats.exposureTicks / simulationConfig.ticksPerSecond).toFixed(1)}s exposed · ${stats.massDrained.toFixed(1)} mass lost`
+          ? stats.goldCollected + ' collected · +' + stats.massGained + ' mass'
+          : kind === 'black-hole'
+            ? (stats.exposureTicks / simulationConfig.ticksPerSecond).toFixed(1) +
+              's exposed · ' +
+              stats.massDrained.toFixed(1) +
+              ' mass lost'
+            : (stats.qualified ? 'Objective secured' : 'Participation') +
+              ' · ' +
+              (stats.points ?? 0) +
+              ' points'
   }
   return (
     <aside className={'event-banner ' + kind} aria-label="World event">
@@ -74,7 +108,7 @@ export function EventMapRegion({ event }: { event: WorldEventState }) {
   if (!area) return null
   const scale = 100 / arenaConfig.size,
     gold = area.kind === 'golden-rain',
-    ink = gold ? '#ffd376' : '#e5a6ff'
+    ink = '#' + objectiveColors[area.kind].toString(16).padStart(6, '0')
   return (
     <g
       aria-label={worldEventRules[area.kind].name + ' region'}
@@ -89,7 +123,18 @@ export function EventMapRegion({ event }: { event: WorldEventState }) {
         fill={ink}
         fillOpacity=".18"
       />
-      {gold ? (
+      {event.exit && (
+        <circle
+          cx={(event.exit.x - area.center.x) * scale}
+          cy={(event.exit.y - area.center.y) * scale}
+          r={area.radius * scale}
+          stroke={ink}
+          strokeWidth="1.1"
+          fill={ink}
+          fillOpacity=".25"
+        />
+      )}
+      {gold || area.kind !== 'black-hole' ? (
         <path d="m0 -1.8 1.2 1.8 -1.2 1.8 -1.2 -1.8z" fill={ink} />
       ) : (
         <circle
@@ -110,18 +155,15 @@ export function EventTools({ session }: { session: GameSession }) {
     <details className="event-tools hud-panel">
       <summary>Event tools</summary>
       <div>
-        <button
-          disabled={running || state.worldEvent.phase === 'completed'}
-          onClick={() => operate('golden-rain')}
-        >
-          Trigger Golden Rain
-        </button>
-        <button
-          disabled={running || state.worldEvent.phase === 'completed'}
-          onClick={() => operate('black-hole')}
-        >
-          Trigger Black Hole
-        </button>
+        {worldEventKinds.map((kind) => (
+          <button
+            key={kind}
+            disabled={running || state.worldEvent.phase === 'completed'}
+            onClick={() => operate(kind)}
+          >
+            Trigger {worldEventRules[kind].name}
+          </button>
+        ))}
         <button disabled={!running} onClick={() => operate('cancel')}>
           Cancel event
         </button>

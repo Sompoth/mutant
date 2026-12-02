@@ -1,6 +1,7 @@
 import {
   arenaConfig,
   worldEventConfig as timing,
+  worldEventKinds,
   worldEventRules as rules,
   type WorldEventKind,
 } from '@mutant-io/game-config'
@@ -17,6 +18,7 @@ import {
   type Pellet,
 } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
+import { isPhased } from './evolution.js'
 import { movementSpeed } from './movement.js'
 
 export type EventControl = WorldEventKind | 'cancel' | 'inspect'
@@ -41,8 +43,15 @@ export interface WorldEventState {
   until: number
   activeUntil: number
   cancelled: boolean
+  exit?: Point
+  progress?: number
+  contested?: boolean
+  pulseAt?: number
 }
 export interface Participation {
+  gateReadyAt?: number
+  points?: number
+  qualified?: boolean
   goldCollected: number
   massGained: number
   exposureTicks: number
@@ -62,6 +71,9 @@ export class WorldEvents {
   state: WorldEventState
   private rng: number
   private nextKind: WorldEventKind
+  private controller: number | undefined
+  private held = 0
+  private gateOccupied = new Set<number>()
   private nextAnnouncement = 0
   private nextWave = 0
   private spawned = 0
@@ -143,13 +155,30 @@ export class WorldEvents {
     this.participation.clear()
     this.spawned = 0
     this.nextAnnouncement = arena.tick + this.interval()
-    this.nextKind = kind === 'golden-rain' ? 'black-hole' : 'golden-rain'
+    this.nextKind = worldEventKinds[(worldEventKinds.indexOf(kind) + 1) % worldEventKinds.length]!
+    this.controller = undefined
+    this.held = 0
     const until = arena.tick + ticksFor(timing.announcement)
     this.state = {
       id: old.id + 1,
       kind,
       center,
       phase: 'announced',
+      ...(kind === 'world-boss'
+        ? {
+            progress: rules['world-boss'].health,
+            pulseAt: until + ticksFor(rules['world-boss'].pulseSeconds),
+          }
+        : {}),
+      ...(kind === 'king-arena' ? { progress: 0 } : {}),
+      ...(kind === 'portals'
+        ? {
+            exit: {
+              x: center.x + (center.x < arenaConfig.size / 2 ? 1 : -1) * rules.portals.span,
+              y: center.y + (center.y < arenaConfig.size / 2 ? 1 : -1) * rules.portals.span,
+            },
+          }
+        : {}),
       until,
       activeUntil: until + ticksFor(rules[kind].duration),
       cancelled: false,
@@ -165,6 +194,7 @@ export class WorldEvents {
     for (const id of this.drops.keys()) arena.expireEventFood(id)
     this.drops.clear()
     this.speeds.clear()
+    this.gateOccupied.clear()
     this.state = {
       ...this.state,
       phase: 'completed',
@@ -200,10 +230,133 @@ export class WorldEvents {
           break
       }
     }
-    if (this.state.kind === 'golden-rain' && eventRunning(this.state)) this.rain(arena)
+    if (
+      (this.state.kind === 'golden-rain' || this.state.kind === 'treasure-zone') &&
+      eventRunning(this.state)
+    )
+      this.rain(arena)
+  }
+  private occupants(arena: Arena, center: Point, radius: number) {
+    const owners = new Set<number>()
+    for (const cell of arena.index.query(
+      center.x - radius,
+      center.y - radius,
+      center.x + radius,
+      center.y + radius,
+    )) {
+      if (cell.kind !== 'cell' || Math.hypot(cell.x - center.x, cell.y - center.y) > radius)
+        continue
+      const owner = arena.players.get(cell.owner)!
+      if (owner.protectedUntil <= arena.tick && !isPhased(owner, arena.tick)) owners.add(owner.id)
+    }
+    return owners
+  }
+  resolveObjectives(arena: Arena) {
+    const s = this.state,
+      c = s.center
+    if (!c || !eventRunning(s)) return
+    if (s.kind === 'portals' && s.exit && arena.tick % 3 === 0) {
+      const touching = new Set<number>()
+      for (const [entry, exit] of [
+        [c, s.exit],
+        [s.exit, c],
+      ] as const) {
+        for (const id of this.occupants(arena, entry, rules.portals.radius)) {
+          if (touching.has(id)) continue
+          touching.add(id)
+          if (
+            this.gateOccupied.has(id) ||
+            (this.participation.get(id)?.gateReadyAt ?? 0) > arena.tick
+          )
+            continue
+          if (arena.transferThroughGate(arena.players.get(id)!, entry, exit)) {
+            const cell = arena.players.get(id)!.cells.values().next().value!
+            arena.events.push({
+              kind: 'transit',
+              owner: id,
+              objective: s.id,
+              occurredAt: arena.tick,
+              cellId: cell.id,
+              x: cell.x,
+              y: cell.y,
+              fromX: cell.x,
+              fromY: cell.y,
+              radius: cell.radius,
+            })
+            const p = this.record(id)
+            p.gateReadyAt = arena.tick + ticksFor(rules.portals.transitCooldown)
+            p.points = (p.points ?? 0) + 1
+            p.qualified = true
+          }
+        }
+      }
+      this.gateOccupied = touching
+    } else if (s.kind === 'king-arena') {
+      const owners = this.occupants(arena, c, rules['king-arena'].radius),
+        id = owners.size === 1 ? owners.values().next().value : undefined
+      this.held = id === undefined ? 0 : id === this.controller ? this.held + 1 : 1
+      this.controller = id
+      const contested = owners.size > 1
+      const seconds = Math.floor(this.held / ticksFor(1))
+      if (seconds !== s.progress || contested !== !!s.contested)
+        this.state = { ...s, progress: seconds, contested }
+      if (id !== undefined) {
+        const p = this.record(id)
+        p.points = Math.max(p.points ?? 0, seconds)
+        if (seconds >= rules['king-arena'].captureSeconds) {
+          p.qualified = true
+          this.finish(arena, false)
+        }
+      }
+    } else if (s.kind === 'world-boss') {
+      const boss = rules['world-boss'],
+        r = boss.coreRadius
+      let hp = s.progress ?? boss.health
+      if (arena.pellets.size)
+        for (const shot of arena.index.query(c.x - r, c.y - r, c.x + r, c.y + r)) {
+          if (
+            !hp ||
+            shot.kind !== 'pellet' ||
+            Math.hypot(shot.x - c.x, shot.y - c.y) > r + shot.radius
+          )
+            continue
+          const owner = arena.players.get(shot.owner)
+          if (
+            !owner?.cells.size ||
+            shot.expiresAt - ticksFor(arenaConfig.ejectLifetime) < owner.bornAt ||
+            owner.protectedUntil > arena.tick ||
+            isPhased(owner, arena.tick) ||
+            !arena.expireObjectivePellet(shot)
+          )
+            continue
+          hp--
+          const p = this.record(owner.id)
+          p.points = (p.points ?? 0) + 1
+        }
+      if (hp !== s.progress) this.state = { ...s, progress: hp }
+      if (!hp) {
+        for (const p of this.participation.values()) p.qualified = (p.points ?? 0) >= boss.minHits
+        this.finish(arena, false)
+        return
+      }
+      if (s.pulseAt !== undefined && arena.tick >= s.pulseAt) {
+        for (const id of this.occupants(arena, c, boss.radius))
+          for (const cell of arena.players.get(id)!.cells) {
+            const dx = cell.x - c.x,
+              dy = cell.y - c.y,
+              distance = Math.hypot(dx, dy)
+            if (distance > 0 && distance <= boss.radius) {
+              cell.impulseX += (dx / distance) * boss.pulseImpulse
+              cell.impulseY += (dy / distance) * boss.pulseImpulse
+            }
+          }
+        this.state = { ...this.state, pulseAt: arena.tick + ticksFor(boss.pulseSeconds) }
+      }
+    }
   }
   private rain(arena: Arena) {
-    const rain = rules['golden-rain'],
+    const rain =
+        this.state.kind === 'treasure-zone' ? rules['treasure-zone'] : rules['golden-rain'],
       center = this.state.center!
     for (const [id, expires] of this.drops) if (arena.tick >= expires) arena.expireEventFood(id)
     if (arena.tick < this.nextWave) return
@@ -243,11 +396,17 @@ export class WorldEvents {
     const entry = this.record(owner)
     entry.goldCollected++
     entry.massGained += food.mass
+    if (this.state.kind === 'treasure-zone') {
+      entry.points = entry.goldCollected
+      entry.qualified = entry.goldCollected >= rules['treasure-zone'].quota
+    }
   }
   report(owner: number): Participation | null {
     const e = this.participation.get(owner)
     return e
       ? {
+          ...(e.points !== undefined ? { points: e.points, qualified: !!e.qualified } : {}),
+          ...(e.gateReadyAt !== undefined ? { gateReadyAt: e.gateReadyAt } : {}),
           goldCollected: e.goldCollected,
           massGained: e.massGained,
           exposureTicks: e.exposureTicks,
@@ -268,8 +427,16 @@ export class WorldEvents {
     this.drops.delete(id)
     this.speeds.delete(id)
   }
+  respawn(id: number) {
+    if (this.state.kind !== 'golden-rain' && this.state.kind !== 'black-hole') this.forgetOwner(id)
+  }
   forgetOwner(id: number) {
+    if (this.controller === id) {
+      this.controller = undefined
+      this.held = 0
+    }
     this.participation.delete(id)
+    this.gateOccupied.delete(id)
   }
   get pulling() {
     return this.state.kind === 'black-hole' && eventRunning(this.state)

@@ -56,7 +56,14 @@ it('keeps owner command receipts and maps split children under a full frame of s
   const [parent, child] = [...owner.cells]
   expect(own).toHaveLength(networkConfig.maxEventsPerFrame)
   const receipts = own.filter((event) => event.inputSeq === 12)
-  expect(receipts.map((e) => e.kind)).toEqual(['ability-start', 'split', 'eject', 'eject', 'tool'])
+  expect(receipts.map((e) => e.kind)).toEqual([
+    'evolve',
+    'ability-start',
+    'split',
+    'eject',
+    'eject',
+    'tool',
+  ])
   expect(receipts.find((e) => e.kind === 'split')).toMatchObject({
     cellId: parent!.id,
     sourceId: child!.id,

@@ -149,6 +149,13 @@ export abstract class GameSession {
     }
     return {
       ...survey,
+      bounty: this.standings?.bounty
+        ? {
+            ...this.standings.bounty,
+            name: this.nameOf(this.standings.bounty.owner),
+            local: this.standings.bounty.owner === player.id,
+          }
+        : undefined,
       collisionDiagnostics: this.showCollisions
         ? { count: this.collisionContact.count, report: this.collisionContact.report }
         : null,
@@ -179,6 +186,12 @@ export abstract class GameSession {
       evolutionAvailable: !player.species && canEvolve(player),
       unlocked: speciesChoices.filter((id) => canEvolve(player, id)),
       worldEvent: arena.worldEvents.state,
+      pulseSeconds: Math.max(
+        0,
+        Math.ceil(
+          ((arena.worldEvents.state.pulseAt ?? 0) - arena.tick) / simulationConfig.ticksPerSecond,
+        ),
+      ),
       eventSeconds: Math.max(
         0,
         Math.ceil(
@@ -196,6 +209,15 @@ export abstract class GameSession {
 
       ability: player.species ? speciesRules[player.species].ability : null,
       abilityUnavailable: player.species ? abilityFailure(player, ownerTick) : undefined,
+      abilityWindup:
+        player.species && player.abilityUntil > ownerTick
+          ? Math.max(
+              0,
+              player.abilityStartedAt +
+                ticksFor(speciesRules[player.species].ability.windup) -
+                ownerTick,
+            ) / simulationConfig.ticksPerSecond
+          : 0,
       abilityActive: Math.max(0, player.abilityUntil - ownerTick) / simulationConfig.ticksPerSecond,
       abilityCooldown:
         Math.max(0, player.abilityReadyAt - ownerTick) / simulationConfig.ticksPerSecond,
@@ -212,7 +234,14 @@ export abstract class GameSession {
       fps: this.fps,
       renderFrames: this.renderFrames,
       renderMs: this.renderMs,
-      notice: arena.tick < this.noticeUntil ? this.notice : '',
+      notice:
+        arena.tick < this.noticeUntil
+          ? this.notice
+          : player.combat &&
+              player.combat.lastEscape >= 0 &&
+              arena.tick - player.combat.lastEscape < ticksFor(3)
+            ? 'Pursuit escaped'
+            : '',
       splitCooldown: Math.max(0, player.splitAt - ownerTick) / simulationConfig.ticksPerSecond,
       ejectCooldown: Math.max(0, player.ejectAt - ownerTick) / simulationConfig.ticksPerSecond,
       viewX: this.camera.x / rules.size,
@@ -264,23 +293,39 @@ export abstract class GameSession {
       const notices = {
         split: 'Cell divided',
         merge: 'Cells recombined',
-        consume: 'Specimen absorbed',
+        consume: event.finish
+          ? [
+              event.finish.revenge ? 'Revenge' : undefined,
+              event.finish.multi >= 2 ? event.finish.multi + '× multi-kill' : undefined,
+              event.finish.streak >= 3 ? event.finish.streak + ' kill streak' : undefined,
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'Opponent defeated'
+          : 'Specimen absorbed',
         fracture: 'Hazard fracture',
         spawn: 'Specimen spawned',
+        transit: event.provisional ? 'Entering gate' : 'Gate crossed',
         death: 'Specimen lost',
         eject: 'Mass ejected',
         feed: '',
         tool:
-          event.disrupted === 'shield'
-            ? 'Energy Shield disrupted'
-            : event.disrupted === 'spikes'
-              ? 'Spiky Carapace disrupted'
-              : event.tool
-                ? counterTools[event.tool].name + ' used'
-                : '',
-        evolve: event.species ? speciesRules[event.species].name + ' equipped' : '',
+          event.disrupted === 'dash'
+            ? 'Rush interrupted'
+            : event.disrupted === 'shield'
+              ? 'Energy Shield disrupted'
+              : event.disrupted === 'spikes'
+                ? 'Spiky Carapace disrupted'
+                : event.tool
+                  ? counterTools[event.tool].name + ' used'
+                  : '',
+        evolve: event.species
+          ? speciesRules[event.species].name + (event.provisional ? ' selected' : ' equipped')
+          : '',
         'ability-start': event.species ? speciesRules[event.species].ability.name + ' active' : '',
-        'ability-end': event.species ? speciesRules[event.species].ability.name + ' ended' : '',
+        'ability-end': event.species
+          ? speciesRules[event.species].ability.name +
+            (event.cancelledBy ? ' interrupted' : ' ended')
+          : '',
       }
       if (notices[event.kind]) {
         if (

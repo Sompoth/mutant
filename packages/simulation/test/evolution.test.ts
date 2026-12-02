@@ -325,3 +325,24 @@ describe('evolution and authoritative abilities', () => {
     expect(p.lastSpecies).toBeNull()
   })
 })
+
+it.each([
+  ['predator', 'lancer'],
+  ['titan', 'bastion'],
+  ['phantom', 'wisp'],
+] as const)('requires the %s lineage to first specialize into %s', (parent, child) => {
+  const a = new Arena(7, 0),
+    p = a.addPlayer(origin, 700)
+  step(a, p, { evolve: child })
+  expect(p.species).toBeNull()
+  expect(a.massFlow.abilitySpent).toBe(0)
+  step(a, p, { evolve: parent })
+  step(a, p, { evolve: child })
+  expect(p.species).toBe(child)
+  step(a, p, { ability: true })
+  expect(p.charges[child]).toBe(speciesRules[child].ability.charges - 1)
+  expect(activeAbility(p, a.tick)?.name).toBe(speciesRules[child].ability.name)
+  expect(a.massFlow.abilitySpent).toBe(
+    speciesRules[parent].ability.cost + speciesRules[child].ability.cost,
+  )
+})

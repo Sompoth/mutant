@@ -8,6 +8,9 @@ export interface LifeStats {
   bots: number
   events: number
   peak: number
+  bestStreak?: number
+  bestMulti?: number
+  escapes?: number
   bestSeconds: number
   bestRank: number | null
 }

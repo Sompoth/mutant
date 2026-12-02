@@ -4,7 +4,14 @@ import { readArenaOptions } from '../src/config.js'
 import { createGameServer } from '../src/server.js'
 import { ArenaPeer } from './peer.js'
 
-it.each(['golden-rain', 'black-hole'] as const)(
+it.each([
+  'golden-rain',
+  'black-hole',
+  'treasure-zone',
+  'world-boss',
+  'portals',
+  'king-arena',
+] as const)(
   'sends %s to independent late joiners and reconnecting owners in all six phases',
   async (kind) => {
     const a = new Arena(12, 0)
@@ -39,7 +46,7 @@ it.each(['golden-rain', 'black-hole'] as const)(
         }
         await vi.waitFor(() => expect(owner.frame?.worldEvent.phase).toBe(phase))
         if (phase === 'active') {
-          if (kind === 'golden-rain') {
+          if (kind === 'golden-rain' || kind === 'treasure-zone') {
             const food = [...a.entities.values()].find(
               (f): f is Food => f.kind === 'food' && f.eventId !== undefined,
             )!
@@ -49,7 +56,7 @@ it.each(['golden-rain', 'black-hole'] as const)(
             await vi.waitFor(() =>
               expect(owner.frame?.participation?.goldCollected).toBeGreaterThan(0),
             )
-          } else {
+          } else if (kind === 'black-hole') {
             const e = a.worldEvents.state.center!
             c.x = e.x
             c.y = e.y
@@ -62,6 +69,11 @@ it.each(['golden-rain', 'black-hole'] as const)(
             const first = owner.bodies.get(f.id)!.x
             await vi.waitFor(() => expect(owner.bodies.get(f.id)!.x).toBeLessThan(first))
           }
+        }
+        if (phase === 'active' && kind === 'king-arena') {
+          c.x = 1000
+          c.y = 1000
+          a.index.update(c)
         }
         const late = await ArenaPeer.join(endpoint, 'Late', owner.room.roomId)
         peers.add(late)

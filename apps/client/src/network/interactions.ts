@@ -3,7 +3,15 @@ import type { ArenaSnapshot } from '@mutant-io/shared'
 import type { CounterTool, Species } from '@mutant-io/game-config'
 import type { ArenaEvent, Entity, Pellet, Point } from '@mutant-io/simulation'
 
-export type InteractionKind = 'split' | 'feed' | 'eject' | 'fracture' | 'ability' | 'tool'
+export type InteractionKind =
+  | 'split'
+  | 'feed'
+  | 'eject'
+  | 'fracture'
+  | 'ability'
+  | 'tool'
+  | 'evolve'
+  | 'transit'
 export type Settlement = 'confirmed' | 'rejected'
 
 /**
@@ -32,6 +40,7 @@ export interface PendingInteraction {
   /** The last acknowledged input sequence that may still confirm this action. */
   readonly deadline: number
   readonly tool?: CounterTool
+  readonly objective?: number
   readonly species?: Species
   readonly aim?: Point
   /** Draw-only projectile of a predicted ejection. */
@@ -132,6 +141,10 @@ export class InteractionPredictionManager {
   private repeated(e: ArenaEvent, predictedContact: boolean) {
     let key: string
     if (e.inputSeq !== undefined) key = `a:${e.owner}:${e.inputSeq}:${e.kind}:${e.cellId}`
+    else if (e.kind === 'transit') key = 'gate:' + e.owner + ':' + e.objective + ':' + e.occurredAt
+    else if (e.kind === 'death') key = 'death:' + e.cellId
+    else if ((e.kind === 'consume' || e.kind === 'merge') && e.sourceId !== undefined)
+      key = e.kind + ':' + e.sourceId
     else if (
       (e.kind === 'feed' || e.kind === 'fracture' || e.kind === 'eject') &&
       e.sourceId !== undefined
@@ -154,11 +167,23 @@ export class InteractionPredictionManager {
       for (const p of entries.values()) if (p.target === e.sourceId) return p
       return undefined
     }
+    if (e.kind === 'transit') {
+      for (const p of entries.values())
+        if (
+          p.kind === 'transit' &&
+          p.objective === e.objective &&
+          e.occurredAt !== undefined &&
+          Math.abs(p.tick - e.occurredAt) <= net.maxPredictionHistory
+        )
+          return p
+      return undefined
+    }
     // Unsequenced legacy receipts can settle live predictions, but cannot identify an expired command.
     if (entries !== this.items && e.inputSeq === undefined) return undefined
     for (const p of entries.values()) {
       if (e.inputSeq === undefined ? p.seq > ack : p.seq !== e.inputSeq) continue
       if (e.kind === 'ability-start' && p.kind === 'ability' && p.species === e.species) return p
+      if (e.kind === 'evolve' && p.kind === 'evolve' && p.species === e.species) return p
       if (e.kind === 'tool' && p.kind === 'tool' && p.tool === e.tool) return p
       if ((e.kind === 'split' || e.kind === 'eject') && p.kind === e.kind && p.cellId === e.cellId)
         return p

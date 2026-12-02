@@ -21,3 +21,5 @@ The three counter-tool shortcuts use original inline vector icons. The arena dra
 The concept boards embedded in the project guides supplied visual direction. The shipped habitat and organism atlas use separate project-generated artwork. The font license files accompany the distribution.
 
 The golden nutrient diamond and its halo are drawn into the existing procedural light atlas. Arena mass digits share a ten-glyph runtime atlas rasterized from the browser’s monospace font. Stable guest names and badges retain the browser’s shaped text, including Unicode. Both atlases are generated locally when an arena opens.
+
+The Lancer, Bastion and Wisp reuse the project’s evolved organism atlas. Each has a distinct tint, aspect and membrane marking. Their chevrons, armor plates and paired crescents are drawn in the existing Pixi field overlay. The vault, Broodheart, gates and crown use project-authored vector geometry. Gate transit uses two synthesized notes. The objectives reuse the existing event warning cues.

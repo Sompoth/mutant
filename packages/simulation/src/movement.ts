@@ -51,7 +51,11 @@ export function aimVector(input: Steering, origin: Point): Point {
 /** Each split cell carries its own reflected dash heading in its velocity after windup. */
 export function dashHeading(cell: Cell, player: Player, tick: number): Point {
   const speed = Math.hypot(cell.vx, cell.vy)
-  if (!speed || tick < player.abilityStartedAt + ticksFor(speciesRules.predator.ability.windup))
+  if (
+    !speed ||
+    tick <
+      player.abilityStartedAt + ticksFor(speciesRules[player.species ?? 'predator'].ability.windup)
+  )
     return player.abilityAim
   return { x: cell.vx / speed, y: cell.vy / speed }
 }

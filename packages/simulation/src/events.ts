@@ -12,6 +12,7 @@ export type ArenaEventKind =
   | 'evolve'
   | 'ability-start'
   | 'ability-end'
+  | 'transit'
   | 'tool'
 
 /** Value-only receipt for a completed transition. Positions are in world units. */
@@ -22,10 +23,15 @@ export interface ArenaEvent extends Point {
   sourceId?: number
   /** Private input acknowledgement, attached only in the acting owner's network view. */
   inputSeq?: number
+  objective?: number
+  occurredAt?: number
+  provisional?: true
   /** Launch tick, including shots absorbed before their first snapshot. */
   ejectedAt?: number
   victimOwner?: number
-  disrupted?: 'shield' | 'spikes'
+  finish?: { streak: number; multi: number; revenge: boolean }
+  disrupted?: 'shield' | 'spikes' | 'dash'
+  cancelledBy?: 'disruptor' | 'wave' | 'aggression'
   tool?: import('@mutant-io/game-config').CounterTool
   species?: import('@mutant-io/game-config').Species
   radius: number

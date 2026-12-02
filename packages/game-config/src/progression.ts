@@ -185,6 +185,13 @@ export const achievements = [
     target: 1,
   },
   {
+    id: 'escape',
+    name: 'Clean Escape',
+    description: 'Break a sustained pursuit and reach safety.',
+    metric: 'escapes',
+    target: 1,
+  },
+  {
     id: 'observer',
     name: 'Anomaly Witness',
     description: 'Participate in three events.',

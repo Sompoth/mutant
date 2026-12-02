@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { arenaConfig } from '@mutant-io/game-config'
+import { arenaConfig, simulationConfig, fieldRewards } from '@mutant-io/game-config'
 import type { LocalSession } from '../game/local-session'
 import { EventMapRegion } from './WorldEvents'
 import { Icon } from './Icons'
@@ -28,11 +28,49 @@ export function Leaderboard({ state }: { state: View }) {
             {state.leaders.map((row, i) => (
               <li key={row.id} className={row.local ? 'self' : ''}>
                 <b>{i + 1}</b>
-                <span>{row.name}</span>
+                <span>
+                  {state.bounty?.owner === row.id && (
+                    <b className="bounty-mark" aria-label="Bounty target">
+                      ⌖{' '}
+                    </b>
+                  )}
+                  {row.name}
+                </span>
                 <strong>{Math.round(row.mass)}</strong>
               </li>
             ))}
           </ol>
+          {state.bounty && (
+            <div
+              className="bounty-contract"
+              role="status"
+              title={
+                state.bounty.local
+                  ? 'Collect ' +
+                    state.bounty.survivalFood +
+                    ' food before time expires. Up to ' +
+                    fieldRewards['bounty-survive'].coins +
+                    ' coins and ' +
+                    fieldRewards['bounty-survive'].xp +
+                    ' XP.'
+                  : 'Defeat the marked target. Up to ' +
+                    fieldRewards['bounty-hunt'].coins +
+                    ' coins and ' +
+                    fieldRewards['bounty-hunt'].xp +
+                    ' XP.'
+              }
+            >
+              {state.bounty.local
+                ? 'Survive · collect ' + state.bounty.survivalFood + ' food'
+                : 'Hunt ' + state.bounty.name}{' '}
+              ·{' '}
+              {Math.max(
+                0,
+                Math.ceil((state.bounty.until - state.tick) / simulationConfig.ticksPerSecond),
+              )}
+              s
+            </div>
+          )}
           {state.rank > 3 && (
             <div className="standing-self">
               <b>{state.rank}</b>
@@ -75,6 +113,22 @@ export function Minimap({ state }: { state: View }) {
           strokeWidth=".6"
         />
         <EventMapRegion event={state.worldEvent} />
+        {state.bounty && (
+          <g
+            transform={`translate(${state.bounty.x * 100} ${state.bounty.y * 100})`}
+            aria-label="Bounty target sector"
+          >
+            <title>
+              Bounty sector ·{' '}
+              {Math.max(
+                0,
+                Math.ceil((state.bounty.until - state.tick) / simulationConfig.ticksPerSecond),
+              )}
+              s
+            </title>
+            <path d="M0 -3.2 3.2 0 0 3.2 -3.2 0Z" fill="none" stroke="#ffc66b" strokeWidth="1.2" />
+          </g>
+        )}
         {state.contacts
           .filter((c) => !c.local)
           .map((c) => (

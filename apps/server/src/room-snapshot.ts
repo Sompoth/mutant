@@ -1,4 +1,9 @@
-import { networkConfig as net, arenaConfig, evolutionConfig } from '@mutant-io/game-config'
+import {
+  networkConfig as net,
+  arenaConfig,
+  evolutionConfig,
+  speciesRules,
+} from '@mutant-io/game-config'
 import {
   groupCenter,
   isHidden,
@@ -11,6 +16,9 @@ import {
 } from '@mutant-io/simulation'
 import { ARENA_PROTOCOL, type ArenaSnapshot, type FoodMove } from '@mutant-io/shared'
 
+function phaseForm(species: Player['species'] | undefined) {
+  return !!species && speciesRules[species].ability.effect === 'phase'
+}
 function hiddenFrom(arena: Arena, body: Entity, owner: number) {
   return (
     body.kind === 'cell' &&
@@ -35,7 +43,13 @@ export function visibleTo(
   )
 }
 function actionReceipt(kind: ArenaEvent['kind']) {
-  return kind === 'split' || kind === 'eject' || kind === 'tool' || kind === 'ability-start'
+  return (
+    kind === 'evolve' ||
+    kind === 'split' ||
+    kind === 'eject' ||
+    kind === 'tool' ||
+    kind === 'ability-start'
+  )
 }
 
 export class InterestView {
@@ -206,7 +220,7 @@ export class InterestView {
       if (
         body.kind === 'cell' &&
         body.owner !== player.id &&
-        (arena.players.get(body.owner)?.species === 'phantom' ||
+        (phaseForm(arena.players.get(body.owner)?.species) ||
           this.baseline ||
           !this.known.has(body.id))
       )
@@ -240,7 +254,7 @@ export class InterestView {
           revealedUntil: p.revealedUntil,
           abilityStartedAt: p.abilityStartedAt,
           abilityUntil: p.abilityUntil,
-          ...(p.species === 'predator' && p.abilityUntil > arena.tick
+          ...(speciesRules[p.species].ability.effect === 'dash' && p.abilityUntil > arena.tick
             ? { abilityAim: p.abilityAim }
             : {}),
         })
@@ -249,7 +263,7 @@ export class InterestView {
     for (const event of this.events.splice(0)) {
       if (event.owner !== player.id) {
         if (isHidden(arena.players.get(event.owner), arena.tick)) continue
-        if (event.kind === 'ability-end' && event.species === 'phantom') {
+        if (event.kind === 'ability-end' && phaseForm(event.species)) {
           const body = nearby.get(event.cellId)
           if (body) events.push({ ...event, x: body.x, y: body.y, fromX: body.x, fromY: body.y })
           continue

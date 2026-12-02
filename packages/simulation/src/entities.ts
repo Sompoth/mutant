@@ -86,6 +86,11 @@ export function neutralEvolution(startingUses = 0) {
     abilityAim: { x: 1, y: 0 },
   }
 }
+export interface CombatStats {
+  bestMulti: number
+  escapes: number
+  lastEscape: number
+}
 export interface Player extends ReturnType<typeof neutralEvolution> {
   id: number
   cells: Set<Cell>
@@ -98,6 +103,7 @@ export interface Player extends ReturnType<typeof neutralEvolution> {
   peakMass: number
   foodEaten: number
   cellsEaten: number
+  combat?: CombatStats | null
   opponentsDefeated: number
   partialLosses: number
   bestRank: number | null

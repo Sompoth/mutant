@@ -1,6 +1,7 @@
 import {
   arenaConfig,
   counterTools,
+  worldEventRules,
   networkConfig as net,
   simulationConfig,
   speciesRules,
@@ -9,6 +10,10 @@ import {
 import {
   Arena,
   abilityFailure,
+  purchaseFailure,
+  isPhased,
+  eventRunning,
+  nextPurchased,
   absorptionVerdict,
   launchPellet,
   counterToolFailure,
@@ -93,6 +98,8 @@ export class ArenaReplica {
   private lastAlpha = 1
   private renderSteering: Steering | undefined
   private forecast = new Map<number, Point>()
+  private gateContact = 0
+  private gateReadyAt = 0
   private predicted: ArenaEvent[] = []
   private notices: ArenaEvent[] = []
   private projectileCount = 0
@@ -197,6 +204,27 @@ export class ArenaReplica {
   }
   private move(input: InputFrame, tick: number, fresh = false) {
     const player = this.world.player
+    if (fresh && (input.evolve || input.cycle)) {
+      const species = input.evolve ?? nextPurchased(player),
+        cell = player.cells.values().next().value
+      if (
+        cell &&
+        species &&
+        species !== player.species &&
+        player.abilityUntil <= tick &&
+        !purchaseFailure(player, species, groupCenter(player).mass) &&
+        this.track({
+          kind: 'evolve',
+          seq: input.seq,
+          tick,
+          cellId: cell.id,
+          mass: 0,
+          deadline: input.seq,
+          species,
+        })
+      )
+        this.emit('evolve', cell, cell, { species, inputSeq: input.seq, provisional: true })
+    }
     if (fresh && input.ability && !input.evolve && !input.cycle) this.anticipateAbility(input, tick)
     const split =
       input.split && (fresh || this.interactions.oldest('split', (p) => p.seq === input.seq))
@@ -254,6 +282,7 @@ export class ArenaReplica {
     }
     if (input.tool) this.anticipateTool(input.tool, input, tick)
     this.anticipateContacts(input, tick)
+    this.anticipateGate(input, tick)
   }
   predict(input: InputFrame) {
     if (this.latest < 0 || this.history.length >= net.maxPredictionHistory) return false
@@ -420,8 +449,57 @@ export class ArenaReplica {
     }
   }
   /** Idle owners still consume moving nutrients and hazards, and must advance pending claim deadlines. */
+  private gateCell(tick: number) {
+    const event = this.world.arena.worldEvents.state,
+      player = this.preview?.player ?? this.world.player
+    if (
+      event.kind !== 'portals' ||
+      !eventRunning(event) ||
+      !event.center ||
+      !event.exit ||
+      player.protectedUntil > tick ||
+      isPhased(player, tick)
+    )
+      return
+    for (const c of player.cells)
+      if (
+        Math.hypot(c.x - event.center.x, c.y - event.center.y) <= worldEventRules.portals.radius ||
+        Math.hypot(c.x - event.exit.x, c.y - event.exit.y) <= worldEventRules.portals.radius
+      )
+        return c
+  }
+  private anticipateGate(input: InputFrame, tick: number) {
+    const cell = this.gateCell(tick),
+      objective = this.world.arena.worldEvents.state.id
+    if (!cell) {
+      this.gateContact = 0
+      return
+    }
+    if (tick < this.gateReadyAt) this.gateContact = objective
+    if (this.gateContact === objective) return
+    if (
+      this.track({
+        kind: 'transit',
+        seq: input.seq,
+        tick,
+        cellId: cell.id,
+        mass: 0,
+        deadline: input.seq + ticksFor(net.interactionGraceSeconds),
+        objective,
+      })
+    ) {
+      this.gateContact = objective
+      this.emit('transit', cell, cell, { objective, provisional: true })
+    }
+  }
   needsInteractionStep() {
     if (this.interactions.size) return true
+    if (
+      this.world.arena.worldEvents.state.kind === 'portals' &&
+      this.gateContact !== this.world.arena.worldEvents.state.id &&
+      this.gateCell(this.localTick + 1)
+    )
+      return true
     const group = this.preview?.player ?? this.world.player
     for (const cell of group.cells)
       if (!this.contacts(cell, group, this.localTick + 1).next().done) return true
@@ -471,7 +549,8 @@ export class ArenaReplica {
     this.dispatchable = result.dispatchable
     for (const p of result.rejected) this.restore(p)
     for (const { prediction, event } of result.confirmed) {
-      if (event.disrupted) this.notices.push(event)
+      if (event.disrupted || event.kind === 'transit' || event.kind === 'evolve')
+        this.notices.push(event)
       const shot = prediction.projectile
       if (!shot) continue
       if (event.sourceId === undefined) this.ejections.cancel(shot.id)
@@ -578,6 +657,7 @@ export class ArenaReplica {
       this.offsets.clear()
       this.ejections.clear()
       this.interactions.clear()
+      this.gateContact = 0
       this.predicted = []
       this.notices = []
       previous.clear()
@@ -586,6 +666,7 @@ export class ArenaReplica {
     }
     const newOwned: Cell[] = []
     arena.worldEvents.state = frame.worldEvent
+    this.gateReadyAt = frame.participation?.gateReadyAt ?? 0
     const previousTick = this.latest
     this.latest = arena.tick = frame.tick
     if (this.world.player.id !== frame.self.id) this.world.player = owner(frame.self.id)
@@ -691,6 +772,13 @@ export class ArenaReplica {
       this.credited++
     }
     this.replayOwner()
+    if (
+      frame.worldEvent.kind === 'portals' &&
+      ((frame.baseline && this.gateReadyAt > 0) ||
+        frame.events.some((event) => event.kind === 'transit' && event.owner === self.id)) &&
+      this.gateCell(frame.tick)
+    )
+      this.gateContact = frame.worldEvent.id
     this.offsets.clear()
     this.project()
     this.correction = null

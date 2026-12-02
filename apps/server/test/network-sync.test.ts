@@ -403,3 +403,27 @@ it('credits held motion after the host acknowledges an edge before its local pre
   expect(replica.localTick).toBe(arena.tick)
   expect([...replica.displayCells()][0]!.y).toBeCloseTo([...owner.cells][0]!.y, 8)
 })
+
+it('sends owner objective progress only on change and explicitly clears it after the event', () => {
+  const arena = new Arena(5, 0),
+    owner = arena.addPlayer({ x: 500, y: 500 }),
+    base = new InterestView().frame(arena, owner, 0),
+    writer = new FrameDelta()
+  const first = decodeArenaFrame(encodeArenaFrame(base, undefined, writer))
+  const stats = {
+    goldCollected: 0,
+    massGained: 0,
+    exposureTicks: 0,
+    massDrained: 0,
+    points: 2,
+    qualified: false,
+  }
+  const update = { ...base, baseline: false, participation: stats }
+  const received = decodeArenaFrame(encodeArenaFrame(update, undefined, writer), first)
+  const quiet = encodeArenaFrame({ ...update, participation: { ...stats } }, undefined, writer)
+  expect(quiet.participation).toBeUndefined()
+  expect(decodeArenaFrame(quiet, received).participation).toEqual(stats)
+  const end = encodeArenaFrame({ ...update, participation: null }, undefined, writer)
+  expect(end.participation).toBeNull()
+  expect(decodeArenaFrame(end, received).participation).toBeNull()
+})

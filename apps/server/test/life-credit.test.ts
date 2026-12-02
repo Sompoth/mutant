@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { Arena } from '@mutant-io/simulation'
+import { Arena, idleInput, ticksFor } from '@mutant-io/simulation'
 import { ArenaLife, EventCredits } from '../src/progression/arena-life.js'
 
 it('credits an active event once per guest even if a new life inherits its arena participation report', () => {
@@ -20,4 +20,20 @@ it('credits an active event once per guest even if a new life inherits its arena
   const next = new ArenaLife('guest', credits)
   next.observe(arena, player, () => 'human')
   expect(next.finish(player)?.events).toBe(0)
+})
+
+it('records the first host evolution and completed ability casts in connected-life telemetry', () => {
+  const a = new Arena(51, 0, 'off'),
+    p = a.addPlayer({ x: 500, y: 500 }, 625),
+    life = new ArenaLife('guest', new EventCredits())
+  const observe = () => life.observe(a, p, () => 'human')
+  for (let i = 0; i < ticksFor(2); i++) {
+    a.step()
+    observe()
+  }
+  a.step(new Map([[p.id, { ...idleInput, evolve: 'titan', ability: true }]]))
+  observe()
+  a.step(new Map([[p.id, { ...idleInput, ability: true }]]))
+  observe()
+  expect(life.finish(p)).toMatchObject({ abilityCasts: 1, firstEvolutionSeconds: 2 })
 })

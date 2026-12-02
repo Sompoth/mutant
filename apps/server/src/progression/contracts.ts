@@ -1,4 +1,4 @@
-import type { Appearance, Species } from '@mutant-io/game-config'
+import type { Appearance, Species, FieldReward } from '@mutant-io/game-config'
 import type { GuestProfile } from '@mutant-io/shared'
 
 export class AccountError extends Error {
@@ -9,10 +9,21 @@ export class AccountError extends Error {
     super(message)
   }
 }
+export interface FieldGrant {
+  source: string
+  role: FieldReward
+  opponent?: string
+}
 export interface LifeReceipt {
   id: string
   account: string
   endedAt: Date
+  grants?: FieldGrant[]
+  bestStreak?: number
+  bestMulti?: number
+  escapes?: number
+  abilityCasts?: number
+  firstEvolutionSeconds?: number | null
   seconds: number
   food: number
   humans: number

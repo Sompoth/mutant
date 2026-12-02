@@ -15,7 +15,12 @@ import {
   type RoomStandings,
   type BotObservation,
 } from '@mutant-io/shared'
-import { arenaConfig, networkConfig as net, simulationConfig } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  networkConfig as net,
+  simulationConfig,
+  speciesRules,
+} from '@mutant-io/game-config'
 import type { Cell, EventControl, Entity, PlayerInput } from '@mutant-io/simulation'
 import { GameSession } from '../game/session'
 import type { ArenaEntry } from './lobby'
@@ -217,9 +222,16 @@ export class OnlineSession extends GameSession {
       // Outcomes already shown as confirmed predictions are not replayed.
       for (const e of this.replica.dispatchable) this.dispatch(e)
       for (const e of this.replica.takeNotices())
-        if (e.disrupted)
+        if (e.kind === 'transit') this.actionNotice('Gate crossed')
+        else if (e.kind === 'evolve' && e.species)
+          this.actionNotice(speciesRules[e.species].name + ' equipped')
+        else if (e.disrupted)
           this.actionNotice(
-            e.disrupted === 'shield' ? 'Energy Shield disrupted' : 'Spiky Carapace disrupted',
+            e.disrupted === 'dash'
+              ? 'Rush interrupted'
+              : e.disrupted === 'shield'
+                ? 'Energy Shield disrupted'
+                : 'Spiky Carapace disrupted',
           )
       if (frame.baseline || this.getSnapshot().alive !== (frame.self.diedAt === null))
         this.publish()

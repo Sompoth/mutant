@@ -146,9 +146,7 @@ export function Sandbox({
             {state.shieldSeconds > 0
               ? 'Spawn shield · ' + state.shieldSeconds + 's'
               : state.alive
-                ? (state.species && state.abilityActive > 0
-                    ? speciesRules[state.species].name
-                    : 'Protoform') +
+                ? (state.species ? speciesRules[state.species].name : 'Protoform') +
                   ' · ' +
                   (state.cells > 1 ? 'Divided' : 'Single cell')
                 : 'Life ended'}

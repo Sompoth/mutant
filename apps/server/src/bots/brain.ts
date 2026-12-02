@@ -6,6 +6,7 @@ import {
   botProfiles,
   counterTools,
   speciesChoices,
+  speciesRules,
   type Species,
   type BotDifficulty,
   type BotPersonality,
@@ -206,7 +207,7 @@ export class BotBrain {
         if (prey && preyScore > (food?.score ?? 0))
           choice = this.pursuit(arena, player, lead, prey, hazards, rivals)
         else if (
-          region?.kind === 'golden-rain' &&
+          (region?.kind === 'golden-rain' || region?.kind === 'treasure-zone') &&
           this.personality === 'Farmer' &&
           eventDistance < eventTuning.farmerApproachRange &&
           (eventDistance > region.radius ||
@@ -217,6 +218,22 @@ export class BotBrain {
               ? towards('seek gold', food.body, food.body.id)
               : towards('seek gold', region.center)
         else if (
+          region &&
+          eventDistance < eventTuning.farmerApproachRange &&
+          (region.kind === 'king-arena' || region.kind === 'world-boss') &&
+          this.personality !== 'Survivor'
+        ) {
+          choice = towards('contest objective', region.center)
+          if (
+            region.kind === 'world-boss' &&
+            eventDistance < region.radius &&
+            center.mass > rules.ejectMinRemaining + rules.ejectMass &&
+            arena.tick >= player.ejectAt
+          ) {
+            choice.input.eject = true
+            choice.input.ejectTarget = region.center
+          }
+        } else if (
           region &&
           this.personality === 'Hunter' &&
           eventDistance < eventTuning.hunterApproachRange
@@ -270,12 +287,21 @@ export class BotBrain {
             : 'titan'
     const candidates: (Species | null)[] = [preferred, player.species]
     if (threat) candidates.push('spiky')
+    if (player.species)
+      candidates.unshift(
+        this.personality === 'Hunter'
+          ? 'lancer'
+          : this.personality === 'Survivor'
+            ? 'bastion'
+            : 'wisp',
+      )
     const equip = [...candidates, ...speciesChoices].find(
       (id): id is Species => id !== null && !purchaseFailure(player, id, center.mass),
     )
     if (
       equip &&
       equip !== player.species &&
+      (!player.species || !threat || !!abilityFailure(player, arena.tick)) &&
       (!player.species || player.abilityReadyAt <= arena.tick) &&
       !activeAbility(player, arena.tick)
     ) {
@@ -288,7 +314,7 @@ export class BotBrain {
     ) {
       if (
         choice.activity === 'flee' ||
-        (player.species === 'predator' && choice.activity === 'hunt')
+        (speciesRules[player.species].ability.effect === 'dash' && choice.activity === 'hunt')
       )
         choice.input.ability = true
     }

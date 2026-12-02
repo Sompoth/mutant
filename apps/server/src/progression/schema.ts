@@ -87,6 +87,19 @@ export async function migrate(sql: Sql) {
       await tx`create index playtest_day on playtest_visits(day)`
       await tx`insert into schema_versions(version) values (2)`
     }
+    if (!versions.some((row) => row.version === 3)) {
+      await tx`alter table life_receipts add column ability_casts integer, add column first_evolution_seconds integer`
+      await tx`insert into schema_versions(version) values (3)`
+    }
+    if (!versions.some((row) => row.version === 4)) {
+      await tx`create table field_grants(source uuid primary key, account uuid not null references profiles, day date not null, role text not null, pair_key text not null, unique(day,pair_key))`
+      await tx`create index field_daily on field_grants(account,day)`
+      await tx`insert into schema_versions(version) values(4)`
+    }
+    if (!versions.some((row) => row.version === 5)) {
+      await tx`alter table life_receipts add column best_streak integer,add column best_multi integer,add column escapes integer`
+      await tx`insert into schema_versions(version) values(5)`
+    }
   })
 }
 export async function reconcile(sql: Sql) {

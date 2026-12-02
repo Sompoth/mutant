@@ -268,6 +268,9 @@ export function Collection() {
               'AI defeats': profile.stats.bots,
               'Event participations': profile.stats.events,
               'Peak mass': profile.stats.peak,
+              'Best kill streak': profile.stats.bestStreak ?? 0,
+              'Best multi-kill': profile.stats.bestMulti ?? 0,
+              'Successful escapes': profile.stats.escapes ?? 0,
               'Longest life': profile.stats.bestSeconds + 's',
               'Best rank': profile.stats.bestRank ?? '—',
             }).map(([k, v]) => (

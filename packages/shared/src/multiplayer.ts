@@ -18,8 +18,8 @@ import type {
   Steering,
 } from '@mutant-io/simulation'
 
-/** Version 11 supports cursor-aimed ejection independently of movement. */
-export const ARENA_PROTOCOL = 11
+/** Version 12 adds branching forms and authoritative arena objectives. */
+export const ARENA_PROTOCOL = 12
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -37,6 +37,7 @@ export type BotActivity =
   | 'push hazard'
   | 'leave edge'
   | 'seek gold'
+  | 'contest objective'
   | 'patrol event'
   | 'escape anomaly'
 export interface BotObservation {
@@ -91,7 +92,15 @@ export interface ArenaSnapshot {
   distortion: boolean
   guards: number[]
 }
+export interface PublicBounty {
+  survivalFood: number
+  owner: number
+  until: number
+  x: number
+  y: number
+}
 export interface RoomStandings {
+  bounty?: PublicBounty
   connected: number
   bots?: number
   rows: Ranking[]

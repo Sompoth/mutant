@@ -46,11 +46,13 @@ import {
   type RoomStandings,
 } from '@mutant-io/shared'
 import { LobbyDirectory } from './lobby.js'
+import { Bounties, type BountySettings } from './bounties.js'
 import { every } from './room-timer.js'
 import { InterestView } from './room-snapshot.js'
 import { BotPopulation, shieldSpawn } from './bots/population.js'
 
 export interface ArenaRoomOptions {
+  bounty?: BountySettings
   capacity?: number
   maxRooms?: number
   operations?: Operations
@@ -121,6 +123,7 @@ export function arenaRoom(
   return class PublicArena extends Room {
     private arena!: Arena
     private bots!: BotPopulation
+    private hunts = new Bounties(options.bounty)
     private eventCredits = new EventCredits()
     private looks = new Map<number, Appearance>()
     private unsubscribe: (() => void) | undefined
@@ -446,6 +449,8 @@ export function arenaRoom(
         if (born) this.spawnCue(born)
       }
       this.arena.step(this.commands)
+      this.hunts.advance(this.arena, this.seats.values())
+      this.hunts.revenge(this.arena, this.seats.values())
       for (const e of this.arena.events)
         if (
           e.kind === 'consume' &&
@@ -492,7 +497,17 @@ export function arenaRoom(
     }
     private beginLife(s: Seat) {
       if (!s.admission || privateArena) return
-      s.life = new ArenaLife(s.admission.account, this.eventCredits)
+      s.life = new ArenaLife(s.admission.account, this.eventCredits, (role) => {
+        if (this.writable(s))
+          s.link?.send(
+            'notice',
+            role === 'revenge'
+              ? 'Revenge recorded'
+              : role === 'bounty-survive'
+                ? 'Bounty survived'
+                : 'Bounty claimed',
+          )
+      })
       s.progress = 'tracking'
     }
     private finishLife(s: Seat) {
@@ -584,7 +599,9 @@ export function arenaRoom(
     }
     private publishStandings() {
       const seats = [...this.seats.values()]
+      const bounty = this.hunts.publicState(this.arena)
       const standings: RoomStandings = {
+        ...(bounty ? { bounty } : {}),
         connected: seats.filter((s) => s.link).length,
         bots: this.bots.living,
         rows: seats
@@ -602,6 +619,10 @@ export function arenaRoom(
         !old ||
         old.connected !== standings.connected ||
         old.bots !== standings.bots ||
+        old.bounty?.owner !== bounty?.owner ||
+        old.bounty?.until !== bounty?.until ||
+        old.bounty?.x !== bounty?.x ||
+        old.bounty?.y !== bounty?.y ||
         old.rows.length !== standings.rows.length ||
         standings.rows.some((r, i) => {
           const p = old.rows[i]!
@@ -629,6 +650,7 @@ export function arenaRoom(
       const effects = this.arena.events.slice(firstEvent)
       for (const peer of this.seats.values())
         if (peer !== s && peer.ready) peer.view.collect(this.arena, peer.player, effects)
+      this.hunts.depart(s.player.id, this.arena.tick)
       s.held = 0
       s.link = null
       s.ready = false

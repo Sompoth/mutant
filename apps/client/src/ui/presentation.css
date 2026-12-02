@@ -1710,3 +1710,95 @@
     max-height: 19dvh;
   }
 }
+
+.mutation-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+.mutation-tabs button {
+  border: 1px solid #55737e;
+  border-radius: 5px;
+  background: #102330;
+  color: #a9c8ce;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.mutation-tabs [aria-pressed='true'] {
+  background: #22504e;
+  border-color: #84dfc7;
+  color: #edfffa;
+}
+.evolution-options.branches {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.mutation-lineage {
+  color: var(--species-ink);
+  font-size: 10px;
+}
+.lancer {
+  --sprite-x: 0%;
+  --species-ink: #ffc46d;
+  --species-tint: #433223;
+}
+.bastion {
+  --sprite-x: 50%;
+  --species-ink: #8ee1ca;
+  --species-tint: #213f39;
+}
+.wisp {
+  --sprite-x: 100%;
+  --species-ink: #d9bcff;
+  --species-tint: #3b2b4a;
+}
+.lancer .species-art {
+  filter: sepia(0.6) saturate(1.6);
+}
+.bastion .species-art {
+  filter: hue-rotate(325deg);
+}
+.wisp .species-art {
+  filter: hue-rotate(18deg) saturate(1.4);
+}
+.bounty-mark {
+  color: #ffcb76;
+}
+.evolution-choice {
+  max-height: 75dvh;
+  overflow-y: auto;
+}
+
+.bounty-contract {
+  color: #ffd080;
+  font-size: 0.75rem;
+  padding: 0.4rem 0.6rem;
+}
+
+.mutation-reference {
+  font-size: 0.72rem;
+  color: #c5d8db;
+}
+.mutation-reference summary {
+  cursor: pointer;
+}
+.mutation-reference li {
+  margin: 0.3rem 0;
+}
+
+@media (max-width: 510px) and (min-height: 720px) {
+  .evolution-choice {
+    max-height: calc(50dvh - var(--header) - 144px);
+    overscroll-behavior: contain;
+  }
+  .evolution-choice .mutation-tabs {
+    margin: 0;
+    gap: 3px;
+  }
+  .evolution-choice .mutation-tabs button {
+    padding: 4px;
+    font-size: 10px;
+  }
+  .evolution-choice .mutation-reference {
+    margin-top: 4px;
+  }
+}

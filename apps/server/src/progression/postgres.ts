@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { Sql, TransactionSql } from 'postgres'
 import {
   achievements,
+  fieldLimits,
+  fieldRewards,
   cosmeticCatalog,
   cosmeticsById,
   dailyMissions,
@@ -133,7 +135,7 @@ export class PostgresProgress implements ProgressRepository {
       const [s] = await tx`select count(*)::int as lives, coalesce(sum(seconds),0)::int as seconds,
         coalesce(sum(food),0)::int as food, coalesce(sum(humans),0)::int as humans,
         coalesce(sum(bots),0)::int as bots, coalesce(sum(events),0)::int as events,
-        coalesce(max(peak),0)::int as peak, coalesce(max(seconds),0)::int as "bestSeconds", min(rank) as "bestRank",
+        coalesce(max(peak),0)::int as peak, coalesce(max(seconds),0)::int as "bestSeconds", min(rank) as "bestRank",coalesce(max(best_streak),0)::int as "bestStreak",coalesce(max(best_multi),0)::int as "bestMulti",coalesce(sum(escapes),0)::int as escapes,
         (coalesce(sum(xp),0)+(select coalesce(sum(xp),0) from mission_claims where account=${account}))::int as xp
         from life_receipts where account=${account}`
       const { xp, ...stats } = s as LifeStats & { xp: number }
@@ -158,7 +160,9 @@ export class PostgresProgress implements ProgressRepository {
         crystals: p.crystals,
         owned: inventory.map((i) => String(i.item)),
         equipped: await appearance(tx, account),
-        achievements: achievements.filter((a) => stats[a.metric] >= a.target).map((a) => a.id),
+        achievements: achievements
+          .filter((a) => (stats[a.metric] ?? 0) >= a.target)
+          .map((a) => a.id),
         missions: dailyMissions.map((m) => ({
           id: m.id,
           progress: Math.min(m.target, progress[m.id]),
@@ -173,6 +177,29 @@ export class PostgresProgress implements ProgressRepository {
       r = rules.xp
     await this.transact(async (tx) => {
       await lock(tx, life.account)
+      if ((await tx`select 1 from life_receipts where id=${life.id}`).length) return
+      let bonusXp = 0,
+        bonusCoins = 0
+      if (life.grants?.length) {
+        const [count] =
+          await tx`select count(*)::int as n from field_grants where account=${life.account} and day=${day}`
+        let remaining = fieldLimits.dailyGrants - Number(count!.n)
+        for (const grant of life.grants.slice(0, fieldLimits.maxLifeGrants)) {
+          if (remaining <= 0) break
+          const survival = grant.role === 'bounty-survive'
+          if (!survival && (!grant.opponent || grant.opponent === life.account)) continue
+          const key = survival
+            ? 'survive/' + life.account
+            : [life.account, grant.opponent!].sort().join('/')
+          const inserted =
+            await tx`insert into field_grants(source,account,day,role,pair_key) values(${grant.source},${life.account},${day},${grant.role},${key}) on conflict do nothing returning source`
+          if (inserted.length) {
+            remaining--
+            bonusXp += fieldRewards[grant.role].xp
+            bonusCoins += fieldRewards[grant.role].coins
+          }
+        }
+      }
       const [used] =
         await tx`select coalesce(sum(xp),0)::int as xp, coalesce(sum(coins),0)::int as coins
         from life_receipts where account=${life.account} and day=${day}`
@@ -186,14 +213,17 @@ export class PostgresProgress implements ProgressRepository {
           species.length * r.species +
           life.events * r.event
         : 0
-      const xp = Math.max(0, Math.min(earned, rules.dailyGameplayXp - used!.xp))
+      const xp = Math.max(0, Math.min(earned + bonusXp, rules.dailyGameplayXp - used!.xp))
       const coins = Math.max(
         0,
-        Math.min(Math.floor(earned / rules.xpPerCoin), rules.dailyGameplayCoins - used!.coins),
+        Math.min(
+          Math.floor(earned / rules.xpPerCoin) + bonusCoins,
+          rules.dailyGameplayCoins - used!.coins,
+        ),
       )
       const saved =
-        await tx`insert into life_receipts(id,account,ended_at,day,seconds,food,humans,bots,peak,rank,events,species,xp,coins)
-        values(${life.id},${life.account},${life.endedAt},${day},${life.seconds},${life.food},${life.humans},${life.bots},${life.peak},${life.rank},${life.events},${species}::text[],${xp},${coins})
+        await tx`insert into life_receipts(id,account,ended_at,day,seconds,food,humans,bots,peak,rank,events,species,xp,coins,ability_casts,first_evolution_seconds,best_streak,best_multi,escapes)
+        values(${life.id},${life.account},${life.endedAt},${day},${life.seconds},${life.food},${life.humans},${life.bots},${life.peak},${life.rank},${life.events},${species}::text[],${xp},${coins},${life.abilityCasts ?? null},${life.firstEvolutionSeconds ?? null},${life.bestStreak ?? null},${life.bestMulti ?? null},${life.escapes ?? null})
         on conflict(id) do nothing returning id`
       if (saved.length)
         await changeBalance(tx, life.account, 'coins', coins, 'public-life', life.id)

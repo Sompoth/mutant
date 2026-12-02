@@ -34,6 +34,11 @@ const mergeWait: number[] = [],
   growth: number[] = [],
   shares: number[] = []
 const eventOwners = new Set<string>()
+const leaders = new Set<number>()
+let leader: number | undefined,
+  tenure = 0,
+  longestTenure = 0,
+  leadChanges = 0
 let splitStarts = 0,
   successfulSplits = 0,
   protectedDeaths = 0,
@@ -116,7 +121,8 @@ for (let i = 0; i < seconds * simulationConfig.ticksPerSecond; i++) {
   if (world.tick % simulationConfig.ticksPerSecond === 0) {
     let cells = 0,
       totalMass = 0,
-      largestMass = 0
+      largestMass = 0,
+      largestOwner = 0
     for (const { player, brain } of population.members.values()) {
       peakMass = Math.max(peakMass, player.peakMass)
       if (!player.cells.size) continue
@@ -126,7 +132,10 @@ for (let i = 0; i < seconds * simulationConfig.ticksPerSecond; i++) {
         species = player.species ?? 'protoform'
       exposure[species] = (exposure[species] ?? 0) + 1
       totalMass += center.mass
-      largestMass = Math.max(largestMass, center.mass)
+      if (center.mass > largestMass) {
+        largestMass = center.mass
+        largestOwner = player.id
+      }
       if (player.protectedUntil > world.tick) guardedBotSeconds++
       const age = world.tick - player.bornAt
       if (age >= 30 * simulationConfig.ticksPerSecond && age < 31 * simulationConfig.ticksPerSecond)
@@ -134,15 +143,27 @@ for (let i = 0; i < seconds * simulationConfig.ticksPerSecond; i++) {
           ((center.mass - arenaConfig.startMass) / (age / simulationConfig.ticksPerSecond)) * 60,
         )
       const report = world.worldEvents.report(player.id)
-      if (report && (report.goldCollected || report.exposureTicks))
+      if (
+        report &&
+        (report.goldCollected || report.exposureTicks || ('points' in report && report.points))
+      )
         eventOwners.add(world.worldEvents.state.id + '/' + player.id)
       digest.update(
         [world.tick, player.id, center.x, center.y, center.mass, player.cells.size].join(',') +
           '\n',
       )
     }
-    if (totalMass > 0 && population.members.size === population.target)
+    if (totalMass > 0 && population.members.size === population.target) {
       shares.push(largestMass / totalMass)
+      leaders.add(largestOwner)
+      if (leader === largestOwner) tenure++
+      else {
+        if (leader !== undefined) leadChanges++
+        leader = largestOwner
+        tenure = 1
+      }
+      longestTenure = Math.max(longestTenure, tenure)
+    }
     peakCells = Math.max(peakCells, cells)
     if (population.members.size === population.target) {
       minLiving = Math.min(minLiving, population.living)
@@ -195,6 +216,9 @@ console.log(
       guardedBotSeconds,
       participatingEventOwners: eventOwners.size,
       medianLeaderMassShare: round(percentile(shares, 0.5)),
+      distinctLeaders: leaders.size,
+      leadChanges,
+      longestLeaderTenureSeconds: longestTenure,
       p95LeaderMassShare: round(percentile(shares, 0.95)),
       medianEvolutionSeconds: evolutionAges.length ? round(percentile(evolutionAges, 0.5)) : null,
       completedLives: lives.length,

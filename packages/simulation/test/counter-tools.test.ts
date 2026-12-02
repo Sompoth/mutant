@@ -244,3 +244,14 @@ it('pays for a refill proportionally from all owned cells', () => {
     expect(arena.index.query(cell.x - 1, cell.y - 1, cell.x + 1, cell.y + 1)).toContain(cell)
   }
 })
+
+it('interrupts a specialist dash in its windup once and preserves charged cooldown', () => {
+  const { a, defender, cast } = encounter('lancer')
+  cast({}, { evolve: 'predator' })
+  cast({ tool: 'wave' }, { evolve: 'lancer', ability: true })
+  expect(defender.abilityUntil).toBe(0)
+  expect(defender.abilityReadyAt).toBeGreaterThan(a.tick)
+  expect(defender.charges.lancer).toBe(1)
+  expect(a.events.filter((e) => e.cancelledBy === 'wave')).toHaveLength(1)
+  expect(a.events.find((e) => e.tool === 'wave')?.disrupted).toBe('dash')
+})

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { speciesChoices, speciesRules } from '@mutant-io/game-config'
+import { speciesChoices, speciesRules, mutationParents } from '@mutant-io/game-config'
 import { Arena, groupCenter } from '@mutant-io/simulation'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
@@ -63,6 +63,17 @@ for (const species of speciesChoices)
         ).toBe(true)
       }
       const rule = speciesRules[species]
+      const parent = mutationParents[species]?.[0]
+      if (parent) {
+        await choice
+          .getByRole('button', { name: 'Buy ' + speciesRules[parent].ability.name })
+          .click()
+        await expect.poll(() => player.species).toBe(parent)
+        await page.getByRole('button', { name: 'Ability shop', exact: true }).click()
+        await choice.getByRole('button', { name: 'Mutation tree', exact: true }).click()
+        await expect(choice).toContainText(rule.name)
+        await page.screenshot({ path: info.outputPath(species + '-tree.png') })
+      }
       await choice.getByRole('button', { name: 'Buy ' + rule.ability.name }).click()
       await expect(choice).toHaveCount(0)
       const control = page.getByRole('button', { name: 'Use ' + rule.ability.name }),
@@ -76,7 +87,7 @@ for (const species of speciesChoices)
       if (isMobile) await control.tap()
       else await page.keyboard.press('q')
       await expect.poll(() => player.abilityReadyAt).toBeGreaterThan(0)
-      if (species === 'phantom') {
+      if (rule.ability.effect === 'phase') {
         await expect.poll(() => peer.frame?.distortion && !peer.bodies.has(c.id)).toBe(true)
         await expect(status).toContainText('Active')
         await page.screenshot({ path: info.outputPath('phase-owner.png') })
@@ -95,9 +106,11 @@ for (const species of speciesChoices)
               .some((e) => e.kind === 'ability-start' && e.owner === player.id),
           )
           .toBe(true)
-        if (species === 'predator') {
+        if (rule.ability.effect === 'dash') {
           await expect.poll(() => Math.hypot(c.x - start.x, c.y - start.y)).toBeGreaterThan(130)
-          expect(world.massFlow.abilitySpent).toBe(rule.ability.cost)
+          expect(world.massFlow.abilitySpent).toBe(
+            rule.ability.cost + (parent ? speciesRules[parent].ability.cost : 0),
+          )
         } else {
           await expect(status).toContainText('Active')
           await expect

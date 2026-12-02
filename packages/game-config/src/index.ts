@@ -1,4 +1,5 @@
 export * from './progression.js'
+export * from './field.js'
 
 export * from './evolution.js'
 export * from './counter-tools.js'
@@ -31,6 +32,8 @@ export const arenaConfig = Object.freeze({
   separationPerSecond: 9,
   metabolicFloor: 10,
   metabolicRatePerSecond: 0.002,
+  apexMassThreshold: 1200,
+  apexSurplusDecayPerSecond: 0.0015,
   decayAboveMass: 240,
   decayPerSecond: 0.004,
   maxCells: 16,

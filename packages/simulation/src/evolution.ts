@@ -1,6 +1,7 @@
 import {
   arenaConfig,
   firstUnlockMass,
+  mutationParents,
   speciesChoices,
   speciesRules,
   type Species,
@@ -11,6 +12,10 @@ export function canEvolve(player: Player, species?: Species) {
   return (
     player.diedAt === null &&
     player.cells.size > 0 &&
+    (!species ||
+      !mutationParents[species] ||
+      player.charges[species] !== undefined ||
+      (!!player.species && mutationParents[species]!.includes(player.species))) &&
     player.peakMass >= (species ? speciesRules[species].unlockMass : firstUnlockMass)
   )
 }
@@ -41,18 +46,28 @@ export function packMassFailure(mass: number, cost: number) {
     return 'Needs ' + (arenaConfig.metabolicFloor + cost) + ' current mass.'
   return undefined
 }
+function unlockFailure(player: Player, id: Species) {
+  if (player.peakMass < speciesRules[id].unlockMass)
+    return 'Requires ' + speciesRules[id].unlockMass + ' peak mass.'
+  const parents = mutationParents[id]
+  return parents
+    ? 'Equip ' + parents.map((s) => speciesRules[s].name).join(' or ') + '.'
+    : 'Respawn to evolve.'
+}
 export function abilityPackFailure(player: Player, id: Species, mass: number) {
-  if (!canEvolve(player, id)) return 'Requires ' + speciesRules[id].unlockMass + ' peak mass.'
+  if (!canEvolve(player, id)) return unlockFailure(player, id)
   return packMassFailure(mass, speciesRules[id].ability.cost)
 }
 export function purchaseFailure(player: Player, id: Species, mass: number) {
-  if (!canEvolve(player, id)) return 'Requires ' + speciesRules[id].unlockMass + ' peak mass.'
+  if (!canEvolve(player, id)) return unlockFailure(player, id)
   if (player.charges[id] === 0) return 'Pack spent. Refill to equip.'
   if (player.charges[id] === undefined) return packMassFailure(mass, speciesRules[id].ability.cost)
   return undefined
 }
 export function activeForm(player: FormState | undefined, tick: number) {
-  return player?.species && player.abilityUntil > tick ? speciesRules[player.species] : undefined
+  return player?.species && (player.abilityUntil > tick || mutationParents[player.species])
+    ? speciesRules[player.species]
+    : undefined
 }
 export function absorptionRatio(defender: FormState, tick: number) {
   return arenaConfig.consumeRatio * (activeForm(defender, tick)?.defenderRatio ?? 1)

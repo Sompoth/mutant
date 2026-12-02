@@ -1,3 +1,4 @@
+import { formColors } from '@mutant-io/game-config'
 import { Container, Sprite } from 'pixi.js'
 import type { ArenaEvent } from '@mutant-io/simulation'
 import type { LightArt } from './atmosphere'
@@ -23,6 +24,7 @@ const colors = {
   'ability-start': 0xd7f2ff,
   'ability-end': 0x8da9c6,
   spawn: 0x7fffe0,
+  transit: 0x74dded,
   split: 0x83efff,
   eject: 0xffcc7b,
   merge: 0xb1b7ff,
@@ -103,9 +105,7 @@ export class FieldFeedback {
   }
   event(e: ArenaEvent, local: boolean) {
     if (this.settings.reduced) return
-    const color = e.species
-        ? { predator: 0xff875d, titan: 0x91d6ff, spiky: 0xffcc62, phantom: 0xd6aaff }[e.species]
-        : colors[e.kind],
+    const color = e.species ? formColors[e.species] : colors[e.kind],
       r = e.radius
     if (e.kind === 'feed' || e.kind === 'merge' || e.kind === 'consume') {
       this.emit(
@@ -120,6 +120,9 @@ export class FieldFeedback {
         false,
         e.cellId,
       )
+    }
+    if (e.finish && (e.finish.revenge || e.finish.multi >= 2 || e.finish.streak >= 3)) {
+      this.emit(e.x, e.y, 0, 0, r * 2.3, 1.5, 0.65, e.finish.revenge ? 0xff886e : 0xffce6a, true)
     }
     if (e.kind === 'evolve') {
       this.emit(e.x, e.y, 0, 0, r * 2.45, -0.55, 0.6, color, true)

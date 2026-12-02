@@ -60,6 +60,10 @@ const cues: Record<Cue, readonly Note[]> = {
     [190, 48, 0.54, 0, 'triangle'],
     [125, 50, 0.38, 0.12, 'sine'],
   ],
+  transit: [
+    [330, 880, 0.25, 0, 'sine'],
+    [660, 440, 0.16, 0.09, 'triangle'],
+  ],
   spawn: [
     [196, 294, 0.28, 0, 'sine'],
     [294, 440, 0.32, 0.11, 'sine'],

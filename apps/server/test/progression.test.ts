@@ -50,6 +50,26 @@ describe('PostgreSQL progression', () => {
       ...patch,
     }
   }
+  it('serializes paired bounty grants and retries across rooms and reversed accounts', async () => {
+    const a = await guest(),
+      b = await guest()
+    const grants = [{ source: randomUUID(), role: 'bounty-hunt' as const, opponent: b.account }]
+    const first = life(a.account, { food: 0, bots: 0, events: 0, species: [], seconds: 0, grants })
+    await Promise.all([
+      db.repo.record(first),
+      db.repo.record(first),
+      db.repo.record({ ...first, id: randomUUID() }),
+    ])
+    await db.repo.record({
+      ...first,
+      id: randomUUID(),
+      account: b.account,
+      grants: [{ source: randomUUID(), role: 'revenge', opponent: a.account }],
+    })
+    expect((await db.repo.profile(a.account)).coins).toBe(8)
+    expect((await db.repo.profile(b.account)).coins).toBe(0)
+    expect(await reconcile(db.sql)).toEqual([])
+  })
   it('authenticates issued secrets, renews and revokes sessions and single-use admissions', async () => {
     const registered = await post('session'),
       header = registered.headers.get('set-cookie')!
@@ -84,7 +104,7 @@ describe('PostgreSQL progression', () => {
   })
   it('deduplicates life and mission rewards, tracks bots and records, and resets on UTC midnight', async () => {
     const { account } = await guest(),
-      receipt = life(account)
+      receipt = life(account, { bestStreak: 1, bestMulti: 1, escapes: 1 })
     await Promise.all([db.repo.record(receipt), db.repo.record(receipt)])
     const p = await db.repo.profile(account)
     expect(p.stats).toEqual({
@@ -96,11 +116,14 @@ describe('PostgreSQL progression', () => {
       peak: 250,
       bestRank: 3,
       bestSeconds: 300,
+      bestStreak: 1,
+      bestMulti: 1,
+      escapes: 1,
       events: 1,
     })
     expect(p.xp).toBe(61)
     expect(p.coins).toBe(15)
-    expect(p.achievements).toContain('forager')
+    expect(p.achievements).toEqual(expect.arrayContaining(['forager', 'escape']))
     expect(p.missions.find((m) => m.id === 'hunt')?.progress).toBe(0)
     expect(p.missions.find((m) => m.id === 'adapt')?.progress).toBe(2)
     await expect(db.repo.claim(account, p.day, 'hunt')).rejects.toThrow(/progress/)

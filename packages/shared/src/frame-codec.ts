@@ -199,6 +199,22 @@ export class FrameDelta {
     this.world = state
     return changed
   }
+  private participation: ArenaSnapshot['participation'] = null
+  participationChanged(value: ArenaSnapshot['participation'], baseline: boolean) {
+    const last = this.participation
+    this.participation = value
+    if (baseline) return value !== null
+    if (!value || !last) return value !== last
+    return (
+      value.goldCollected !== last.goldCollected ||
+      value.massGained !== last.massGained ||
+      value.exposureTicks !== last.exposureTicks ||
+      value.massDrained !== last.massDrained ||
+      value.points !== last.points ||
+      value.qualified !== last.qualified ||
+      value.gateReadyAt !== last.gateReadyAt
+    )
+  }
   private fields = new Map<string, unknown>()
   write(self: OwnerState, baseline: boolean) {
     if (baseline) this.fields.clear()
@@ -246,7 +262,13 @@ export function encodeArenaFrame(
     ...(baseline ? { baseline: true } : {}),
     ...(baseline || !patch ? { self } : Object.keys(patch).length ? { ownerChanges: patch } : {}),
     ...(!writer || writer.worldChanged(worldEvent, baseline) ? { worldEvent } : {}),
-    ...(participation ? { participation } : {}),
+    ...((
+      writer
+        ? writer.participationChanged(participation, baseline)
+        : participation !== null || !baseline
+    )
+      ? { participation }
+      : {}),
     ...(bodies.length ? { bodies: bodies.map((b) => bodyRow(b, cache)) } : {}),
     ...(removed.length ? { removed } : {}),
     ...(events.length ? { events } : {}),
@@ -257,7 +279,8 @@ export function encodeArenaFrame(
 }
 export function decodeArenaFrame(
   frame: ArenaWireFrame,
-  previous?: Pick<ArenaSnapshot, 'worldEvent' | 'self'>,
+  previous?: Pick<ArenaSnapshot, 'worldEvent' | 'self'> &
+    Partial<Pick<ArenaSnapshot, 'participation'>>,
 ): ArenaSnapshot {
   const { ownerChanges, self, bodies, ...rest } = frame
   const last = frame.baseline ? undefined : previous
@@ -269,7 +292,8 @@ export function decodeArenaFrame(
     worldEvent,
     self: self ?? { ...last!.self, ...ownerChanges },
     bodies: bodies?.map(decodeBody) ?? [],
-    participation: frame.participation ?? null,
+    participation:
+      frame.participation === undefined ? (last?.participation ?? null) : frame.participation,
     removed: frame.removed ?? [],
     events: frame.events ?? [],
     forms: frame.forms ?? [],

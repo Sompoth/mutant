@@ -1,4 +1,4 @@
-import { worldEventRules } from '@mutant-io/game-config'
+import { objectiveColors, worldEventRules, simulationConfig } from '@mutant-io/game-config'
 import { eventRegion, type WorldEventState } from '@mutant-io/simulation'
 import { Container, Graphics, Sprite, Texture } from 'pixi.js'
 
@@ -21,22 +21,28 @@ export class EventField {
     top: number,
     right: number,
     bottom: number,
+    tick: number,
   ) {
     const region = eventRegion(event)
     this.node.visible =
       !!region &&
-      region.center.x + region.radius >= left &&
-      region.center.y + region.radius >= top &&
-      region.center.x - region.radius <= right &&
-      region.center.y - region.radius <= bottom
+      ((region.center.x + region.radius >= left &&
+        region.center.y + region.radius >= top &&
+        region.center.x - region.radius <= right &&
+        region.center.y - region.radius <= bottom) ||
+        (!!event.exit &&
+          event.exit.x + region.radius >= left &&
+          event.exit.x - region.radius <= right &&
+          event.exit.y + region.radius >= top &&
+          event.exit.y - region.radius <= bottom))
     if (!region || !this.node.visible) return
     const { center, radius: r } = region
-    if (this.last !== event) {
+    if (this.last?.id !== event.id || this.last?.phase !== event.phase) {
       this.last = event
       this.node.position.set(center.x, center.y)
       const gold = region.kind === 'golden-rain',
         warn = event.phase === 'announced',
-        ink = gold ? 0xffc552 : 0xd5a3ff
+        ink = objectiveColors[region.kind]
       const g = this.boundary.clear()
       g.circle(0, 0, r)
         .fill({ color: ink, alpha: warn ? 0.022 : 0.05 })
@@ -49,9 +55,9 @@ export class EventField {
       }
       g.stroke({ color: ink, width: 3, alpha: 0.72 })
       this.arms.clear()
-      this.arms.visible = !gold
+      this.arms.visible = region.kind === 'black-hole'
       this.tracers.visible = gold && !warn
-      if (!gold) {
+      if (region.kind === 'black-hole') {
         const core = worldEventRules['black-hole'].coreRadius
         g.circle(0, 0, core)
           .fill({ color: 0x29162e, alpha: warn ? 0.28 : 0.65 })
@@ -68,6 +74,27 @@ export class EventField {
         g.circle(0, 0, core * 0.3)
           .fill({ color: 0x120e21, alpha: 0.8 })
           .stroke({ color: ink, width: 3, alpha: 0.68 })
+      } else if (!gold) {
+        const sides = region.kind === 'world-boss' ? 9 : region.kind === 'king-arena' ? 5 : 4
+        const core =
+          region.kind === 'world-boss' ? worldEventRules['world-boss'].coreRadius : r * 0.4
+        for (let i = 0; i < sides * 2; i++) {
+          const a = (i * Math.PI) / sides,
+            dist = i % 2 ? core * 0.68 : core
+          const x = Math.sin(a) * dist,
+            y = Math.cos(a) * dist
+          if (i) g.lineTo(x, y)
+          else g.moveTo(x, y)
+        }
+        g.closePath().fill({ color: ink, alpha: 0.24 }).stroke({ color: ink, width: 4, alpha: 0.8 })
+        if (event.exit) {
+          const dx = event.exit.x - center.x,
+            dy = event.exit.y - center.y
+          g.circle(dx, dy, r)
+            .fill({ color: ink, alpha: 0.08 })
+            .stroke({ color: ink, width: 4, alpha: 0.8 })
+          g.circle(dx, dy, r * 0.5).stroke({ color: ink, width: 3, alpha: 0.6 })
+        }
       } else if (!warn) {
         for (let i = 0; i < 32; i++) {
           let drop = this.rain[i]
@@ -89,6 +116,13 @@ export class EventField {
         }
       }
     }
+    this.boundary.alpha =
+      region.kind === 'world-boss' &&
+      event.pulseAt !== undefined &&
+      !quiet &&
+      event.pulseAt - tick < simulationConfig.ticksPerSecond
+        ? 0.73 + 0.27 * Math.cos(seconds * 16)
+        : 1
     const time = quiet ? 0 : seconds
     if (this.arms.visible) this.arms.rotation = time * 0.18
     if (this.tracers.visible)

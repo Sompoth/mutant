@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { progressionRules, simulationConfig, type Species } from '@mutant-io/game-config'
+import {
+  fieldLimits,
+  combatRules,
+  progressionRules,
+  simulationConfig,
+  type Species,
+} from '@mutant-io/game-config'
 import { eventRunning, type Arena, type Player } from '@mutant-io/simulation'
-import type { LifeReceipt } from './contracts.js'
+import type { FieldGrant, LifeReceipt } from './contracts.js'
 
 /** Each room event can credit an account once, including across respawns and simultaneous seats. */
 export class EventCredits {
@@ -13,13 +19,20 @@ export class EventCredits {
       this.eventId = state.id
       this.accounts.clear()
     }
-    if (!eventRunning(state) || this.accounts.has(account)) return false
+    if (
+      (!eventRunning(state) && (state.phase !== 'completed' || state.cancelled)) ||
+      this.accounts.has(account)
+    )
+      return false
     const participation = arena.worldEvents.report(player.id)
     if (
       !participation ||
-      (participation.goldCollected === 0 &&
-        participation.exposureTicks <
-          simulationConfig.ticksPerSecond * progressionRules.eventExposureSeconds)
+      (state.kind === 'golden-rain'
+        ? participation.goldCollected === 0
+        : state.kind === 'black-hole'
+          ? participation.exposureTicks <
+            simulationConfig.ticksPerSecond * progressionRules.eventExposureSeconds
+          : !participation.qualified)
     )
       return false
     this.accounts.add(account)
@@ -31,14 +44,31 @@ export class EventCredits {
 export class ArenaLife {
   private readonly id = randomUUID()
   private ticks = 0
+  private casts = 0
+  private firstEvolution: number | null = null
   private species = new Set<Species>()
   private events = 0
   private humans = 0
   private bots = 0
+  private lastQualifyingKill = -Infinity
+  private multi = 0
+  private bestMulti = 0
+  private grants: FieldGrant[] = []
+  award(grant: FieldGrant) {
+    if (
+      !this.finished &&
+      this.grants.length < fieldLimits.maxLifeGrants &&
+      !this.grants.some((g) => g.source === grant.source)
+    ) {
+      this.grants.push(grant)
+      this.onFieldGrant?.(grant.role)
+    }
+  }
   finished = false
   constructor(
     private account: string,
     private credited: EventCredits,
+    private onFieldGrant?: (role: FieldGrant['role']) => void,
   ) {}
   observe(
     arena: Arena,
@@ -52,6 +82,13 @@ export class ArenaLife {
     for (let i = 0; i < arena.events.length; i++) {
       const hit = arena.events[i]!,
         death = arena.events[i + 1]
+      if (hit.owner === player.id) {
+        if (hit.kind === 'ability-start') this.casts++
+        if (hit.kind === 'evolve' && this.firstEvolution === null)
+          this.firstEvolution = Math.floor(
+            (arena.tick - player.bornAt) / simulationConfig.ticksPerSecond,
+          )
+      }
       if (
         hit.kind === 'consume' &&
         hit.owner === player.id &&
@@ -60,6 +97,15 @@ export class ArenaLife {
         death.cellId === hit.sourceId
       ) {
         const kind = victimKind(hit.victimOwner)
+        if (kind !== 'same-account') {
+          this.multi =
+            arena.tick - this.lastQualifyingKill <=
+            combatRules.multiKillSeconds * simulationConfig.ticksPerSecond
+              ? this.multi + 1
+              : 1
+          this.lastQualifyingKill = arena.tick
+          this.bestMulti = Math.max(this.bestMulti, this.multi)
+        }
         if (kind === 'bot') this.bots++
         if (kind === 'human') this.humans++
       }
@@ -72,6 +118,12 @@ export class ArenaLife {
       id: this.id,
       account: this.account,
       endedAt: new Date(),
+      ...(this.grants.length ? { grants: this.grants } : {}),
+      abilityCasts: this.casts,
+      bestStreak: this.humans + this.bots,
+      bestMulti: this.bestMulti,
+      escapes: player.combat?.escapes ?? 0,
+      firstEvolutionSeconds: this.firstEvolution,
       seconds: Math.floor(this.ticks / simulationConfig.ticksPerSecond),
       peak: Math.round(player.peakMass),
       rank: player.bestRank,

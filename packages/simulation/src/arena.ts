@@ -50,6 +50,7 @@ import {
 } from './absorption.js'
 import { AbsorptionHistory, rewindTicks, type RewindDecision } from './absorption-history.js'
 import { RivalMotion, type SweptContact } from './rival-motion.js'
+import { CombatRecords } from './combat-records.js'
 import { WorldEvents } from './world-events.js'
 import { SpatialHash } from './spatial-hash.js'
 import { launchPellet, pelletImpact, pushHazard, stepHazard, stepPellet } from './ejection.js'
@@ -77,6 +78,7 @@ export interface RivalDecision {
 }
 /** One host owns this world. Only step advances time; rendering reads it between steps. */
 export class Arena {
+  private readonly combat = new CombatRecords()
   readonly worldEvents: WorldEvents
   tick = 0
   foodCount = 0
@@ -170,6 +172,46 @@ export class Arena {
       this.remove(food)
     }
   }
+  expireObjectivePellet(pellet: Pellet) {
+    if (this.entities.get(pellet.id) !== pellet) return false
+    this.massFlow.expired += pellet.mass
+    this.remove(pellet)
+    return true
+  }
+  transferThroughGate(player: Player, entry: Point, exit: Point) {
+    const dx = exit.x - entry.x,
+      dy = exit.y - entry.y
+    for (const cell of player.cells) {
+      const x = cell.x + dx,
+        y = cell.y + dy,
+        r = cell.radius
+      if (x < r || y < r || x > rules.size - r || y > rules.size - r) return false
+      if (
+        this.index
+          .query(
+            x - r - rules.spawnClearance,
+            y - r - rules.spawnClearance,
+            x + r + rules.spawnClearance,
+            y + r + rules.spawnClearance,
+          )
+          .some(
+            (e) =>
+              (e.kind === 'hazard' || (e.kind === 'cell' && e.owner !== player.id)) &&
+              Math.hypot(x - e.x, y - e.y) <= r + e.radius + rules.spawnClearance,
+          )
+      )
+        return false
+    }
+    for (const cell of player.cells) {
+      cell.x += dx
+      cell.y += dy
+      cell.previousX = cell.x
+      cell.previousY = cell.y
+      this.breakCellHistory(cell.id)
+      this.index.update(cell)
+    }
+    return true
+  }
   addHazard(point: Point) {
     const hazard = this.add<Hazard>({
       id: this.nextId++,
@@ -230,6 +272,7 @@ export class Arena {
       foodEaten: 0,
       cellsEaten: 0,
       opponentsDefeated: 0,
+      combat: null,
       partialLosses: 0,
       bestRank: null,
       lastSpecies: null,
@@ -286,6 +329,7 @@ export class Arena {
       this.remove(cell)
     }
     this.worldEvents.forgetOwner(id)
+    this.combat.forget(id)
     this.players.delete(id)
     this.deathPoints.delete(id)
   }
@@ -295,6 +339,7 @@ export class Arena {
     const point = this.findSpawn(undefined, 0, this.deathPoints.get(id))
     if (point) {
       this.deathPoints.delete(id)
+      this.worldEvents.respawn(id)
       this.newCell(player, point, rules.startMass)
       Object.assign(player, {
         ...neutralEvolution(counterToolStartingUses),
@@ -305,6 +350,7 @@ export class Arena {
         foodEaten: 0,
         cellsEaten: 0,
         opponentsDefeated: 0,
+        combat: null,
         partialLosses: 0,
         bestRank: null,
         lastSpecies: null,
@@ -375,13 +421,16 @@ export class Arena {
       fromY: from.y,
     })
   }
-  cancelAbility(player: Player) {
+  cancelAbility(player: Player, cause?: ArenaEvent['cancelledBy']) {
     if (!player.abilityUntil) return
     this.spikeContacts.delete(player.id)
     player.abilityUntil = 0
     player.revealedUntil = 0
     const first = player.cells.values().next().value
-    if (first) this.record('ability-end', first)
+    if (first) {
+      this.record('ability-end', first)
+      if (cause) this.events[this.events.length - 1]!.cancelledBy = cause
+    }
   }
   private spendPackMass(player: Player, totalMass: number, cost: number) {
     const fraction = 1 - cost / totalMass
@@ -418,7 +467,7 @@ export class Arena {
     if (player.abilityUntil && this.tick >= player.abilityUntil) this.cancelAbility(player)
     const aggressive = input.split || input.eject
     if (aggressive && activeAbility(player, this.tick)?.cancelsOnAggression)
-      this.cancelAbility(player)
+      this.cancelAbility(player, 'aggression')
     const equip = input.evolve ?? (input.cycle ? nextPurchased(player) : undefined)
     if (input.cycle && !equip)
       this.actionFailures.set(player.id, 'Buy a pack with available charges.')
@@ -728,6 +777,7 @@ export class Arena {
       if (rival.cells.size) rival.partialLosses++
       else {
         player.opponentsDefeated++
+        this.events[this.events.length - 1]!.finish = this.combat.defeat(this.tick, player, rival)
         this.record('death', target)
       }
     }
@@ -835,10 +885,14 @@ export class Arena {
     for (const cell of actors)
       if (this.entities.has(cell.id)) this.interact(cell, inputs?.get(cell.owner)?.view, deferred)
     this.resolveHistoricalContacts(deferred)
+    this.worldEvents.resolveObjectives(this)
     const ranked: { player: Player; mass: number }[] = []
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
-      const { mass } = groupCenter(player)
+      const center = groupCenter(player),
+        mass = center.mass
+      if ((this.tick + player.id) % simulationConfig.ticksPerSecond === 0)
+        this.combat.observe(this, player, center)
       player.peakMass = Math.max(player.peakMass, mass)
       let livingMass = mass
       if (
@@ -846,7 +900,11 @@ export class Arena {
         mass > rules.metabolicFloor
       ) {
         // Charge the living group once, so splitting cannot protect mass from decay.
-        const loss = Math.min(mass - rules.metabolicFloor, mass * rules.metabolicRatePerSecond)
+        const loss = Math.min(
+          mass - rules.metabolicFloor,
+          mass * rules.metabolicRatePerSecond +
+            Math.max(0, mass - rules.apexMassThreshold) * rules.apexSurplusDecayPerSecond,
+        )
         for (const cell of player.cells) {
           setMass(cell, cell.mass * (1 - loss / mass))
           this.index.update(cell)

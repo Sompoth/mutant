@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { arenaConfig, worldEventRules } from '@mutant-io/game-config'
+import { arenaConfig, worldEventRules, worldEventKinds } from '@mutant-io/game-config'
 import { Arena, ticksFor } from '@mutant-io/simulation'
 
 if (!global.gc) throw Error('Run pnpm profile:events to enable heap sampling.')
@@ -16,7 +16,7 @@ let peakDrops = 0,
   peakMoving = 0
 for (let cycle = 1; cycle <= 120; cycle++) {
   const events = arena.worldEvents,
-    kind = cycle % 2 ? 'golden-rain' : 'black-hole'
+    kind = worldEventKinds[(cycle - 1) % worldEventKinds.length]!
   arena.setPlayerMass(player.id, 300)
   assert(events.trigger(arena, kind, center))
   const stop = events.state.until + ticksFor(cycle % 4 < 2 ? worldEventRules[kind].duration : 12)

@@ -49,11 +49,12 @@ function disrupt(
   const rival = arena.players.get(hit.owner)!
   const effect = activeAbility(rival, arena.tick)?.effect
   const disrupted = effect === 'shield' || effect === 'spikes' ? effect : undefined
-  if (disrupted) arena.cancelAbility(rival)
+  if (disrupted) arena.cancelAbility(rival, 'disruptor')
   return disrupted ? { ...path, disrupted } : path
 }
 
 function pulse(arena: Arena, caster: Player, origin: Cell, tool: 'dust' | 'wave') {
+  let interrupted = false
   const reach = origin.radius + counterTools[tool].range
   for (const cell of arena.index.query(
     origin.x - reach,
@@ -74,6 +75,10 @@ function pulse(arena: Arena, caster: Player, origin: Cell, tool: 'dust' | 'wave'
           arena.tick + ticksFor(counterTools.dust.revealSeconds),
         )
     } else if (!isPhased(rival, arena.tick)) {
+      if (activeAbility(rival, arena.tick)?.effect === 'dash') {
+        arena.cancelAbility(rival, 'wave')
+        interrupted = true
+      }
       const rule = counterTools.wave
       const gap = Math.max(0, distance - origin.radius - cell.radius)
       const push = rule.impulse * (1 - (0.5 * gap) / rule.range)
@@ -84,6 +89,7 @@ function pulse(arena: Arena, caster: Player, origin: Cell, tool: 'dust' | 'wave'
       cell.impulseY = y / scale
     }
   }
+  return interrupted
 }
 
 export function counterToolFailure(player: Player, tool: CounterTool, tick: number) {
@@ -105,14 +111,18 @@ export function castCounterTool(arena: Arena, caster: Player, tool: CounterTool)
   caster.toolCharges[tool]--
   caster.toolReadyAt[tool] = arena.tick + ticksFor(counterTools[tool].cooldown)
   caster.protectedUntil = 0
-  if (isPhased(caster, arena.tick)) arena.cancelAbility(caster)
+  if (isPhased(caster, arena.tick)) arena.cancelAbility(caster, 'aggression')
   const hit = tool === 'disruptor' ? disrupt(arena, caster, origin) : undefined
   const end = hit ?? origin
-  if (tool !== 'disruptor') pulse(arena, caster, origin, tool)
+  const interrupted = tool !== 'disruptor' && pulse(arena, caster, origin, tool)
   arena.events.push({
     kind: 'tool',
     tool,
-    ...(hit?.disrupted ? { disrupted: hit.disrupted } : {}),
+    ...(hit?.disrupted
+      ? { disrupted: hit.disrupted }
+      : interrupted
+        ? { disrupted: 'dash' as const }
+        : {}),
     ...(hit?.ricochets.length ? { ricochets: hit.ricochets } : {}),
     owner: caster.id,
     cellId: origin.id,
