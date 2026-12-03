@@ -196,12 +196,13 @@ export async function observeDraws(page: Page) {
       if (!probe.target || live.network?.state !== 'live') return
       const c = live.world.arena.entities.get(probe.target),
         clock = live.replica.clock
+      const { membranes } = (event as CustomEvent<{ membranes?: DuelDraw['membranes'] }>).detail
       probe.draws.push({
         t: performance.timeOrigin + performance.now(),
         tick: live.world.arena.tick,
         owner: live.world.player.id,
         playout: clock.displayTick,
-        membranes: (event as CustomEvent<{ membranes?: DuelDraw['membranes'] }>).detail.membranes,
+        ...(membranes ? { membranes } : {}),
         sinceArrival: performance.now() - clock.lastArrival,
         steering: live.currentSteering(),
         hit,
