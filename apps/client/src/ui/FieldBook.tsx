@@ -70,7 +70,7 @@ export default function FieldBook({
     tell('')
     try {
       await work()
-      await refresh(true)
+      await refresh(!me || tab === 'Account' || tab === 'Profile')
       if (alive.current) {
         revise((n) => n + 1)
         tell(success)
@@ -129,6 +129,7 @@ export default function FieldBook({
             {error}
           </p>
         )}
+        {busy && !message && <p role="status">Updating field network…</p>}
         {message && (
           <p className="field-success" role="status">
             {message}

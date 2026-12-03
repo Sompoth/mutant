@@ -26,7 +26,10 @@ async function request<T>(action: string, data?: Record<string, string>): Promis
   })
   const result = await response.json().catch(() => null)
   if (!response.ok || !result)
-    throw new GuestError(response.status, result?.error || 'Progress storage is unavailable.')
+    throw new GuestError(
+      response.ok ? 503 : response.status,
+      result?.error || 'Progress storage is unavailable.',
+    )
   return result as T
 }
 let opening: Promise<unknown> | undefined
@@ -45,9 +48,19 @@ export async function readProfile() {
   await session()
   return request<GuestProfile>('profile')
 }
-export async function arenaCredential() {
-  await session()
-  return (await request<{ ticket: string }>('ticket', {})).ticket
+export async function arenaCredential(accountRequired = false) {
+  const issue = async () => {
+    await session()
+    return (await request<{ ticket: string }>('ticket', {})).ticket
+  }
+  try {
+    return await issue()
+  } catch (error) {
+    if (!accountRequired) return undefined
+    if (!(error instanceof GuestError) || error.status < 500) throw error
+    // A social reservation can only admit its owner. Retry before consuming the room grant.
+    return issue()
+  }
 }
 export async function accountAction(action: string, data: Record<string, string> = {}) {
   const result = await request<GuestProfile>(action, data)

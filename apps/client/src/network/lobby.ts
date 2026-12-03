@@ -4,7 +4,7 @@ export type ArenaEntry =
   | { kind: 'quick' }
   | { kind: 'public'; id: string }
   | { kind: 'create'; ticket: string }
-  | { kind: 'invite'; id: string; ticket: string }
+  | { kind: 'invite'; id: string; ticket: string; accountRequired?: true }
 async function request<T>(path: string, signal: AbortSignal, body?: unknown): Promise<T> {
   let response: Response
   try {

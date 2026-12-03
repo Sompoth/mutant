@@ -90,14 +90,14 @@ export class OnlineSession extends GameSession {
     this.network!.detail = 'Connecting to the arena…'
     this.publish()
     try {
-      const credential = await arenaCredential().catch(() => undefined)
+      const e = this.entry
+      const credential = await arenaCredential(e.kind === 'invite' && e.accountRequired)
       if (generation !== this.generation) return
       const join = {
         v: ARENA_PROTOCOL,
         nickname: this.nickname,
         ...(credential ? { credential } : {}),
       }
-      const e = this.entry
       const room =
         e.kind === 'quick'
           ? await this.sdk.joinOrCreate(ARENA_ROOM, join)

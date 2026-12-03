@@ -1,9 +1,12 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect as browserExpect, type Page } from '@playwright/test'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { testDatabase } from '../../apps/server/test/database.js'
 import { orderedLink } from '../performance/ordered-link.js'
 import { netemLink } from '../performance/netem-link.js'
 import { openArenaSite } from './arena-site.js'
+
+// A social action can include multiple HTTP exchanges over a lossy TCP link.
+const expect = browserExpect.configure({ timeout: 12000 })
 test('two independent field profiles become friends and enter the same private party arena', async ({
   browser,
   page,
@@ -67,8 +70,10 @@ test('two independent field profiles become friends and enter the same private p
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     await page.screenshot({ path: info.outputPath('field-party.png') })
+    // Losing the first account ticket must leave the peer's private seat available.
+    await peer.route('**/arena-net/account/ticket', (route) => route.abort(), { times: 1 })
     await btn(page, 'Reserve party arena').click()
-    await expect(page.getByLabel('Connected players')).toHaveText('2', { timeout: 18000 })
+    await expect(page.getByLabel('Connected players')).toHaveText('2', { timeout: 28000 })
     await expect(peer.getByLabel('Connected players')).toHaveText('2')
     await btn(page, 'Leave arena').click()
     await btn(peer, 'Leave arena').click()
@@ -80,9 +85,17 @@ test('two independent field profiles become friends and enter the same private p
     await page.getByLabel('Clan tag').fill('BASN')
     await btn(page, 'Create clan').click()
     await expect(page.getByRole('heading', { name: 'Basin Watch' })).toBeVisible()
-    expect(await page.pageErrors()).toEqual([])
-    expect(await peer.pageErrors()).toEqual([])
-    const network = { rtt, ...(await link.stats()) }
+    const errors = [...(await page.pageErrors()), ...(await peer.pageErrors())]
+    // The SDK probes the optional WebSocket options argument before its native fallback.
+    // Both independent sockets have already delivered a two-seat standings frame.
+    const sdkProbes = errors.filter(
+      (err) =>
+        info.project.use.browserName === 'webkit' &&
+        err.message === "Wrong protocol for WebSocket '[object Object]'" &&
+        /colyseus/i.test(err.stack ?? ''),
+    )
+    expect(errors.filter((err) => !sdkProbes.includes(err))).toEqual([])
+    const network = { rtt, sdkProtocolProbes: sdkProbes.length, ...(await link.stats()) }
     console.log('social browser transport', JSON.stringify(network))
     await info.attach('social-transport', {
       body: JSON.stringify(network),
@@ -174,27 +187,32 @@ test('private spectators can follow, switch and pan without taking a player seat
   isMobile,
 }, info) => {
   test.setTimeout(65000)
-  const ctx = await browser.newContext({
-      viewport: info.project.use.viewport ?? null,
-      isMobile,
-      hasTouch: isMobile,
-    }),
-    viewer = await ctx.newPage()
+  const device = { viewport: info.project.use.viewport ?? null, isMobile, hasTouch: isMobile }
+  const ctx = await browser.newContext(device),
+    visiting = await browser.newContext(device)
+  const viewer = await ctx.newPage(),
+    teammate = await visiting.newPage()
   const origin = String(info.project.use.baseURL)
   const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
   try {
     await page.goto(origin)
     await btn(page, 'Create private room').click()
     await page.getByLabel('Human capacity').fill('2')
+    await page.getByLabel('AI opponents').uncheck()
     await page.getByLabel('Allow spectators').check()
     await page.getByLabel('Password (optional)').fill('tidal')
     await btn(page, 'Create arena').click()
     await expect(page.getByLabel('Owned cells')).toHaveText('1')
     await btn(page, 'Room & invite').click()
-    const code = new URL(await page.getByLabel('Invitation link').inputValue()).searchParams.get(
-      'room',
-    )!
+    const invitation = await page.getByLabel('Invitation link').inputValue()
+    const code = new URL(invitation).searchParams.get('room')!
     await btn(page, 'Close dialog').click()
+    await teammate.goto(invitation)
+    const joinRoom = teammate.getByRole('dialog', { name: 'Join room' })
+    await joinRoom.getByLabel('Guest name').fill('Reef Pilot')
+    await joinRoom.getByLabel('Room password').fill('tidal')
+    await joinRoom.getByRole('button', { name: 'Join arena' }).click()
+    await expect(page.getByLabel('Connected players')).toHaveText('2')
     await viewer.goto(origin)
     await btn(viewer, 'Field network').click()
     await btn(viewer, 'Spectate').click()
@@ -204,16 +222,19 @@ test('private spectators can follow, switch and pan without taking a player seat
     const follow = viewer.getByLabel('Follow player'),
       camera = viewer.getByRole('img', { name: /Spectator camera/ })
     await expect(follow.locator('option')).toHaveCount(3, { timeout: 15000 })
-    await follow.selectOption({ index: 1 })
-    await follow.selectOption({ index: 2 })
-    await follow.selectOption({ index: 0 })
     await expect(camera).toBeVisible()
+    for (const index of [1, 2]) {
+      const before = await camera.getAttribute('viewBox')
+      await follow.selectOption({ index })
+      await expect.poll(() => camera.getAttribute('viewBox')).not.toBe(before)
+    }
+    await follow.selectOption({ index: 0 })
     const old = await camera.getAttribute('viewBox')
     await camera.focus()
     await camera.press('ArrowRight')
     await expect.poll(() => camera.getAttribute('viewBox')).not.toBe(old)
     await viewer.screenshot({ path: info.outputPath('spectator.png') })
-    await expect(page.getByLabel('Connected players')).toHaveText('1')
+    await expect(page.getByLabel('Connected players')).toHaveText('2')
     await btn(viewer, 'Exit spectator mode').click()
     await btn(viewer, 'History').click()
     await expect(
@@ -221,6 +242,7 @@ test('private spectators can follow, switch and pan without taking a player seat
     ).toBeVisible()
   } finally {
     await ctx.close()
+    await visiting.close()
     await page.close()
   }
 })

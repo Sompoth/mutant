@@ -163,7 +163,7 @@ export function App() {
               openNetwork(false)
               setAccountLink(null)
               audio.unlock()
-              setPlaying(entry)
+              setPlaying(entry.kind === 'invite' ? { ...entry, accountRequired: true } : entry)
             }}
           />
         </Suspense>
