@@ -929,3 +929,39 @@ button:focus-visible,
     bottom: 56px;
   }
 }
+
+@media (max-width: 480px) {
+  .top-actions {
+    gap: 6px;
+  }
+  .connection-prefix {
+    display: none;
+  }
+  .top-bar .connection {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 355px) {
+  .top-bar .connection > span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+
+.field-network-trigger span {
+  display: none;
+}
+@media (min-width: 760px) {
+  .top-actions .field-network-trigger {
+    width: auto;
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .field-network-trigger span {
+    display: inline;
+    font-size: 0.75rem;
+  }
+}

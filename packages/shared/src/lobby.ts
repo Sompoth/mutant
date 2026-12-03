@@ -1,5 +1,6 @@
 import { networkConfig } from '@mutant-io/game-config'
 
+import { restrictedName } from './names.js'
 export const PRIVATE_ARENA = 'private_arena'
 export const lobbyLimits = {
   minCapacity: 2,
@@ -13,6 +14,9 @@ export interface PrivateSettings {
   capacity: number
   bots: boolean
   frequency: EventFrequency
+  allowFriends?: boolean
+  spectators?: boolean
+  protectionSeconds?: number
   password: string
 }
 export const defaultPrivateSettings: PrivateSettings = {
@@ -20,6 +24,9 @@ export const defaultPrivateSettings: PrivateSettings = {
   capacity: 8,
   bots: true,
   frequency: 'standard',
+  allowFriends: false,
+  spectators: false,
+  protectionSeconds: networkConfig.protectionSeconds,
   password: '',
 }
 export interface LobbyRoom {
@@ -40,6 +47,7 @@ export interface PrivateRoomInfo {
   code: string
   name: string
   host: boolean
+  members?: { id: number; name: string; canBan: boolean }[]
 }
 export type Launch =
   | { kind: 'quick' }
@@ -67,6 +75,7 @@ export function validPrivateSettings(value: unknown): value is PrivateSettings {
     Object.keys(s).every((k) => Object.hasOwn(defaultPrivateSettings, k)) &&
     typeof s.name === 'string' &&
     s.name.trim().length > 0 &&
+    !restrictedName(s.name) &&
     s.name.length <= lobbyLimits.nameLength &&
     !/[\p{C}]/u.test(s.name) &&
     typeof s.capacity === 'number' &&
@@ -74,6 +83,9 @@ export function validPrivateSettings(value: unknown): value is PrivateSettings {
     s.capacity >= lobbyLimits.minCapacity &&
     s.capacity <= lobbyLimits.maxCapacity &&
     typeof s.bots === 'boolean' &&
+    (s.allowFriends === undefined || typeof s.allowFriends === 'boolean') &&
+    (s.spectators === undefined || typeof s.spectators === 'boolean') &&
+    (s.protectionSeconds === undefined || [0, 3, 5, 10].includes(s.protectionSeconds)) &&
     (s.frequency === 'off' || s.frequency === 'standard' || s.frequency === 'frequent') &&
     typeof s.password === 'string' &&
     s.password.length <= lobbyLimits.passwordLength

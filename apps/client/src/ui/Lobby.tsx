@@ -250,6 +250,37 @@ export function Lobby({
                   onChange={(e) => setOptions({ ...options, password: e.target.value })}
                 />
               </label>
+              <label>
+                Allow my friends to join an unlocked room
+                <input
+                  type="checkbox"
+                  checked={!!options.allowFriends}
+                  onChange={(e) => setOptions({ ...options, allowFriends: e.target.checked })}
+                />
+              </label>
+              <label>
+                Allow spectators
+                <input
+                  type="checkbox"
+                  checked={!!options.spectators}
+                  onChange={(e) => setOptions({ ...options, spectators: e.target.checked })}
+                />
+              </label>
+              <label>
+                Spawn protection
+                <select
+                  value={options.protectionSeconds}
+                  onChange={(e) =>
+                    setOptions({ ...options, protectionSeconds: Number(e.target.value) })
+                  }
+                >
+                  {[0, 3, 5, 10].map((n) => (
+                    <option key={n} value={n}>
+                      {n} seconds
+                    </option>
+                  ))}
+                </select>
+              </label>
               <p>Only invited guests can join. Room settings last until the arena closes.</p>
               <button className="lobby-primary" disabled={busy}>
                 {busy ? 'Creating…' : 'Create arena'}

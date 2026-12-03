@@ -22,6 +22,12 @@ Open **Collection** in the lobby for your coin balance, cosmetic previews, daily
 
 PostgreSQL runs locally in Docker. The server applies migrations and seeds the catalog on first connection. Local practice and guest arena entry also work during a storage outage. Run `pnpm db:up` before the integration or browser suites. Tests create isolated schemas in PostgreSQL. `TEST_DATABASE_URL` selects an alternative test database. [Stage 8 verification](docs/stage-8.md)
 
+## Player accounts and the field network
+
+Open **Field network** in the top bar to claim a username, edit your profile, find friends, form a party or review match history. Profiles start private. Set visibility to public to share a profile link. Ready party members enter a reserved private arena together. Private practice records earn zero XP and coins. Hosts can enable spectators, allow their friends to join an unlocked room, and manage members through **Room & invite**.
+
+Under **Account**, register your current guest to retain its collection. Finish the email verification link in the browser that started registration, then choose a password. Google linking and sign-in appear when configured. Email registration and recovery require a configured sender. Clan membership is available when the host enables it. [Social stage verification](SOCIAL_FEATURES_REPORT.md) · [Configuration and recovery](docs/deployment.md)
+
 ## Play online
 
 Enter a guest name and choose **Quick Play**. **Public rooms** shows available arenas, human seats and living AI. Choose **Create private room** to host friends, then open **Room & invite** and copy the link. A friend opens the link, enters their guest name and supplies the room password if one was set. For a LAN playtest, set `CLIENT_HOST=0.0.0.0` in the root `.env`, restart the development servers and open the lobby using the host computer’s LAN address before copying an invitation. Hosted invitations use the current site address. **How to play** starts the skippable training basin. The bottom bar shows the room ID, connected humans and living AI separately. Public arenas aim for 40 participants. AI opponents forage, hunt, flee and engage each other and guests. Their names start with **AI ·** on the field, minimap and leaderboard. In development, open **AI diagnostics** to see what nearby opponents are doing. New arrivals receive a three-second shield. Splitting, ejecting, activating an ability or firing a counter-tool ends it early.

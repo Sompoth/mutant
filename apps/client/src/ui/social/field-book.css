@@ -1,0 +1,206 @@
+.lobby-dialog:has(.field-book) {
+  width: min(38rem, calc(100vw - 1.2rem));
+  max-height: min(85dvh, 48rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.field-book {
+  color: #d3e3db;
+  font-family: inherit;
+  text-align: left;
+  min-width: 0;
+}
+.field-book nav,
+.field-switch,
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  align-items: center;
+}
+.field-book nav {
+  padding: 0.55rem 0 0.8rem;
+  border-bottom: 1px solid #38514b;
+}
+.field-book button,
+.network-trigger {
+  font: inherit;
+  color: #bfdbcf;
+  background: #172829;
+  border: 1px solid #38564e;
+  border-radius: 4px;
+  padding: 0.4rem 0.65rem;
+  cursor: pointer;
+}
+.field-book button:hover,
+.field-book button:focus-visible,
+.network-trigger:hover {
+  border-color: #93daba;
+  color: #e3f9ed;
+}
+.field-book button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.field-book nav button[aria-current],
+.field-book button[aria-pressed='true'] {
+  background: #264638;
+  color: #d4f3d4;
+  border-color: #6ea78d;
+}
+.field-book h3,
+.field-book h4 {
+  color: #deecdf;
+  font-family: 'Barlow Condensed', sans-serif;
+  letter-spacing: 0.025em;
+  margin: 0.7rem 0 0.25rem;
+}
+.field-book h3 {
+  font-size: 1.7rem;
+}
+.field-book h4 {
+  font-size: 1.24rem;
+}
+.field-book .field-content {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.field-book .social-section {
+  display: grid;
+  gap: 0.45rem;
+}
+.field-book p {
+  margin: 0.3rem 0;
+}
+.field-book form {
+  display: grid;
+  gap: 0.45rem;
+}
+.field-book input,
+.field-book select {
+  min-width: 0;
+  max-width: 100%;
+}
+.field-book .field-row {
+  justify-content: space-between;
+  border-bottom: 1px solid #30433d;
+  padding: 0.4rem 0;
+}
+.field-book .field-row small,
+.field-book .match-summary small {
+  display: block;
+  color: #abc4b4;
+  font-size: 0.7rem;
+}
+.field-book .player-name {
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+.field-book .profile-hero {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  border-bottom: 1px solid #314a42;
+  padding: 0.8rem;
+  background: radial-gradient(ellipse at left, #25423b, transparent 75%);
+}
+.field-avatar {
+  display: block;
+  flex: none;
+  width: 4.6rem;
+  height: 4.6rem;
+  background: url('/biome/specimens.webp') left center / 300% 100% no-repeat;
+}
+.avatar-vesicle .field-avatar {
+  background-position: center;
+}
+.avatar-phage .field-avatar {
+  background-position: right;
+}
+.profile-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0.3rem 0;
+}
+.profile-stats div {
+  border-left: 2px solid #446657;
+  padding: 0.25rem 0.4rem;
+}
+.profile-stats dt,
+.xp-line {
+  font-size: 0.73rem;
+  color: #a8c0b3;
+}
+.profile-stats dd {
+  margin: 0;
+  font-size: 1.08rem;
+  color: #e0eddf;
+}
+.xp-line {
+  display: flex;
+  justify-content: space-between;
+}
+.field-book progress {
+  width: 100%;
+  height: 0.45rem;
+  accent-color: #83c59f;
+}
+.match-summary {
+  border-bottom: 1px solid #30433d;
+  overflow-wrap: anywhere;
+  padding: 0.4rem 0;
+}
+.field-book summary {
+  cursor: pointer;
+}
+.field-book .field-error {
+  color: #ffa68f;
+}
+.field-book .field-success {
+  color: #a3ddb3;
+}
+.observer-map {
+  width: 100%;
+  background: #0c171b;
+  touch-action: none;
+  border: 1px solid #455d55;
+}
+@media (max-width: 600px) {
+  .field-book nav {
+    gap: 0.2rem;
+  }
+  .field-book nav button {
+    padding: 0.42rem 0.48rem;
+  }
+  .profile-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .network-trigger {
+    padding: 0.3rem;
+    font-size: 0.7rem;
+  }
+  .field-book label {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .field-book nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .field-book nav button {
+    font-size: 0.82rem;
+    padding: 0.45rem 0.15rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .observer-organism {
+    transition: transform 0.48s linear;
+  }
+}

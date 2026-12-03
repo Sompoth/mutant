@@ -52,6 +52,18 @@ export function RoomTools({
               </button>
             </>
           )}
+          {info?.host && !!info.members?.length && (
+            <fieldset>
+              <legend>Room members</legend>
+              {info.members.map((m) => (
+                <div className="room-row" key={m.id}>
+                  <strong>{m.name}</strong>
+                  <button onClick={() => session.moderate?.('kick', m.id)}>Kick</button>
+                  {m.canBan && <button onClick={() => session.moderate?.('ban', m.id)}>Ban</button>}
+                </div>
+              ))}
+            </fieldset>
+          )}
           <fieldset>
             <legend>Quick messages</legend>
             <div className="signal-buttons">

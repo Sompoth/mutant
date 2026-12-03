@@ -13,9 +13,35 @@ import type { ArenaEntry } from '../network/lobby'
 import { Sandbox } from './Sandbox'
 import { observePlaytest, trackPlaytest } from '../network/playtest'
 
+import { consumeAccountLink, field } from '../network/social'
+const FieldBook = lazy(() => import('./FieldBook'))
 const OnlineArena = lazy(() => import('./OnlineArena'))
 export function App() {
   const [playing, setPlaying] = useState<'local' | 'tutorial' | ArenaEntry | null>(null)
+  const [accountLink, setAccountLink] = useState(consumeAccountLink)
+  const [networkOpen, openNetwork] = useState(
+    () => !!accountLink || new URLSearchParams(location.search).has('profile'),
+  )
+  useEffect(() => {
+    if (playing || networkOpen || !sessionStorage.getItem('mutant-field-active')) return
+    const beat = () => {
+      if (document.visibilityState === 'visible') void field('heartbeat').catch(() => {})
+    }
+    beat()
+    const timer = setInterval(beat, 25000)
+    return () => clearInterval(timer)
+  }, [playing, networkOpen])
+  useEffect(() => {
+    const receive = () => {
+      const link = consumeAccountLink()
+      if (link) {
+        setAccountLink(link)
+        openNetwork(true)
+      }
+    }
+    window.addEventListener('hashchange', receive)
+    return () => window.removeEventListener('hashchange', receive)
+  }, [])
   const [settings] = useState(() => new PresentationSettings())
   const prefs = useSyncExternalStore(settings.subscribe, settings.get)
   useEffect(() => observePlaytest(prefs.sharePlaytest), [prefs.sharePlaytest])
@@ -45,8 +71,23 @@ export function App() {
         <div className="top-actions flex items-center">
           <div className={'connection ' + health.status} role="status">
             <i className="status-dot" />
-            <span>Server {health.status}</span>
+            <span>
+              <span className="connection-prefix">Server </span>
+              {health.status}
+            </span>
           </div>
+          <button
+            className="icon-button field-network-trigger"
+            aria-label="Field network"
+            title="Profiles and friends"
+            onClick={() => {
+              sessionStorage.setItem('mutant-field-active', '1')
+              openNetwork(true)
+            }}
+          >
+            <Icon name="layers" size={19} />
+            <span>Field network</span>
+          </button>
           <FullscreenButton />
           <button
             className="icon-button settings-trigger"
@@ -96,6 +137,36 @@ export function App() {
             setPlaying(entry)
           }}
         />
+      )}
+      {networkOpen && (
+        <Suspense
+          fallback={
+            <p className="arena-notice" role="status">
+              Opening field network…
+            </p>
+          }
+        >
+          <FieldBook
+            key={accountLink?.token || accountLink?.kind || 'field'}
+            accountLink={accountLink}
+            inArena={!!playing}
+            close={() => {
+              openNetwork(false)
+              setAccountLink(null)
+              if (new URLSearchParams(location.search).has('profile')) {
+                const url = new URL(location.href)
+                url.searchParams.delete('profile')
+                history.replaceState(null, '', url)
+              }
+            }}
+            join={(entry) => {
+              openNetwork(false)
+              setAccountLink(null)
+              audio.unlock()
+              setPlaying(entry)
+            }}
+          />
+        </Suspense>
       )}
       {settingsOpen && (
         <Settings settings={settings} audio={audio} onClose={() => showSettings(false)} />

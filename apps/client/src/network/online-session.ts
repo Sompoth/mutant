@@ -564,6 +564,9 @@ export class OnlineSession extends GameSession {
     if (import.meta.env.DEV && this.network!.supportsEventTools && this.network!.state === 'live')
       this.sendOptional('event-control', command)
   }
+  override moderate(action: 'kick' | 'ban', id: number) {
+    this.sendOptional('room-control', { action, id })
+  }
   override sendSignal(signal: Signal) {
     this.sendOptional('signal', signal)
   }

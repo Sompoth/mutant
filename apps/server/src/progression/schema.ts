@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import postgres, { type Sql } from 'postgres'
 import { cosmeticCatalog } from '@mutant-io/game-config'
 
+import { socialMigrations } from '../social/schema.js'
+
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
 export function connectDatabase(url?: string, schema = 'public') {
   const connection = new URL(url || process.env.DATABASE_URL || localDatabase)
@@ -99,6 +101,11 @@ export async function migrate(sql: Sql) {
     if (!versions.some((row) => row.version === 5)) {
       await tx`alter table life_receipts add column best_streak integer,add column best_multi integer,add column escapes integer`
       await tx`insert into schema_versions(version) values(5)`
+    }
+    for (const [version, ddl] of socialMigrations) {
+      if (versions.some((entry) => entry.version === version)) continue
+      await tx.unsafe(ddl)
+      await tx`insert into schema_versions(version) values(${version})`
     }
   })
 }

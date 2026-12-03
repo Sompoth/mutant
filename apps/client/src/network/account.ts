@@ -30,7 +30,7 @@ async function request<T>(action: string, data?: Record<string, string>): Promis
   return result as T
 }
 let opening: Promise<unknown> | undefined
-async function session() {
+export async function session() {
   if (!opening) {
     const renew = () => request('session', {})
     opening = (

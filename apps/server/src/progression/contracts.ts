@@ -18,6 +18,10 @@ export interface LifeReceipt {
   id: string
   account: string
   endedAt: Date
+  mode?: 'public' | 'private'
+  cause?: 'absorbed' | 'departure'
+  abilities?: Record<string, number>
+  mutations?: Species[]
   grants?: FieldGrant[]
   bestStreak?: number
   bestMulti?: number
@@ -34,6 +38,9 @@ export interface LifeReceipt {
   species: Species[]
 }
 export interface Admission {
+  /** Server-only binding used to revoke one browser session while other devices keep playing. */
+  expiresAt?: number
+  sessionDigest?: string
   account: string
   appearance: Appearance
 }

@@ -2,6 +2,8 @@ export * from './multiplayer.js'
 export * from './playtest.js'
 export * from './frame-codec.js'
 export * from './lobby.js'
+export * from './social.js'
+export * from './names.js'
 export * from './progression.js'
 export const HEALTH_PATH = '/health'
 export const PROTOCOL_VERSION = 1

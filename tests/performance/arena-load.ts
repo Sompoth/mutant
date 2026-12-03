@@ -34,7 +34,9 @@ const samples: number[] = [],
   snapshots: number[] = []
 let measuring = false,
   latest: Arena | undefined
-const database = process.argv.includes('--cosmetics') ? await testDatabase() : undefined
+const socialTraffic = process.argv.includes('--social')
+const database =
+  socialTraffic || process.argv.includes('--cosmetics') ? await testDatabase() : undefined
 const server = createGameServer({
   ...(database ? { progression: database.service } : {}),
   handleSignals: false,
@@ -78,6 +80,31 @@ function bytes() {
 }
 async function measure(count: number, endpoint: string) {
   const peers: ArenaPeer[] = []
+  const credentials: string[] = []
+  let polls: Promise<void> | undefined,
+    reading = false,
+    success = 0,
+    failures = 0
+  const socialTimes: number[] = []
+  const poll = async () => {
+    for (const raw of credentials) {
+      if (!reading) return
+      const start = performance.now()
+      try {
+        const result = await fetch(endpoint.replace('ws:', 'http:') + '/social/state', {
+          headers: { Cookie: 'mutant_guest=' + raw },
+        })
+        if (!result.ok) throw new Error('Social read failed.')
+        await result.arrayBuffer()
+        success++
+        socialTimes.push(performance.now() - start)
+      } catch {
+        failures++
+      }
+      await delay(Math.ceil(4000 / credentials.length))
+    }
+    if (reading) await poll()
+  }
   let drive: ReturnType<typeof setInterval> | undefined
   const loop = monitorEventLoopDelay({ resolution: 10 })
   try {
@@ -86,6 +113,26 @@ async function measure(count: number, endpoint: string) {
       if (database) {
         const secret = await database.repo.session(),
           account = await database.repo.authenticate(secret)
+        if (socialTraffic) {
+          credentials.push(secret)
+          await server.social!.profiles.me(account)
+          await server.social!.profiles.edit(account, {
+            username: 'load' + count + '_' + i,
+            label: 'Field Pilot ' + i,
+            avatar: 'phage',
+            visibility: 'public',
+            show_presence: true,
+            accept_requests: true,
+          })
+          if (i % 2 === 1) {
+            await server.social!.friends.action(account, 'request', 'load' + count + '_' + (i - 1))
+            await server.social!.friends.action(
+              await database.repo.authenticate(credentials[i - 1]),
+              'accept',
+              'load' + count + '_' + i,
+            )
+          }
+        }
         await database.repo.equip(account, 'field-scout', false)
         ticket = await database.repo.ticket(account, secret)
       }
@@ -169,6 +216,10 @@ async function measure(count: number, endpoint: string) {
     samples.length = 0
     loop.enable()
     measuring = true
+    if (socialTraffic) {
+      reading = true
+      polls = poll()
+    }
     let retiredFrames = 0,
       reconnects = 0,
       replacements = 0
@@ -204,6 +255,7 @@ async function measure(count: number, endpoint: string) {
       }
     } else await delay(seconds * 1000)
     measuring = false
+    reading = false
     loop.disable()
     const elapsed = (performance.now() - start) / 1000,
       last = bytes(),
@@ -239,6 +291,15 @@ async function measure(count: number, endpoint: string) {
       JSON.stringify({
         ...(requestedEvent
           ? { event: requestedEvent, eventPhaseAtEnd: world.worldEvents.state.phase }
+          : {}),
+        ...(socialTraffic
+          ? {
+              socialReads: success,
+              socialFailures: failures,
+              socialReadP95Ms: round(
+                socialTimes.sort((a, b) => a - b)[Math.floor(socialTimes.length * 0.95)] ?? 0,
+              ),
+            }
           : {}),
         equippedGuests: database ? count : 0,
         humanGuests: count,
@@ -277,6 +338,8 @@ async function measure(count: number, endpoint: string) {
     measuring = false
     loop.disable()
     clearInterval(drive)
+    reading = false
+    await polls
     await Promise.all(peers.map((p) => p.leave()))
   }
 }

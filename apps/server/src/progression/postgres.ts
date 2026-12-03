@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
+import { digest, token } from './tokens.js'
 import type { Sql, TransactionSql } from 'postgres'
 import {
   achievements,
@@ -15,13 +16,12 @@ import type { GuestProfile, LifeStats } from '@mutant-io/shared'
 import { AccountError, type LifeReceipt, type ProgressRepository } from './contracts.js'
 import { migrate } from './schema.js'
 
-const digest = (secret: string) => createHash('sha256').update(secret).digest('hex')
-const token = () => randomBytes(32).toString('hex')
 const utcDay = (time: Date) => time.toISOString().slice(0, 10)
 const expired = () => new AccountError(401, 'Guest session expired. Start a new guest to continue.')
-async function lock(tx: TransactionSql, account: string) {
-  const [owner] = await tx`select coins, crystals from profiles where id=${account} for update`
-  if (!owner) throw expired()
+async function lock(tx: TransactionSql, account: string, includeClosed = false) {
+  const [owner] =
+    await tx`select coins, crystals,closed_at from profiles where id=${account} for update`
+  if (!owner || (owner.closed_at && !includeClosed)) throw expired()
   return owner
 }
 async function changeBalance(
@@ -56,6 +56,22 @@ async function daily(
     from life_receipts where account=${account} and day=${day}`
   return { hunt: r!.hunt, survive: r!.survive, event: r!.event, grow: r!.grow, adapt: r!.adapt }
 }
+async function validatedStats(tx: TransactionSql, account: string) {
+  const [s] = await tx`select count(*)::int as lives, coalesce(sum(seconds),0)::int as seconds,
+        coalesce(sum(food),0)::int as food, coalesce(sum(humans),0)::int as humans,
+        coalesce(sum(bots),0)::int as bots, coalesce(sum(events),0)::int as events,
+        coalesce(max(peak),0)::int as peak, coalesce(max(seconds),0)::int as "bestSeconds", min(rank) as "bestRank",coalesce(max(best_streak),0)::int as "bestStreak",coalesce(max(best_multi),0)::int as "bestMulti",coalesce(sum(escapes),0)::int as escapes,
+        (coalesce(sum(xp),0)+(select coalesce(sum(xp),0) from mission_claims where account=${account}))::int as xp
+        from life_receipts where account=${account}`
+  const { xp, ...stats } = s as LifeStats & { xp: number }
+  return {
+    xp,
+    stats,
+    level: 1 + Math.floor(xp / rules.xpPerLevel),
+    equipped: await appearance(tx, account),
+    achievements: achievements.filter((a) => (stats[a.metric] ?? 0) >= a.target).map((a) => a.id),
+  }
+}
 export class PostgresProgress implements ProgressRepository {
   private migration: Promise<void> | undefined
   constructor(
@@ -76,7 +92,9 @@ export class PostgresProgress implements ProgressRepository {
     const expires = new Date(this.now().getTime() + rules.sessionDays * 86400000)
     if (secret) {
       const rows = await this.transact(
-        (tx) => tx`update guest_sessions set expires_at=${expires}
+        (
+          tx,
+        ) => tx`update guest_sessions set expires_at=least(${expires},coalesce(authenticated_at+${rules.sessionDays}*interval '1 day',${expires}))
         where digest=${digest(secret)} and expires_at>${this.now()} returning account`,
       )
       if (!rows.length) throw expired()
@@ -121,24 +139,30 @@ export class PostgresProgress implements ProgressRepository {
     return this.transact(async (tx) => {
       const [row] = await tx`delete from arena_tickets t using guest_sessions s
         where t.digest=${digest(ticket)} and t.session_digest=s.digest and t.expires_at>${this.now()} and s.expires_at>${this.now()}
-        returning s.account`
+        returning s.account,s.digest,s.authenticated_at,s.expires_at`
       if (!row) throw new AccountError(401, 'Arena credential expired. Please rejoin.')
       const account = String(row.account)
-      return { account, appearance: await appearance(tx, account) }
+      return {
+        account,
+        sessionDigest: String(row.digest),
+        ...(row.authenticated_at ? { expiresAt: new Date(row.expires_at).getTime() } : {}),
+        appearance: await appearance(tx, account),
+      }
     })
+  }
+  async publicStats(account: string) {
+    await this.ready()
+    return this.sql.begin('isolation level repeatable read read only', (tx) =>
+      validatedStats(tx, account),
+    )
   }
   async profile(account: string): Promise<GuestProfile> {
     await this.ready()
     return this.sql.begin('isolation level repeatable read read only', async (tx) => {
-      const [p] = await tx`select coins,crystals from profiles where id=${account}`
+      const [p] =
+        await tx`select coins,crystals from profiles where id=${account} and closed_at is null`
       if (!p) throw expired()
-      const [s] = await tx`select count(*)::int as lives, coalesce(sum(seconds),0)::int as seconds,
-        coalesce(sum(food),0)::int as food, coalesce(sum(humans),0)::int as humans,
-        coalesce(sum(bots),0)::int as bots, coalesce(sum(events),0)::int as events,
-        coalesce(max(peak),0)::int as peak, coalesce(max(seconds),0)::int as "bestSeconds", min(rank) as "bestRank",coalesce(max(best_streak),0)::int as "bestStreak",coalesce(max(best_multi),0)::int as "bestMulti",coalesce(sum(escapes),0)::int as escapes,
-        (coalesce(sum(xp),0)+(select coalesce(sum(xp),0) from mission_claims where account=${account}))::int as xp
-        from life_receipts where account=${account}`
-      const { xp, ...stats } = s as LifeStats & { xp: number }
+      const publicStats = await validatedStats(tx, account)
       const day = utcDay(this.now())
       const progress = await daily(tx, account, day)
       const claims =
@@ -153,16 +177,10 @@ export class PostgresProgress implements ProgressRepository {
       return {
         catalog,
         day,
-        xp,
-        level: 1 + Math.floor(xp / rules.xpPerLevel),
-        stats,
+        ...publicStats,
         coins: p.coins,
         crystals: p.crystals,
         owned: inventory.map((i) => String(i.item)),
-        equipped: await appearance(tx, account),
-        achievements: achievements
-          .filter((a) => (stats[a.metric] ?? 0) >= a.target)
-          .map((a) => a.id),
         missions: dailyMissions.map((m) => ({
           id: m.id,
           progress: Math.min(m.target, progress[m.id]),
@@ -176,7 +194,14 @@ export class PostgresProgress implements ProgressRepository {
     const day = utcDay(life.endedAt),
       r = rules.xp
     await this.transact(async (tx) => {
-      await lock(tx, life.account)
+      const owner = await lock(tx, life.account, true)
+      if (owner.closed_at) return
+      if (life.mode === 'private') {
+        await tx`insert into private_lives(id,account,ended_at,seconds,peak,humans,bots,rank,species,mutations,abilities,cause)
+          values(${life.id},${life.account},${life.endedAt},${life.seconds},${life.peak},${life.humans},${life.bots},${life.rank},
+          ${life.species}::text[],${life.mutations ?? null}::text[],${life.abilities ? tx.json(life.abilities) : null},${life.cause ?? null}) on conflict(id) do nothing`
+        return
+      }
       if ((await tx`select 1 from life_receipts where id=${life.id}`).length) return
       let bonusXp = 0,
         bonusCoins = 0
@@ -222,8 +247,8 @@ export class PostgresProgress implements ProgressRepository {
         ),
       )
       const saved =
-        await tx`insert into life_receipts(id,account,ended_at,day,seconds,food,humans,bots,peak,rank,events,species,xp,coins,ability_casts,first_evolution_seconds,best_streak,best_multi,escapes)
-        values(${life.id},${life.account},${life.endedAt},${day},${life.seconds},${life.food},${life.humans},${life.bots},${life.peak},${life.rank},${life.events},${species}::text[],${xp},${coins},${life.abilityCasts ?? null},${life.firstEvolutionSeconds ?? null},${life.bestStreak ?? null},${life.bestMulti ?? null},${life.escapes ?? null})
+        await tx`insert into life_receipts(id,account,ended_at,day,seconds,food,humans,bots,peak,rank,events,species,xp,coins,ability_casts,first_evolution_seconds,best_streak,best_multi,escapes,cause,abilities,mutations)
+        values(${life.id},${life.account},${life.endedAt},${day},${life.seconds},${life.food},${life.humans},${life.bots},${life.peak},${life.rank},${life.events},${species}::text[],${xp},${coins},${life.abilityCasts ?? null},${life.firstEvolutionSeconds ?? null},${life.bestStreak ?? null},${life.bestMulti ?? null},${life.escapes ?? null},${life.cause ?? null},${life.abilities ? tx.json(life.abilities) : null},${life.mutations ?? null}::text[])
         on conflict(id) do nothing returning id`
       if (saved.length)
         await changeBalance(tx, life.account, 'coins', coins, 'public-life', life.id)

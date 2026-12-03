@@ -294,11 +294,13 @@ export function validJoin(
       (typeof value.nickname === 'string' && value.nickname.length <= 64))
   )
 }
+import { restrictedName } from './names.js'
 export function guestName(raw: string | undefined, id: number) {
   const clean = (raw ?? '')
     .normalize('NFKC')
     .replace(/[^\p{L}\p{N} _-]/gu, '')
     .trim()
     .replace(/\s+/g, ' ')
-  return Array.from(clean).slice(0, 18).join('').trim() || 'Guest ' + id
+  const name = Array.from(clean).slice(0, 18).join('').trim()
+  return name && !restrictedName(name) ? name : 'Guest ' + id
 }

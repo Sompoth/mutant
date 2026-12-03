@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { reviewReports } from '../social/moderation.js'
 import { connectDatabase, migrate, reconcile } from './schema.js'
 
 try {
@@ -9,7 +10,11 @@ try {
 const sql = connectDatabase()
 try {
   await migrate(sql)
-  if (process.argv[2] === 'reconcile') {
+  if (process.argv[2] === 'reports')
+    console.info(
+      JSON.stringify(await reviewReports(sql, process.argv[3] ?? 'list', process.argv[4])),
+    )
+  else if (process.argv[2] === 'reconcile') {
     const differences = await reconcile(sql)
     console.info(JSON.stringify({ mismatches: differences.length, accounts: differences }))
     if (differences.length) process.exitCode = 1

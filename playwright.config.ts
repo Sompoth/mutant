@@ -31,6 +31,21 @@ export default defineConfig({
         deviceScaleFactor: 2,
       },
     },
+    ...(process.env.SOCIAL_WEBKIT === 'true'
+      ? [
+          {
+            name: 'social-webkit',
+            testMatch: '**/social.spec.ts',
+            use: {
+              browserName: 'webkit' as const,
+              viewport: { width: 390, height: 844 },
+              isMobile: true,
+              hasTouch: true,
+              deviceScaleFactor: 2,
+            },
+          },
+        ]
+      : []),
   ],
   webServer: {
     command: 'pnpm --filter @mutant-io/client dev',

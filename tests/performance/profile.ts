@@ -223,7 +223,7 @@ try {
   const address = game.httpServer.address()
   if (!address || typeof address === 'string') throw new Error('Missing server port')
   site = await preview({
-    root: 'apps/client',
+    root: process.env.PROFILE_CLIENT_ROOT ?? 'apps/client',
     configFile: false,
     preview: {
       host: '127.0.0.1',

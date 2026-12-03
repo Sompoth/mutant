@@ -104,3 +104,28 @@ Retain the displaced database and receipt volume until the restored guest profil
 For an image rollback with compatible schema, run the previous revision's `activate.sh`, then verify readiness and join/reconnect again. A database downgrade needs the matching backup and the recovery procedure. For initial launch, `compose stop edge` withdraws public service while preserving durable data.
 
 If certificate issuance is pending, compare A and AAAA responses at authoritative and recursive resolvers, inspect Caddy's issuance logs and check the existing TCP 80/443 policy. SSH requires an already trusted host key. The application deployment does not manage DNS or the host firewall.
+
+## Stage 8 accounts and social features
+
+Keep optional credentials in the protected server environment. The production Compose file forwards them only to the Node service. Local sessions and guest gameplay continue with the integration variables empty. Set `SOCIAL_CLANS=true` to expose clan operations and the Clans panel. Restore it to `false` to disable them while retaining memberships.
+
+| Server setting                             | Purpose                                                                                                                                   |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_ORIGIN`                            | Canonical browser origin for verification, reset and OAuth redirects. Production uses HTTPS.                                              |
+| `SMTP_URL`                                 | Operator-provided SMTP transport URL including credentials. The sender uses implicit TLS or requires STARTTLS.                            |
+| `SMTP_FROM`                                | Authorized sender address for transactional verification and recovery mail.                                                               |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Server-side Google web application credentials. Register the exact redirect URI `https://playmutant.io/arena-net/social/google/callback`. |
+| `COOKIE_SECURE`                            | Set to `true` behind production HTTPS.                                                                                                    |
+| `TRUST_GAME_PROXY`                         | Set only behind the supplied edge that overwrites `X-Mutant-Client-IP`.                                                                   |
+
+Registering requires a verified mailbox or an explicit Google link. Sign-in to an existing account switches to its original inventory. Reset links expire after twenty minutes. Email verification also requires the initiating guest session. OAuth state is single-use, bound to that session and expires after five minutes. Inspect delivery failures through aggregate server messages. Avoid printing environment values, cookie headers and email links. [Google identity endpoints](https://developers.google.com/identity/openid-connect/openid-connect) · [SMTP transport](https://nodemailer.com/smtp)
+
+For moderation, run `node apps/server/dist/progression/admin.js reports list` inside the server container. Review a report and run `reports dismiss REPORT_UUID` or `reports restrict REPORT_UUID` through the same operator command. Use `reports restore REPORT_UUID` to lift that restriction after review. Restricting removes the public handle and profile, suppresses outgoing invitations and retains the audit record. The existing quick messages are predefined.
+
+### Stage 8 rollback
+
+The previous production release is `f0808344b4805deff0b0a1d9b3d4d130c071b88a`. The local source rollback tag is `rollback/pre-stage8-social`. An operator can take a non-disruptive DB-only checkpoint using `deploy/online-backup.sh` over the existing SSH connection. It locks out concurrent deployments, writes the dump privately under `/opt/mutant-io/backups`, validates its catalog and verifies checksums. The release record identifies the checkpoint taken before approval. [Verification report](../SOCIAL_FEATURES_REPORT.md)
+
+At the approved maintenance window, use the current release's existing `backup.sh` to pair a fresh database dump with the pending receipt volume. Verify the backup, deploy the approved revision, check readiness and reconcile the ledger. Repeat registration and reset with a test mailbox, the Google callback with the registered client, and a two-browser public/private join. Keep SMTP and Google disabled until the operator provides working credentials.
+
+If the application must roll back, stop new admissions at the maintenance window, let the Stage 8 outbox drain, and retain a fresh backup. Re-activate the prior images with the existing additive schema. Replaying a Stage 8 private receipt through the old writer can misclassify it as a public life, so require an empty Stage 8 outbox before using that writer. For a database rollback, restore the matching dump and receipt archive into a new database and receipt volume as described above. Restoring a pre-cutover snapshot discards subsequent writes from the active view. Retain the displaced volumes for recovery. Docker restarts invalidate in-memory room grants and spectator sessions.

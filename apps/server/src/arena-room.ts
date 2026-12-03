@@ -25,6 +25,7 @@ import {
   rewindTicks,
   idleInput,
   isPhased,
+  isHidden,
   ticksFor,
   type Player,
   type PlayerInput,
@@ -40,12 +41,13 @@ import {
   validJoin,
   isSignal,
   type EventFrequency,
+  type ObserverView,
   encodeArenaFrame,
   type BodyRowCache,
   type InputFrame,
   type RoomStandings,
 } from '@mutant-io/shared'
-import { LobbyDirectory } from './lobby.js'
+import { LobbyDirectory, grantLifetimeMs } from './lobby.js'
 import { Bounties, type BountySettings } from './bounties.js'
 import { every } from './room-timer.js'
 import { InterestView } from './room-snapshot.js'
@@ -77,6 +79,7 @@ export function publicWorld(seed = randomInt(0x100000000), frequency: EventFrequ
 }
 interface Seat {
   admission?: Admission
+  expelled?: boolean
   life?: ArenaLife
   progress: SaveStatus
   sentProgress?: SaveStatus
@@ -138,6 +141,7 @@ export function arenaRoom(
     private timingMs = 0
     private measuredTiming: { tickHz: number; tickMs: number } | undefined
     private privateRules?: ReturnType<LobbyDirectory['claimCreation']>
+    private banned = new Set<string>()
     private hostId: string | undefined
     static override async onAuth(_token: string, options: unknown) {
       if (!privateArena) return validJoin(options) || refused('join_options')
@@ -154,6 +158,10 @@ export function arenaRoom(
       if (privateArena) {
         this.privateRules = lobby.claimCreation(join?.ticket, this.roomId)
         if (!this.privateRules) throw new Error('Private room creation requires a valid grant.')
+        if (this.privateRules.group) {
+          this.setSeatReservationTime(grantLifetimeMs / 1000)
+          this.resetAutoDisposeTimeout(grantLifetimeMs / 1000)
+        }
       }
       this.arena = options.createWorld?.() ?? publicWorld(undefined, this.privateRules?.frequency)
       this.arena.lagCompensationTicks = rewindTicks(
@@ -166,7 +174,7 @@ export function arenaRoom(
           ? 0
           : Math.min(this.maxClients, options.populationTarget ?? botConfig.targetPopulation),
         options.botDifficulty ?? botConfig.defaultDifficulty,
-        options.protectionSeconds,
+        this.privateRules?.protectionSeconds ?? options.protectionSeconds,
       )
       lobby.register(
         this.roomId,
@@ -180,18 +188,42 @@ export function arenaRoom(
           full: this.locked || this.seats.size >= this.maxClients,
         }),
         this.privateRules,
+        {
+          owner: (account) => {
+            for (const [id, s] of this.seats)
+              if (s.admission?.account === account && s.link && !s.expelled)
+                return { host: id === this.hostId }
+            return undefined
+          },
+          banned: (account) => this.banned.has(account),
+          observe: (x, y, follow) => this.observe(x, y, follow),
+        },
       )
       // Register the allocation before the first await so concurrent creations share one room limit.
       if (privateArena) await this.setPrivate(true)
-      this.unsubscribe = progression?.subscribe((account, appearance) => {
+      this.unsubscribe = progression?.subscribe((change) => {
         for (const s of this.seats.values())
-          if (s.admission?.account === account) {
+          if (s.admission?.account === change.account) {
+            if (change.kind === 'rotate') {
+              if (s.admission.sessionDigest === change.previous) {
+                s.admission.sessionDigest = change.next
+                s.admission.expiresAt = change.expiresAt
+                continue
+              }
+              if (!change.all) continue
+            }
+            if (
+              change.kind === 'revoke' &&
+              change.binding &&
+              s.admission.sessionDigest &&
+              s.admission.sessionDigest !== change.binding
+            )
+              continue
+            const appearance = change.kind === 'appearance' ? change.appearance : null
             if (appearance) s.admission.appearance = appearance
             else {
-              this.finishLife(s)
-              delete s.admission
-              delete s.life
-              s.progress = privateArena ? 'practice' : 'unavailable'
+              this.releaseAdmission(s)
+              continue
             }
             const look = appearance ?? {},
               previous = this.looks.get(s.player.id)
@@ -225,6 +257,28 @@ export function arenaRoom(
           )
             peer.link?.send('signal', message)
       })
+      if (privateArena)
+        this.onMessage('room-control', (client, cmd: unknown) => {
+          const host = this.seat(client)
+          if (
+            !host?.ready ||
+            this.hostId !== client.sessionId ||
+            !cmd ||
+            typeof cmd !== 'object' ||
+            !('action' in cmd) ||
+            !('id' in cmd)
+          )
+            return
+          if (cmd.action !== 'kick' && cmd.action !== 'ban') return
+          const target = [...this.seats.values()].find((s) => s.player.id === cmd.id)
+          if (!target || target === host) return
+          if (cmd.action === 'ban') {
+            if (!target.admission || this.banned.size >= 128) return
+            this.banned.add(target.admission.account)
+          }
+          target.expelled = true
+          target.link?.leave(4003)
+        })
       this.onMessage('ready', (client, value: unknown) => {
         const s = this.seat(client)
         if (!s || s.ready || value !== ARENA_PROTOCOL) return
@@ -305,7 +359,15 @@ export function arenaRoom(
           }
         }),
       )
-      this.timers.push(every(net.standingsMs, () => this.publishStandings()))
+      this.timers.push(
+        every(net.standingsMs, () => {
+          const now = Date.now()
+          for (const s of this.seats.values())
+            if (s.admission?.expiresAt !== undefined && s.admission.expiresAt <= now)
+              this.releaseAdmission(s)
+          this.publishStandings()
+        }),
+      )
     }
     private enqueue(seat: Seat, inputs: InputFrame[]) {
       for (const input of inputs) {
@@ -393,7 +455,49 @@ export function arenaRoom(
           code: this.privateRules.code,
           name: this.privateRules.name,
           host: this.hostId === s.link.sessionId,
+          ...(this.hostId === s.link.sessionId
+            ? {
+                members: [...this.seats.values()]
+                  .filter((p) => p !== s)
+                  .map((p) => ({ id: p.player.id, name: p.name, canBan: !!p.admission })),
+              }
+            : {}),
         })
+    }
+    private observe(cameraX: number, cameraY: number, follow: number) {
+      const arena = this.arena,
+        size = arenaConfig.size
+      const player = arena.players.get(follow)
+      const center =
+        player?.cells.size && !isHidden(player, arena.tick) ? groupCenter(player) : null
+      const clamp = (n: number) => (Number.isFinite(n) ? Math.min(size, Math.max(0, n)) : size / 2)
+      const x = clamp(center?.x ?? cameraX),
+        y = clamp(center?.y ?? cameraY)
+      const cells: ObserverView['cells'] = [],
+        field: ObserverView['field'] = []
+      for (const e of arena.index.query(x - 850, y - 550, x + 850, y + 550)) {
+        if (e.kind === 'cell') {
+          const owner = arena.players.get(e.owner)
+          if (cells.length < 240 && !isHidden(owner, arena.tick))
+            cells.push({
+              id: e.id,
+              owner: e.owner,
+              x: e.x,
+              y: e.y,
+              r: e.radius,
+              species: owner?.species ?? null,
+            })
+        } else if (field.length < 160)
+          field.push({ id: e.id, kind: e.kind, x: e.x, y: e.y, r: e.radius })
+      }
+      const roster = (this.lastStandings?.rows ?? [])
+        .filter((r) => !isHidden(arena.players.get(r.id), arena.tick))
+        .map((r) => ({ id: r.id, name: r.name, mass: r.mass }))
+      return { name: this.privateRules!.name, size, tick: arena.tick, x, y, cells, field, roster }
+    }
+    private refreshHost() {
+      const host = this.hostId && this.seats.get(this.hostId)
+      if (host && host.ready) this.sendRoomInfo(host)
     }
     override onDispose() {
       for (const cancel of this.timers) cancel()
@@ -497,35 +601,55 @@ export function arenaRoom(
       options.onTick?.(duration, this.arena)
     }
     private beginLife(s: Seat) {
-      if (!s.admission || privateArena) return
-      s.life = new ArenaLife(s.admission.account, this.eventCredits, (role) => {
-        if (this.writable(s))
-          s.link?.send(
-            'notice',
-            role === 'revenge'
-              ? 'Revenge recorded'
-              : role === 'bounty-survive'
-                ? 'Bounty survived'
-                : 'Bounty target defeated',
-          )
-      })
-      s.progress = 'tracking'
+      if (!s.admission) return
+      s.life = new ArenaLife(
+        s.admission.account,
+        this.eventCredits,
+        (role) => {
+          if (this.writable(s))
+            s.link?.send(
+              'notice',
+              role === 'revenge'
+                ? 'Revenge recorded'
+                : role === 'bounty-survive'
+                  ? 'Bounty survived'
+                  : 'Bounty target defeated',
+            )
+        },
+        privateArena ? 'private' : 'public',
+      )
+      s.progress = privateArena ? 'practice' : 'tracking'
     }
     private finishLife(s: Seat) {
       const life = s.life,
         receipt = life?.finish(s.player)
       if (!receipt || !progression) return
-      s.progress = 'pending'
+      if (!privateArena) s.progress = 'pending'
       progression.outbox.enqueue(receipt, () => {
-        if (s.life === life) s.progress = 'saved'
+        if (s.life === life && !privateArena) s.progress = 'saved'
       })
+    }
+    private releaseAdmission(s: Seat) {
+      this.finishLife(s)
+      delete s.admission
+      delete s.life
+      s.progress = privateArena ? 'practice' : 'unavailable'
+      this.looks.set(s.player.id, {})
+      if (this.privateRules?.group || this.banned.size) {
+        s.expelled = true
+        s.link?.leave(4003)
+      }
     }
     private spawnCenter() {
       for (const s of this.seats.values()) if (s.player.cells.size) return groupCenter(s.player)
       return { x: arenaConfig.size / 2, y: arenaConfig.size / 2 }
     }
     private protect(s: Seat) {
-      shieldSpawn(this.arena, s.player, options.protectionSeconds ?? net.protectionSeconds)
+      shieldSpawn(
+        this.arena,
+        s.player,
+        this.privateRules?.protectionSeconds ?? options.protectionSeconds ?? net.protectionSeconds,
+      )
       s.inputs.length = 0
       s.steering = idleInput.steering
       s.held = 0
@@ -556,7 +680,16 @@ export function arenaRoom(
         refused('guest_ticket')
         throw new Error('Invalid guest credential.')
       }
-      const grant = privateArena ? lobby.admit(join.ticket, this.roomId) : undefined
+      if (
+        this.privateRules?.group &&
+        (!admission || !(await lobby.partyEligible?.(this.privateRules.group, admission.account)))
+      )
+        throw new Error('Party admission unavailable.')
+      const grant = privateArena
+        ? lobby.admit(join.ticket, this.roomId, admission?.account)
+        : undefined
+      if (privateArena && this.banned.size && (!admission || this.banned.has(admission.account)))
+        throw new Error('Room admission unavailable.')
       if (privateArena && !grant) throw new Error('Invalid or expired room admission.')
       const point = this.arena.findSpawn(this.spawnCenter(), net.nearSpawnRange)
       if (!point) throw new Error('Arena has no clear spawn location.')
@@ -592,6 +725,7 @@ export function arenaRoom(
       }
       if (grant?.host) this.hostId = client.sessionId
       this.seats.set(client.sessionId, s)
+      if (privateArena) this.refreshHost()
       if (ops) ops.counts.joins++
       if (admission) this.looks.set(player.id, admission.appearance)
       this.beginLife(s)
@@ -658,13 +792,17 @@ export function arenaRoom(
       s.debug = false
       s.steering = idleInput.steering
       s.inputs.length = 0
-      if (!consented) {
+      if (!consented && !s.expelled) {
         if (ops) ops.counts.reconnectWindows++
         try {
           const next = await this.allowReconnection(
             client,
             options.graceSeconds ?? net.graceSeconds,
           )
+          if (s.expelled || (s.admission && this.banned.has(s.admission.account))) {
+            next.leave(4003)
+            throw new Error('Room admission unavailable.')
+          }
           if (ops) ops.counts.reconnected++
           s.link = next
           s.earliestView = this.arena.tick
@@ -680,6 +818,7 @@ export function arenaRoom(
       this.looks.delete(s.player.id)
       this.arena.removePlayer(s.player.id)
       this.seats.delete(client.sessionId)
+      if (privateArena) this.refreshHost()
       if (this.hostId === client.sessionId) {
         this.hostId = this.seats.keys().next().value
         for (const peer of this.seats.values()) if (peer.ready) this.sendRoomInfo(peer)

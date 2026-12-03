@@ -1,17 +1,28 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { cosmeticsById, progressionRules, type Appearance } from '@mutant-io/game-config'
 import { AccountError, type ProgressRepository } from './contracts.js'
+import { digest } from './tokens.js'
 import { ReceiptOutbox } from './outbox.js'
 
 const cookieName = 'mutant_guest'
-function credential(req: IncomingMessage) {
+export function sessionCookie(value: string, age: number, secure: boolean) {
+  return (
+    cookieName +
+    '=' +
+    value +
+    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
+    age +
+    (secure ? '; Secure' : '')
+  )
+}
+export function credential(req: IncomingMessage) {
   return req.headers.cookie
     ?.split(';')
     .map((s) => s.trim())
     .find((s) => s.startsWith(cookieName + '='))
     ?.slice(cookieName.length + 1)
 }
-async function payload(req: IncomingMessage) {
+export async function payload(req: IncomingMessage) {
   if (
     req.headers['content-type']?.split(';')[0] !== 'application/json' ||
     req.headers['x-mutant-request'] !== '1' ||
@@ -41,19 +52,46 @@ function fields(data: Record<string, unknown>, ...allowed: string[]) {
   )
     throw new AccountError(400, 'Invalid account options.')
 }
+type ProgressChange =
+  | { kind: 'appearance'; account: string; appearance: Appearance }
+  | { kind: 'revoke'; account: string; binding: string | null }
+  | {
+      kind: 'rotate'
+      account: string
+      previous: string
+      next: string
+      all: boolean
+      expiresAt: number
+    }
+type ProgressListener = (change: ProgressChange) => void
 export class ProgressionService {
   readonly outbox: ReceiptOutbox
-  private listeners = new Set<(account: string, appearance: Appearance | null) => void>()
+  private listeners = new Set<ProgressListener>()
   constructor(
     readonly repo: ProgressRepository,
     directory: string,
-    private secureCookie: boolean,
+    readonly secureCookie: boolean,
   ) {
     this.outbox = new ReceiptOutbox(repo, directory)
   }
-  subscribe(listener: (account: string, appearance: Appearance | null) => void) {
+  subscribe(listener: ProgressListener) {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+  revoke(account: string, secret?: string) {
+    const binding = secret ? digest(secret) : null
+    this.listeners.forEach((notify) => notify({ kind: 'revoke', account, binding }))
+  }
+  rotate(account: string, previous: string, next: string, all: boolean) {
+    const change = {
+      kind: 'rotate' as const,
+      account,
+      previous: digest(previous),
+      next: digest(next),
+      all,
+      expiresAt: Date.now() + progressionRules.sessionDays * 86400000,
+    }
+    this.listeners.forEach((notify) => notify(change))
   }
   private async view(account: string) {
     const profile = await this.repo.profile(account)
@@ -63,15 +101,7 @@ export class ProgressionService {
     res.setHeader('Content-Type', 'application/json')
     res.setHeader('Cache-Control', 'no-store')
     const setCookie = (value: string, age: number) =>
-      res.setHeader(
-        'Set-Cookie',
-        cookieName +
-          '=' +
-          value +
-          '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
-          age +
-          (this.secureCookie ? '; Secure' : ''),
-      )
+      res.setHeader('Set-Cookie', sessionCookie(value, age, this.secureCookie))
     try {
       const action = req.url?.split('?')[0]?.slice('/account/'.length)
       const secret = credential(req)
@@ -90,7 +120,7 @@ export class ProgressionService {
       if (action === 'logout') {
         fields(data)
         const revoked = secret ? await this.repo.logout(secret) : undefined
-        if (revoked) this.listeners.forEach((notify) => notify(revoked, null))
+        if (revoked) this.revoke(revoked, secret)
         setCookie('', 0)
         res.end('{}')
         return
@@ -108,7 +138,7 @@ export class ProgressionService {
         if (action === 'buy') await this.repo.buy(account, item)
         else {
           const appearance = await this.repo.equip(account, item, action === 'unequip')
-          this.listeners.forEach((notify) => notify(account, appearance))
+          this.listeners.forEach((notify) => notify({ kind: 'appearance', account, appearance }))
         }
       } else if (action === 'claim') {
         fields(data, 'day', 'mission')

@@ -70,6 +70,7 @@ export abstract class GameSession {
   protected standings: RoomStandings | null = null
   readonly appearances = new Map<number, Appearance>()
   readonly guards = new Set<number>()
+  moderate?(action: 'kick' | 'ban', id: number): void
   sendSignal?(signal: Signal): void
   abstract respawn(): void
   abstract eventControl(command: EventControl): void

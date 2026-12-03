@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   fieldLimits,
+  speciesRules,
   combatRules,
   progressionRules,
   simulationConfig,
@@ -47,6 +48,8 @@ export class ArenaLife {
   private casts = 0
   private firstEvolution: number | null = null
   private species = new Set<Species>()
+  private abilities: Record<string, number> = {}
+  private mutations: Species[] = []
   private events = 0
   private humans = 0
   private bots = 0
@@ -56,6 +59,7 @@ export class ArenaLife {
   private grants: FieldGrant[] = []
   award(grant: FieldGrant) {
     if (
+      this.mode === 'public' &&
       !this.finished &&
       this.grants.length < fieldLimits.maxLifeGrants &&
       !this.grants.some((g) => g.source === grant.source)
@@ -69,6 +73,7 @@ export class ArenaLife {
     private account: string,
     private credited: EventCredits,
     private onFieldGrant?: (role: FieldGrant['role']) => void,
+    private mode: 'public' | 'private' = 'public',
   ) {}
   observe(
     arena: Arena,
@@ -84,6 +89,15 @@ export class ArenaLife {
         death = arena.events[i + 1]
       if (hit.owner === player.id) {
         if (hit.kind === 'ability-start') this.casts++
+        const ability =
+          hit.kind === 'ability-start' && hit.species
+            ? speciesRules[hit.species].ability.name
+            : hit.kind === 'tool'
+              ? hit.tool
+              : undefined
+        if (ability) this.abilities[ability] = (this.abilities[ability] ?? 0) + 1
+        if (hit.kind === 'evolve' && hit.species && !this.mutations.includes(hit.species))
+          this.mutations.push(hit.species)
         if (hit.kind === 'evolve' && this.firstEvolution === null)
           this.firstEvolution = Math.floor(
             (arena.tick - player.bornAt) / simulationConfig.ticksPerSecond,
@@ -118,6 +132,10 @@ export class ArenaLife {
       id: this.id,
       account: this.account,
       endedAt: new Date(),
+      cause: player.diedAt === null ? 'departure' : 'absorbed',
+      abilities: this.abilities,
+      mutations: this.mutations,
+      mode: this.mode,
       ...(this.grants.length ? { grants: this.grants } : {}),
       abilityCasts: this.casts,
       bestStreak: this.humans + this.bots,

@@ -33,15 +33,18 @@ export class ReceiptOutbox {
     this.timer.unref()
   }
   flush(): Promise<void> {
-    return (this.running ??= this.drain()
+    if (this.running) return this.running
+    let failed = false
+    return (this.running = this.drain()
       .catch(() => {
+        failed = true
         if (this.onRetry) this.onRetry()
         else
           console.warn('Progression storage unavailable. Completed lives remain queued for retry.')
       })
       .finally(() => {
         this.running = undefined
-        if (this.pending.size || !this.recovered) this.schedule(this.retryMs)
+        if (this.pending.size || !this.recovered) this.schedule(failed ? this.retryMs : 0)
       }))
   }
   private async drain() {
