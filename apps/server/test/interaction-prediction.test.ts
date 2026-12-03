@@ -411,6 +411,39 @@ describe('predicted abilities and counter-tools', () => {
     expect(c.replica.world.player.toolCharges.wave).toBe(0)
   })
 
+  it('draws two reserved counter-tools immediately without advancing movement or replaying either cast', () => {
+    const arena = new Arena(181, 0)
+    const self = arena.addPlayer({ x: 2200, y: 2200 }, 180)
+    const view = new InterestView(),
+      replica = new ArenaReplica()
+    replica.apply(structuredClone(view.frame(arena, self, 0)))
+    const run: InputFrame = { ...right, v: ARENA_PROTOCOL, seq: 1 }
+    const dust: InputFrame = { ...run, seq: 2, tool: 'dust' }
+    const wave: InputFrame = { ...run, seq: 3, tool: 'wave' }
+    expect(replica.predict(run)).toBe(true)
+    const position = groupCenter(replica.world.player)
+    replica.previewQueuedTool(dust, 1)
+    replica.previewQueuedTool(wave, 2)
+    expect(replica.takePredicted().map((e) => e.tool)).toEqual(['dust', 'wave'])
+    expect(groupCenter(replica.world.player)).toEqual(position)
+    expect(replica.pending).toBe(1)
+    arena.step()
+    replica.apply(structuredClone(view.frame(arena, self, 0)), performance.now(), [dust, wave])
+    expect(replica.world.player.toolCharges).toMatchObject({ dust: 0, wave: 0 })
+    for (const frame of [run, dust, wave]) {
+      if (frame !== run) expect(replica.predict(frame)).toBe(true)
+      if (frame === wave) self.toolReadyAt.wave = arena.tick + 60
+      arena.step(new Map([[self.id, frame]]))
+      view.collect(arena, self, arena.events, frame.seq)
+      replica.apply(structuredClone(view.frame(arena, self, frame.seq)))
+      expect(replica.takePredicted()).toEqual([])
+      expect(replica.dispatchable.filter((e) => e.tool)).toEqual([])
+    }
+    expect(replica.world.player.toolCharges).toEqual(self.toolCharges)
+    expect(self.toolCharges).toMatchObject({ dust: 0, wave: 1 })
+    expect(replica.interactions.stats).toMatchObject({ confirmed: 1, rejected: 1 })
+  })
+
   it('drops every pending prediction on a fresh baseline', () => {
     const arena = new Arena(4, 0),
       self = arena.addPlayer({ x: 2000, y: 2000 }, 100)

@@ -57,7 +57,9 @@ type FieldSample = {
   field: Player['fieldSpecies']
   items: (Point & { id: number; pickup: ArenaPickup })[]
 }
+export type FieldFeedback = { event: ArenaEvent; at: number; drawnAt?: number; drawnFrame?: number }
 export type FieldReceipt = {
+  arrivedAt: number
   tick: number
   event: ArenaEvent
   center: Point
@@ -101,6 +103,8 @@ declare global {
       target: number
       draws: DuelDraw[]
       fieldReceipts: FieldReceipt[]
+      fieldFeedback: FieldFeedback[]
+      toolKeyTimes: Record<string, { at: number; frame: number }>
       fieldState(): FieldSample
       aim(): Point | null
       screen(point: Point): Point
@@ -167,6 +171,8 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
     const probe = (window.duelTrace = {
       graphics,
       fieldReceipts: [] as FieldReceipt[],
+      fieldFeedback: [] as FieldFeedback[],
+      toolKeyTimes: {} as Record<string, { at: number; frame: number }>,
       fieldState(): FieldSample {
         const own = live.world.player,
           state = live.replica.duelOwner(own.id) ?? own
@@ -268,17 +274,42 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
         return window.duelTrace.screen(p)
       },
     })
-    if (withFieldReceipts)
+    let renderedFrames = 0
+    const pendingDraws: FieldFeedback[] = []
+    if (withFieldReceipts) {
+      document.addEventListener(
+        'keydown',
+        (key) => {
+          if (key.key === '1' || key.key === '2' || key.key === '3')
+            probe.toolKeyTimes[key.key] = { at: performance.now(), frame: renderedFrames }
+        },
+        true,
+      )
       live.room.onMessage('frame', (frame) => {
         for (const event of frame.events ?? [])
           if (event.pickup || event.kind === 'tool' || event.kind === 'split') {
             const { center, count, stock, field } = probe.fieldState()
-            probe.fieldReceipts.push({ tick: frame.tick, event, center, count, stock, field })
+            probe.fieldReceipts.push({
+              arrivedAt: performance.now(),
+              tick: frame.tick,
+              event,
+              center,
+              count,
+              stock,
+              field,
+            })
           }
         if (probe.fieldReceipts.length > 128)
           probe.fieldReceipts.splice(0, probe.fieldReceipts.length - 128)
       })
+    }
     live.onFeedback((event) => {
+      if (withFieldReceipts && event.owner === probe.owner && (event.pickup || event.tool)) {
+        const entry = { event, at: performance.now() }
+        probe.fieldFeedback.push(entry)
+        pendingDraws.push(entry)
+        if (probe.fieldFeedback.length > 128) probe.fieldFeedback.shift()
+      }
       if (
         event.kind !== 'consume' ||
         event.provisional ||
@@ -307,6 +338,14 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
       true,
     )
     surface.addEventListener('arena-profile', (event) => {
+      renderedFrames++
+      if (pendingDraws.length) {
+        const now = performance.now()
+        for (const sample of pendingDraws.splice(0)) {
+          sample.drawnAt = now
+          sample.drawnFrame = renderedFrames
+        }
+      }
       if (!probe.target || live.network?.state !== 'live') return
       const c = live.world.arena.entities.get(probe.target),
         clock = live.replica.clock

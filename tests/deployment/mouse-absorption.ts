@@ -4,8 +4,43 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, expect } from '@playwright/test'
+import { arenaConfig } from '@mutant-io/game-config'
 import { rehearsalBrowserArgs } from './browser-certificate.js'
 import { observeDraws, type DuelDraw } from '../performance/duel-render-probe.js'
+
+/** Compare the exact two cells drawn in each frame with their latest delivered server poses. */
+function observedCoverage(frames: DuelDraw[]) {
+  let matchedFrames = 0,
+    unsupportedFrames = 0,
+    longestMs = 0
+  let ongoing = new Map<string, number>()
+  for (const frame of frames) {
+    const rival = frame.rival
+    const next = new Map<string, number>()
+    let matched = false
+    if (rival?.snapshot)
+      for (const own of frame.cells) {
+        const confirmed = own.snapshot
+        if (!confirmed) continue
+        matched = true
+        const drawnInside =
+          Math.hypot(own.rendered.x - rival.rendered.x, own.rendered.y - rival.rendered.y) <=
+          own.rendered.radius - arenaConfig.consumeDepth * rival.rendered.radius
+        const serverOutside =
+          Math.hypot(confirmed.x - rival.snapshot.x, confirmed.y - rival.snapshot.y) >
+          confirmed.radius - arenaConfig.consumeDepth * rival.snapshot.radius
+        if (!drawnInside || !serverOutside) continue
+        const pair = confirmed.id + '/' + rival.snapshot.id
+        const since = ongoing.get(pair) ?? frame.t
+        next.set(pair, since)
+        longestMs = Math.max(longestMs, frame.t - since)
+      }
+    if (matched) matchedFrames++
+    if (next.size) unsupportedFrames++
+    ongoing = next
+  }
+  return { matchedFrames, unsupportedFrames, longestMs: Math.round(longestMs) }
+}
 
 const origin = new URL(process.env.PLAYTEST_BASE_URL ?? 'https://localhost:18443')
 assert.equal(origin.protocol, 'https:')
@@ -30,7 +65,7 @@ try {
   await a.getByLabel('Guest name').fill('Field observer')
   await a.getByRole('button', { name: 'Create private room' }).click()
   await a.getByLabel('AI opponents').check()
-  await a.getByLabel('Human capacity').fill('12')
+  await a.getByLabel('Human capacity').fill(process.env.DUEL_CAPACITY ?? '12')
   await a.getByLabel('Password (optional)').fill(password)
   await a.getByRole('button', { name: 'Create arena' }).click()
   await a.getByRole('button', { name: 'Room & invite' }).click()
@@ -81,7 +116,11 @@ try {
       await a.keyboard.press('Space')
     }
     frames.push(...(await a.evaluate(() => window.duelTrace.draws.splice(0))))
-    if (kills) break
+    if (
+      kills &&
+      (await a.evaluate(() => window.duelTrace.consumes)).some((r) => targets.has(r.victim))
+    )
+      break
     await wait(65)
   }
   const covered = frames.filter(
@@ -90,7 +129,7 @@ try {
       f.cells.some(
         ({ rendered: c }) =>
           Math.hypot(c.x - f.rival!.rendered.x, c.y - f.rival!.rendered.y) <=
-          c.radius - 0.35 * f.rival!.rendered.radius,
+          c.radius - arenaConfig.consumeDepth * f.rival!.rendered.radius,
       ),
   )
   const receipts = (await a.evaluate(() => window.duelTrace.consumes)).filter(
@@ -118,6 +157,7 @@ try {
     maxMass,
     frames: frames.length,
     covered: covered.length,
+    coverage: observedCoverage(frames),
     splits: splits.size,
     trackedVictimReceipts: receipts,
     removedOnLaterFrame,
@@ -137,6 +177,8 @@ try {
       'Duplicate victim receipt',
     )
     assert(removedOnLaterFrame, 'The consumed AI cell must be gone from a later snapshot')
+    assert(summary.coverage.matchedFrames > 0, 'Compare real drawn and delivered cell poses')
+    assert(summary.coverage.longestMs < 1000, 'Sustained visible cover outside snapshot reach')
   }
 } finally {
   await browser.close()

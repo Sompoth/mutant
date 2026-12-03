@@ -392,9 +392,13 @@ export class ArenaReplica {
     }
     if (ejected) this.overlayAll(ejected)
   }
+  /** Present a reserved counter edge without simulating another movement tick. */
+  previewQueuedTool(input: InputFrame, stepsAhead: number) {
+    if (input.tool) this.anticipateTool(input.tool, input, this.localTick + stepsAhead)
+  }
   private anticipateTool(tool: CounterTool, input: InputFrame, tick: number) {
     const player = this.world.player
-    if (counterToolFailure(player, tool, tick)) return
+    if (counterToolFailure(player, tool, tick) || this.interactions.toolShown(input.seq)) return
     const group = this.preview?.player ?? player
     const cast = counterCast(
       this.world.arena,
@@ -843,6 +847,11 @@ export class ArenaReplica {
       const input = this.history[i]!
       for (const p of this.interactions.values()) if (p.seq === input.seq) this.overlayAll(p)
       this.move(input, this.latest + 1 + i - this.credited)
+    }
+    // Actions sent ahead of movement still reserve their displayed charge across a snapshot.
+    if (first !== Infinity) {
+      const last = this.history.at(-1)!.seq
+      for (const p of this.interactions.values()) if (p.seq > last) this.overlayAll(p)
     }
   }
   present(ms: number, steering?: Steering, alpha = 0) {

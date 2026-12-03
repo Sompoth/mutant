@@ -256,6 +256,16 @@ try {
           await Promise.all([focus(a), focus(b)])
           await expect.poll(() => !!botInRoom(), { timeout: 20000 }).toBe(true)
           const bot = botInRoom()!
+          // Finish any siblings from the preceding split trial through the ordinary merge rule.
+          for (const p of [ours, human, bot]) {
+            if (p.cells.size < 2) continue
+            const center = cellOf(p)
+            for (const c of p.cells) {
+              place(c, center.x, center.y)
+              c.mergeAt = arena.tick
+            }
+            await expect.poll(() => p.cells.size, { timeout: 8000 }).toBe(1)
+          }
           for (const p of arena.players.values())
             if (p !== ours && p !== human && p !== bot)
               for (const c of p.cells) place(c, 2300, 2300)
@@ -295,8 +305,13 @@ try {
             victim.abilityUntil = arena.tick + 105
           }
           // A fresh, fully settled AOI before each trial. The host sets only the starting conditions.
-          if (name === 'escape') await b.keyboard.down('ArrowRight')
-          if (name === 'moving') await b.keyboard.down('ArrowLeft')
+          if (name === 'escape' || name === 'moving') {
+            await b.getByLabel('Online arena controls').focus()
+            const direction = name === 'escape' ? 1 : -1
+            await b.keyboard.down(direction > 0 ? 'ArrowRight' : 'ArrowLeft')
+            // Start measurement once the authority has received the defender's steering through TCP.
+            await expect.poll(() => direction * prey.vx, { timeout: 12000 }).toBeGreaterThan(180)
+          }
           place(lead, 5500, 5500)
           place(prey, 5500 + gap, 5500)
           if (name === 'mouse-ai' || name === 'escape') prey.vx = 190

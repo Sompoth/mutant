@@ -390,11 +390,18 @@ export class OnlineSession extends GameSession {
     if (!input) return
     const frame = this.command(input)
     // An edge can spend the next fixed step early. More simultaneous edges are transmitted
-    // immediately but wait for their own prediction slot. Presses cannot advance movement time.
+    // immediately. Their movement still waits for its original fixed step.
     if (!this.predictionClock.prepaid && !this.reserved.length) {
       if (!this.predict(frame)) return
       this.predictionClock.prepaid = true
-    } else this.reserved.push(frame)
+    } else {
+      this.reserved.push(frame)
+      // The current split geometry and inventory are available when only counter casts precede it.
+      if (frame.tool && this.reserved.every(({ tool, ...rest }) => tool && !hasInputAction(rest))) {
+        this.replica.previewQueuedTool(frame, this.reserved.length)
+        for (const event of this.replica.takePredicted()) this.dispatch(event)
+      }
+    }
     this.lastIntent = input.steering
     this.outbox.add(frame, performance.now())
     this.transmit()

@@ -202,6 +202,43 @@ try {
   assert.equal(token.field, token.event.pickup)
   assert(refill.event.pickup && isCounterTool(refill.event.pickup))
   assert(refill.stock[refill.event.pickup] >= 2)
+  const { feedback, keys } = await a.evaluate(() => ({
+    feedback: window.duelTrace.fieldFeedback,
+    keys: window.duelTrace.toolKeyTimes,
+  }))
+  const timing = [...casts, token, refill].map((receipt) => {
+    const event = receipt.event
+    const matching = feedback.filter(({ event: local }) =>
+      event.tool
+        ? local.tool === event.tool && local.inputSeq === event.inputSeq
+        : local.sourceId === event.sourceId && local.pickup === event.pickup,
+    )
+    assert.equal(matching.length, 1, 'One local effect for a confirmed cast or pickup')
+    const shown = matching[0]!
+    assert(
+      shown.drawnAt !== undefined && shown.drawnFrame !== undefined,
+      'Observe an actual render after local feedback',
+    )
+    const key = event.tool ? keys[String(tools.indexOf(event.tool) + 1)] : undefined
+    if (event.tool) {
+      assert(key, 'Record the actual counter keydown')
+      const frames = shown.drawnFrame - key.frame
+      assert(frames >= 1 && frames <= 2, 'Show each rapid counter cast within two rendered frames')
+    }
+    return {
+      action: event.tool ?? event.pickup,
+      source: event.tool ? 'key' : 'pickup',
+      ...(key === undefined
+        ? {}
+        : {
+            keyToDrawFrames: shown.drawnFrame - key.frame,
+            keyToDrawMs: Math.round(shown.drawnAt - key.at),
+            keyToConfirmationMs: Math.round(receipt.arrivedAt - key.at),
+          }),
+      feedbackToDrawMs: Math.round(shown.drawnAt - shown.at),
+      drawToConfirmationMs: Math.round(receipt.arrivedAt - shown.drawnAt),
+    }
+  })
   const result = {
     origin: origin.hostname,
     actor,
@@ -216,6 +253,7 @@ try {
       .filter((r) => r.event.pulses)
       .map((r) => [r.event.tool, r.event.pulses!.length]),
     observedCasts: peer.filter((r) => r.event.tool).length,
+    timing,
     ...(local ? await local.link.stats() : {}),
   }
   console.log(JSON.stringify(result))

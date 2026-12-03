@@ -92,6 +92,11 @@ export class InteractionPredictionManager {
     for (const p of this.items.values()) if (p.kind === kind && match(p)) return p
     return undefined
   }
+  toolShown(seq: number) {
+    for (const entries of [this.items, this.rolledBack])
+      for (const p of entries.values()) if (p.kind === 'tool' && p.seq === seq) return true
+    return false
+  }
   canPredict(kind: InteractionKind) {
     // Leave room for one parent split per existing cell during a dense food contact.
     const reserved = Math.min(arenaConfig.maxCells, Math.floor(this.limit / 4))
