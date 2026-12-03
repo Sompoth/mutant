@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import type { Cell, Entity, Player, Point } from '@mutant-io/simulation'
+import type { ArenaEvent, Cell, Entity, Player, Point } from '@mutant-io/simulation'
 
 interface ViewedCell extends Point {
   id: number
@@ -40,11 +40,18 @@ export interface DuelDraw {
   guards: number[]
   camera: Point & { zoom: number }
 }
+export interface ObservedConsume {
+  tick: number
+  attacker: number
+  victim: number
+  victimOwner: number
+  radius: number
+}
 interface InspectedSession {
   world: { arena: { tick: number; entities: Map<number, Entity> }; player: Player }
   camera: Point & { zoom: number }
   clock: { alpha: number }
-  network: { state: string; ping: number | null }
+  network: { state: string; ping: number | null; botCellsEaten: number }
   replica: {
     remotePosition(e: Entity): Point
     remoteOffsets: Map<number, Point>
@@ -53,7 +60,7 @@ interface InspectedSession {
     pending: number
     correction: number | null
   }
-  standings?: { rows: { id: number; bot?: boolean }[] }
+  onFeedback(listener: (event: ArenaEvent) => void): () => void
   currentSteering(): { mode: string; x?: number; y?: number }
   guards: Set<number>
   displayCells(): Iterable<Cell>
@@ -70,6 +77,9 @@ declare global {
     duelTrace: {
       target: number
       draws: DuelDraw[]
+      consumes: ObservedConsume[]
+      graphics: { context: string; renderer: string | null }
+      visible(id: number): { tick: number; present: boolean }
       owner: number
       choose(peer: number): {
         aim: number
@@ -120,25 +130,37 @@ export async function observeDraws(page: Page) {
         snapshot: actual ? pack(actual, actual) : null,
       }
     }
+    const canvas = surface.querySelector('canvas')!
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
+    const vendor = gl?.getExtension('WEBGL_debug_renderer_info')
+    const graphics = {
+      context: gl ? String(gl.getParameter(gl.VERSION)) : 'unavailable',
+      renderer: gl ? String(gl.getParameter(vendor?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)) : null,
+    }
     const probe = (window.duelTrace = {
+      graphics,
       target: 0,
       draws: [] as DuelDraw[],
+      consumes: [] as ObservedConsume[],
+      visible(id: number) {
+        return { tick: live.world.arena.tick, present: live.world.arena.entities.has(id) }
+      },
       owner: live.world.player.id,
       choose(peer: number) {
         const c = [...live.displayCells()].sort((a, b) => b.mass - a.mass)[0]
         if (!c) return null
         const near = [...live.world.arena.entities.values()]
-        const bots = new Set(live.standings?.rows.filter((r) => r.bot).map((r) => r.id))
+        // The field probe creates a private room with exactly two admitted human guests.
         const d = (e: Point) => Math.hypot(e.x - c.x, e.y - c.y)
         const victim = near
           .filter(
             (e): e is Cell =>
               e.kind === 'cell' &&
               e.owner !== peer &&
-              bots.has(e.owner) &&
+              e.owner !== c.owner &&
               !live.guards.has(e.owner) &&
               c.mass > 1.6 * e.mass &&
-              d(sample(e).rendered) < Math.max(340, 5 * c.radius),
+              d(sample(e).rendered) <= Math.max(900, 8 * c.radius),
           )
           .sort((a, b) => d(a) - d(b))[0]
         const hazards = near.filter(
@@ -159,7 +181,7 @@ export async function observeDraws(page: Page) {
               bot: !!victim,
               splitReach:
                 !!victim && c.mass > 2.65 * victim.mass && d(sample(victim).rendered) < 240,
-              eats: live.world.player.cellsEaten,
+              eats: live.network.botCellsEaten,
               mass: c.mass,
               id: c.id,
             }
@@ -182,7 +204,25 @@ export async function observeDraws(page: Page) {
         }
       },
     })
-    surface.querySelector('canvas')!.setAttribute('data-profile', '')
+    live.onFeedback((event) => {
+      if (
+        event.kind !== 'consume' ||
+        event.provisional ||
+        event.owner !== probe.owner ||
+        event.sourceId === undefined ||
+        event.victimOwner === undefined
+      )
+        return
+      probe.consumes.push({
+        tick: live.world.arena.tick,
+        attacker: event.cellId,
+        victim: event.sourceId,
+        victimOwner: event.victimOwner,
+        radius: event.radius,
+      })
+      if (probe.consumes.length > 64) probe.consumes.shift()
+    })
+    canvas.setAttribute('data-profile', '')
     let hit: string | null = null
     document.addEventListener(
       'pointermove',

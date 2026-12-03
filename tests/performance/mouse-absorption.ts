@@ -17,7 +17,7 @@ import { readArenaOptions } from '../../apps/server/src/config.js'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { openArenaSite } from '../browser/arena-site.js'
 import { netemLink } from './netem-link.js'
-import { observeDraws, type DuelDraw } from './duel-render-probe.js'
+import { observeDraws, type DuelDraw, type ObservedConsume } from './duel-render-probe.js'
 
 // A release archive can supply the exact compiled authority under investigation.
 const archived = process.env.DUEL_RUNTIME
@@ -239,6 +239,8 @@ try {
           'mouse-ai',
           'pursuit-ai',
           'parallel-ai',
+          'contact-ai',
+          'rush-ai',
           'escape',
           'stationary',
           'moving',
@@ -299,6 +301,33 @@ try {
           place(prey, 5500 + gap, 5500)
           if (name === 'mouse-ai' || name === 'escape') prey.vx = 190
           ours.protectedUntil = victim.protectedUntil = 0
+          if (name === 'contact-ai') {
+            // A moving room bot and a mouse-steered hunter start just inside the real reach.
+            // They have separate life IDs and follow the normal controller on the decision tick.
+            const screen = await a.getByLabel('Online arena controls').boundingBox()
+            assert(screen)
+            await a.mouse.move(screen.x + screen.width / 2 + 160, screen.y + screen.height / 2)
+            place(lead, 5500, 5500)
+            place(prey, 5500 + sep - 18, 5500)
+            lead.vx = 175
+            prey.vx = 165
+          }
+          if (name === 'rush-ai') {
+            // A travelling Wisp can split at a real Bastion fleeing toward the arena edge.
+            // The actual mouse, space key and bot controller determine the outcome.
+            ours.species = 'wisp'
+            victim.species = 'bastion'
+            victim.abilityReadyAt = arena.tick + 900
+            arena.setPlayerMass(ours.id, 180)
+            const screen = await a.getByLabel('Online arena controls').boundingBox()
+            assert(screen)
+            place(lead, arenaConfig.size - 850, 5500)
+            place(prey, arenaConfig.size - 250, 5500)
+            await a.mouse.move(screen.x + screen.width / 2 + 180, screen.y + screen.height / 2)
+            await expect.poll(() => lead.vx, { timeout: 12000 }).toBeGreaterThan(100)
+            place(prey, lead.x + 115, lead.y)
+            prey.vx = lead.vx
+          }
           if (name === 'pursuit-ai') {
             // The equipped base forms have no active ability during this approach.
             ours.species = 'predator'
@@ -368,7 +397,7 @@ try {
             }
             const xy = await a.evaluate((id) => window.duelTrace.cursor(id), prey.id)
             if (xy) await a.mouse.move(xy.x, xy.y)
-            if (name === 'split' && xy && !split) {
+            if ((name === 'split' || name === 'rush-ai') && xy && !split) {
               await a.keyboard.press('Space')
               split = true
             }
@@ -387,6 +416,21 @@ try {
                 { timeout: 15000 },
               )
               .toBe(true)
+            if (!ai) {
+              await expect
+                .poll(
+                  () =>
+                    b.evaluate(
+                      ({ tick, id }) => {
+                        const view = window.duelTrace.visible(id)
+                        return view.tick >= tick && !view.present
+                      },
+                      { tick: consumeTick, id: prey.id },
+                    ),
+                  { timeout: 15000 },
+                )
+                .toBe(true)
+            }
           }
           target = undefined
           owner = undefined
@@ -434,11 +478,20 @@ try {
             })
           })
           const frameMetrics = compare(draws, ticks)
+          const consumeReceipts: ObservedConsume[] = await a.evaluate(
+            (id) => window.duelTrace.consumes.filter((r) => r.victim === id),
+            prey.id,
+          )
+          const graphics: Window['duelTrace']['graphics'] = await a.evaluate(
+            () => window.duelTrace.graphics,
+          )
           const result = {
             rtt,
             cap,
             name,
             kills,
+            consumeReceipts,
+            graphics,
             decisions: contacts.length,
             accepted: resolved.length,
             reason: [...new Set(contacts.map((d) => d.current.reason ?? d.outcome))],
@@ -459,8 +512,12 @@ try {
           )
           console.log(JSON.stringify(result))
           assert.equal(kills, resolved.length, 'one definitive host decision per transfer')
-          if (['stationary', 'moving', 'defense', 'split'].includes(name))
+          if (['stationary', 'moving', 'defense', 'split', 'contact-ai'].includes(name))
             assert.equal(kills, 1, name + ' must resolve once')
+          if (name === 'contact-ai') {
+            assert.equal(resolved[0]?.outcome, 'endpoint')
+            assert.equal(resolved[0]?.tick, ticks[0]?.tick, 'First eligible host tick')
+          }
           if (name === 'escape') assert.equal(kills, 0, 'escaping opponent')
           assert(
             resolved.every(
@@ -473,6 +530,11 @@ try {
             'valid endpoint lost',
           )
           assert.equal(result.deaths, kills)
+          assert.equal(
+            consumeReceipts.length,
+            kills,
+            'One confirmed browser consume receipt per killed cell',
+          )
           if (kills) {
             assert.equal(result.consumes, 1)
             assert(draws.at(-1)?.rival === null, 'absorbed entity remained on screen')

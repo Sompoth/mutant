@@ -93,6 +93,22 @@ try {
           c.radius - 0.35 * f.rival!.rendered.radius,
       ),
   )
+  const receipts = (await a.evaluate(() => window.duelTrace.consumes)).filter(
+    (r) => targets.has(r.victim) && r.victimOwner !== peer && r.victimOwner !== hunter,
+  )
+  const lastReceipt = receipts.at(-1)
+  let removedOnLaterFrame = false
+  if (lastReceipt) {
+    await expect
+      .poll(() => a.evaluate((id) => window.duelTrace.visible(id).tick, lastReceipt.victim), {
+        timeout: 15000,
+      })
+      .toBeGreaterThan(lastReceipt.tick)
+    removedOnLaterFrame = !(await a.evaluate(
+      (id) => window.duelTrace.visible(id).present,
+      lastReceipt.victim,
+    ))
+  }
   const summary = {
     origin: origin.hostname,
     hunter,
@@ -103,6 +119,8 @@ try {
     frames: frames.length,
     covered: covered.length,
     splits: splits.size,
+    trackedVictimReceipts: receipts,
+    removedOnLaterFrame,
     rtt:
       frames
         .map((f) => f.rtt)
@@ -111,6 +129,15 @@ try {
   }
   await writeFile(join(output, 'public-mouse.json'), JSON.stringify({ summary, frames }))
   console.log(JSON.stringify(summary))
+  if (process.argv.includes('--require-capture')) {
+    assert(kills > 0 && receipts.length > 0, 'A pursued AI needs a server-issued consume receipt')
+    assert.equal(
+      new Set(receipts.map((r) => r.victim)).size,
+      receipts.length,
+      'Duplicate victim receipt',
+    )
+    assert(removedOnLaterFrame, 'The consumed AI cell must be gone from a later snapshot')
+  }
 } finally {
   await browser.close()
 }
