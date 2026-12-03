@@ -227,3 +227,9 @@ export const sandboxConfig = Object.freeze({
   toolFoodCount: 12,
   toolSpawnGap: 16,
 })
+
+/** Counts for a full-size arena, scaled with its nutrient population. */
+export const arenaPickupConfig = Object.freeze({ abilities: 64, counters: 64, radius: 14 })
+export type ArenaPickup =
+  | import('./evolution.js').Species
+  | import('./counter-tools.js').CounterTool

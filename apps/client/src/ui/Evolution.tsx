@@ -149,6 +149,20 @@ export function AbilityControl({
   state: ReturnType<GameSession['getSnapshot']>
   activate: () => void
 }) {
+  if (state.fieldSpecies && state.ability)
+    return (
+      <span
+        className={'ability-control hud-panel ' + state.fieldSpecies}
+        role="status"
+        aria-label="Field ability"
+      >
+        <span className="species-art" aria-hidden="true" />
+        <span>
+          <strong>{state.ability.name}</strong>
+          <small>Active {state.abilityActive.toFixed(1)}s</small>
+        </span>
+      </span>
+    )
   if (state.evolutionAvailable) return null
   if (!state.species || !state.ability)
     return (

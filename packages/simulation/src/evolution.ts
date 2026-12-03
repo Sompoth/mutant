@@ -7,6 +7,7 @@ import {
   type Species,
 } from '@mutant-io/game-config'
 import type { Player } from './entities.js'
+import { ticksFor } from './fixed-step.js'
 
 export function canEvolve(player: Player, species?: Species) {
   return (
@@ -19,13 +20,24 @@ export function canEvolve(player: Player, species?: Species) {
     player.peakMass >= (species ? speciesRules[species].unlockMass : firstUnlockMass)
   )
 }
-type FormState = Pick<Player, 'species' | 'abilityUntil'>
+type FormState = Pick<Player, 'species' | 'abilityUntil'> & Partial<Pick<Player, 'fieldSpecies'>>
 
 export function activeAbility(player: FormState | undefined, tick: number) {
-  return player?.species && player.abilityUntil > tick
-    ? speciesRules[player.species].ability
-    : undefined
+  const source = player?.fieldSpecies ?? player?.species
+  return player && source && player.abilityUntil > tick ? speciesRules[source].ability : undefined
 }
+/** Start one active effect. A field pickup borrows the ability without changing the equipped pack or its cooldown. */
+export function beginAbility(player: Player, species: Species, tick: number, fromField: boolean) {
+  const ability = speciesRules[species].ability
+  player.fieldSpecies = fromField ? species : null
+  player.abilityStartedAt = tick
+  player.abilityUntil = tick + ticksFor(ability.duration)
+  player.abilityAim = { ...player.aim }
+  player.protectedUntil = 0
+  player.revealedUntil = 0
+  if (!fromField) player.abilityReadyAt = tick + ticksFor(ability.cooldown)
+}
+
 export function isPhased(player: FormState | undefined, tick: number) {
   return activeAbility(player, tick)?.intangible === true
 }
@@ -65,7 +77,8 @@ export function purchaseFailure(player: Player, id: Species, mass: number) {
   return undefined
 }
 export function activeForm(player: FormState | undefined, tick: number) {
-  return player?.species && (player.abilityUntil > tick || mutationParents[player.species])
+  return player?.species &&
+    ((!player.fieldSpecies && player.abilityUntil > tick) || mutationParents[player.species])
     ? speciesRules[player.species]
     : undefined
 }
@@ -74,12 +87,13 @@ export function absorptionRatio(defender: FormState, tick: number) {
 }
 export function abilityFailure(player: Player, tick: number) {
   if (!player.cells.size) return 'Respawn to use an ability.'
+  const active = activeAbility(player, tick)
+  if (active) return active.name + ' is already active.'
   if (!player.species)
     return canEvolve(player)
       ? 'Purchase an ability pack first.'
       : 'Evolution unlocks at ' + firstUnlockMass + ' mass.'
   const a = speciesRules[player.species].ability
-  if (player.abilityUntil > tick) return a.name + ' is already active.'
   if (player.abilityReadyAt > tick) return a.name + ' is cooling down.'
   if (!player.charges[player.species]) return 'No charges left. Refill in the ability shop.'
   return undefined

@@ -245,3 +245,96 @@ it('admits the game browser and originless SDK through the same origin policy', 
   expect(browserOriginAllowed({ 'sec-fetch-site': 'cross-site' }, origin)).toBe(false)
   expect(() => configuredOrigin('https://game.example/path')).toThrow()
 })
+
+it('publishes field pickup deltas and collects them once over two independent sockets', async () => {
+  const arena = new Arena(123, 0, 'off')
+  const game = createGameServer({
+    handleSignals: false,
+    arena: { createWorld: () => arena, populationTarget: 0, protectionSeconds: 0 },
+  })
+  const peers: ArenaPeer[] = []
+  try {
+    await game.multiplayer.listen(0, '127.0.0.1')
+    const address = game.httpServer.address()
+    if (!address || typeof address === 'string') throw Error('Missing listener')
+    const endpoint = 'ws://127.0.0.1:' + address.port
+    const a = await ArenaPeer.join(endpoint, 'Collector')
+    peers.push(a)
+    const b = await ArenaPeer.join(endpoint, 'Observer', a.room.roomId)
+    peers.push(b)
+    await vi.waitFor(() => expect(a.frame && b.frame).toBeTruthy())
+    const actor = arena.players.get(a.frame!.self.id)!,
+      other = arena.players.get(b.frame!.self.id)!
+    const c = [...actor.cells][0]!,
+      o = [...other.cells][0]!
+    c.x = 3000
+    c.y = 3000
+    o.x = 3250
+    o.y = 3000
+    arena.index.update(c)
+    arena.index.update(o)
+    const stock = arena.addPickup({ x: 3100, y: 3000 }, 'wave'),
+      shield = arena.addPickup({ x: 3140, y: 3000 }, 'titan')
+    await vi.waitFor(() => expect(b.bodies.get(stock.id)).toMatchObject({ pickup: 'wave' }))
+    await vi.waitFor(() => expect(a.bodies.get(shield.id)).toMatchObject({ pickup: 'titan' }))
+    a.input({ steering: { mode: 'target', x: 3140, y: 3000 } })
+    await vi.waitFor(() => expect(a.frame?.self.toolCharges.wave).toBe(2), { timeout: 3500 })
+    await vi.waitFor(
+      () =>
+        expect(b.frame?.forms.find((f) => f.id === actor.id)).toMatchObject({
+          species: null,
+          fieldSpecies: 'titan',
+        }),
+      { timeout: 3500 },
+    )
+    expect(a.events.filter((e) => e.pickup === 'wave')).toHaveLength(1)
+    expect(b.events.filter((e) => e.pickup === 'titan')).toHaveLength(1)
+    expect(b.frame!.forms[0]).not.toHaveProperty('toolCharges')
+    expect(b.bodies.has(stock.id) || b.bodies.has(shield.id)).toBe(false)
+    await vi.waitFor(() => expect(b.frame?.forms.some((f) => f.id === actor.id)).toBe(false), {
+      timeout: 4500,
+    })
+  } finally {
+    await Promise.all(peers.map((p) => p.leave()))
+    await game.multiplayer.gracefullyShutdown(false)
+  }
+}, 12000)
+
+it('only accepts a bounded real cursor with a Disruptor action', () => {
+  const cmd = {
+    v: ARENA_PROTOCOL,
+    seq: 1,
+    ...idleInput,
+    tool: 'disruptor',
+    toolTarget: { x: 100, y: 300 },
+  }
+  expect(isInputFrame(cmd)).toBe(true)
+  expect(isInputFrame({ ...cmd, tool: 'wave' })).toBe(false)
+  expect(isInputFrame({ ...cmd, toolTarget: { x: Infinity, y: 2 } })).toBe(false)
+  expect(isInputFrame({ ...cmd, toolTarget: { x: arenaConfig.size + 1, y: 2 } })).toBe(false)
+})
+
+it('clips split pulses to the observer interest area without exposing distant cell positions', () => {
+  const a = new Arena(7, 0),
+    owner = a.addPlayer({ x: 6000, y: 6000 }, 120),
+    observer = a.addPlayer({ x: 3100, y: 3000 })
+  a.step(new Map([[owner.id, { ...idleInput, split: true }]]))
+  const [near, far] = [...owner.cells]
+  for (const [cell, x] of [
+    [near!, 3000],
+    [far!, 9000],
+  ] as const) {
+    cell.x = cell.previousX = x
+    cell.y = cell.previousY = 3000
+    cell.vx = cell.vy = cell.impulseX = cell.impulseY = 0
+    a.index.update(cell)
+  }
+  a.step(new Map([[owner.id, { ...idleInput, tool: 'dust' }]]))
+  const view = new InterestView()
+  view.collect(a, observer, a.events)
+  const shown = view.frame(a, observer, 0).events.find((e) => e.tool === 'dust')!
+  expect(shown.pulses?.map((p) => p.cellId)).toEqual([near!.id])
+  expect(shown.fromX).toBe(near!.x)
+  expect(shown.cellId).toBe(near!.id)
+  expect(a.events.find((e) => e.tool === 'dust')!.pulses).toHaveLength(2)
+})

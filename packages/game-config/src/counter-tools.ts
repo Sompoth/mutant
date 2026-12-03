@@ -11,7 +11,7 @@ export const counterTools = {
     cooldown: 6,
     beamRadius: 7,
     description:
-      'Fire a bolt that ricochets off walls. The first rival hit loses an active shield or spiky carapace.',
+      'Fire from your mass center toward the cursor. The bolt ricochets off walls. The first rival hit loses an active shield or spiky carapace.',
   },
   dust: {
     name: 'Reveal Dust',
@@ -20,7 +20,8 @@ export const counterTools = {
     range: 450,
     cooldown: 12,
     revealSeconds: 1.5,
-    description: 'Expose nearby stealthed rivals to everyone for 1.5 seconds.',
+    description:
+      'Each cell emits dust that exposes nearby stealthed rivals to everyone for 1.5 seconds.',
   },
   wave: {
     name: 'Repulse Wave',
@@ -30,7 +31,7 @@ export const counterTools = {
     cooldown: 9,
     impulse: 680,
     maxImpulse: 760,
-    description: 'Push nearby rival cells away. Closer cells travel farther.',
+    description: 'Every cell emits a wave. Each rival cell takes the strongest push once.',
   },
 } as const
 export function isCounterTool(value: unknown): value is CounterTool {

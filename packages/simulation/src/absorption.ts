@@ -28,7 +28,8 @@ export interface AbsorptionVerdict {
   reach: number
 }
 
-export type DuelOwner = Pick<Player, 'species' | 'protectedUntil' | 'abilityUntil'>
+export type DuelOwner = Pick<Player, 'species' | 'protectedUntil' | 'abilityUntil'> &
+  Partial<Pick<Player, 'fieldSpecies'>>
 
 export type DuelCell = Pick<
   Cell,

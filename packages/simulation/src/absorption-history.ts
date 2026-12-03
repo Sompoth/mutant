@@ -57,6 +57,7 @@ export class AbsorptionHistory {
         protectedUntil: p.protectedUntil,
         abilityUntil: p.abilityUntil,
         species: p.species,
+        fieldSpecies: p.fieldSpecies,
       })
       for (const { id, kind, owner, bornAt, x, y, radius, mass } of p.cells)
         cells.set(id, { id, kind, owner, bornAt, x, y, radius, mass })

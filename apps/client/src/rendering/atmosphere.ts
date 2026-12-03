@@ -1,11 +1,47 @@
+import {
+  counterToolIds,
+  formColors,
+  isCounterTool,
+  speciesChoices,
+  speciesRules,
+  type ArenaPickup,
+} from '@mutant-io/game-config'
 import { Container, Rectangle, Sprite, Texture } from 'pixi.js'
 import { graphicsPresets, type PresentationSettings } from '../game/preferences'
 import { regionAt } from '../game/arena-hud'
 
+const pickupPaths = {
+  dash: 'M-9 11L-1 1H-8L7 -12L2 -2H10Z',
+  shield: 'M0 -12L11 -8V0Q9 8 0 13Q-9 8 -11 0V-8Z',
+  spikes: 'M0 -12L4 -4L13 -5L7 2L10 11L1 7L-8 12L-6 3L-13 -3L-4 -4Z',
+  phase: 'M-12 0Q0 -14 12 0Q0 14 -12 0ZM-3 0A3 3 0 1 0 3 0A3 3 0 1 0 -3 0',
+  disruptor: 'M-10 10L9 -9M0 -9H10V1',
+  dust: 'M-8 1A2 2 0 1 0 -4 1A2 2 0 1 0 -8 1M3 -7A2 2 0 1 0 7 -7A2 2 0 1 0 3 -7M3 8A2 2 0 1 0 7 8A2 2 0 1 0 3 8',
+  wave: 'M-11 -4Q0 -15 11 -4M-11 3Q0 -8 11 3M-11 10Q0 -1 11 10',
+}
+const toolColors = { disruptor: 0x67dfff, dust: 0xd9a5ff, wave: 0x86f4cc }
+function paintPickup(ctx: CanvasRenderingContext2D, id: ArenaPickup) {
+  const tool = isCounterTool(id)
+  const color = '#' + (tool ? toolColors[id] : formColors[id]).toString(16).padStart(6, '0')
+  const frame = new Path2D(
+    tool ? 'M-19 -10L0 -21L19 -10V10L0 21L-19 10Z' : 'M0 -23L22 0L0 23L-22 0Z',
+  )
+  ctx.fillStyle = '#162b39'
+  ctx.fill(frame)
+  ctx.strokeStyle = color
+  ctx.lineWidth = 3
+  ctx.stroke(frame)
+  ctx.lineJoin = ctx.lineCap = 'round'
+  ctx.strokeStyle = '#f2ffff'
+  ctx.lineWidth = 2.8
+  ctx.stroke(new Path2D(pickupPaths[tool ? id : speciesRules[id].ability.effect]))
+}
+
 /** One tiny texture sheet batches food, physical ejecta and optical effects. */
 export function makeLightArt() {
   const tile = 64,
-    tileCount = 6,
+    pickupIds = [...speciesChoices, ...counterToolIds],
+    tileCount = 6 + pickupIds.length,
     canvas = document.createElement('canvas')
   canvas.width = tile * tileCount
   canvas.height = tile
@@ -64,6 +100,7 @@ export function makeLightArt() {
       ctx.lineWidth = 1.5
       ctx.stroke()
     }
+    if (i >= 6) paintPickup(ctx, pickupIds[i - 6]!)
     ctx.restore()
   }
   const atlas = Texture.from(canvas, true)
@@ -78,6 +115,7 @@ export function makeLightArt() {
     mote: tiles[3]!,
     haze: tiles[4]!,
     gold: tiles[5]!,
+    pickups: new Map(pickupIds.map((id, i) => [id, tiles[i + 6]!])),
     dispose() {
       tiles.forEach((t) => t.destroy())
       atlas.destroy(true)

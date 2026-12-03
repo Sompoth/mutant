@@ -255,3 +255,76 @@ it('interrupts a specialist dash in its windup once and preserves charged cooldo
   expect(a.events.filter((e) => e.cancelledBy === 'wave')).toHaveLength(1)
   expect(a.events.find((e) => e.tool === 'wave')?.disrupted).toBe('dash')
 })
+
+it('emits dust and wave at each split cell and applies a single strongest push in the overlap', () => {
+  const a = new Arena(41, 0, 'off'),
+    owner = a.addPlayer({ x: 2000, y: 2000 }, 140)
+  a.step(new Map([[owner.id, { ...idleInput, split: true }]]))
+  const [left, right] = [...owner.cells]
+  for (const [c, x] of [
+    [left!, 1800],
+    [right!, 2200],
+  ] as const) {
+    c.x = c.previousX = x
+    c.y = c.previousY = 2000
+    c.vx = c.vy = c.impulseX = c.impulseY = 0
+    a.index.update(c)
+  }
+  const far = a.addPlayer({ x: 2600, y: 2000 }, 50),
+    mid = a.addPlayer({ x: 2030, y: 2000 }, 40)
+  far.species = 'phantom'
+  far.abilityUntil = 100
+  a.step(new Map([[owner.id, { ...idleInput, tool: 'dust' }]]))
+  const dust = a.events.filter((e) => e.tool === 'dust')
+  expect(dust).toHaveLength(1)
+  expect(dust[0]!.pulses?.map((p) => p.cellId)).toEqual([left!.id, right!.id])
+  expect(isHidden(far, a.tick)).toBe(false)
+  const near = a.addPlayer({ x: 2400, y: 2000 }, 40)
+  a.step(new Map([[owner.id, { ...idleInput, tool: 'wave' }]]))
+  const [pulse] = a.events.filter((e) => e.tool === 'wave')
+  expect(pulse?.pulses).toHaveLength(2)
+  expect(owner.toolCharges.wave).toBe(0)
+  const m = [...mid.cells][0]!,
+    n = [...near.cells][0]!
+  const source = pulse!.pulses!.find((p) => p.cellId === right!.id)!
+  for (const c of [m, n]) {
+    const gap = Math.max(
+      0,
+      Math.abs(c.x - source.x) - (source.radius - counterTools.wave.range) - c.radius,
+    )
+    const expected = counterTools.wave.impulse * (1 - (0.5 * gap) / counterTools.wave.range)
+    expect(c.impulseX).toBeCloseTo(Math.sign(c.x - source.x) * expected)
+  }
+})
+it('shoots toward an independent cursor from the mass-weighted center after movement', () => {
+  const a = new Arena(41, 0, 'off'),
+    owner = a.addPlayer({ x: 2500, y: 2000 }, 200)
+  a.step(new Map([[owner.id, { ...idleInput, split: true }]]))
+  const [l, r] = [...owner.cells]
+  l!.x = 2200
+  r!.x = 2700
+  l!.mass *= 2
+  l!.radius *= Math.SQRT2
+  for (const c of owner.cells) {
+    c.y = 2000
+    c.vx = c.vy = c.impulseX = c.impulseY = 0
+    a.index.update(c)
+  }
+  const target = { x: 2600, y: 1300 }
+  a.step(
+    new Map([
+      [
+        owner.id,
+        { steering: { mode: 'direction', x: -1, y: 0 }, tool: 'disruptor', toolTarget: target },
+      ],
+    ]),
+  )
+  const shot = a.events.find((e) => e.tool === 'disruptor')!,
+    center = groupCenter(owner)
+  expect(shot.fromX).toBeCloseTo(center.x)
+  expect(shot.fromY).toBeCloseTo(center.y)
+  const d = Math.hypot(target.x - center.x, target.y - center.y),
+    reach = l!.radius + counterTools.disruptor.range
+  expect(shot.x).toBeCloseTo(center.x + ((target.x - center.x) * reach) / d)
+  expect(shot.y).toBeCloseTo(center.y + ((target.y - center.y) * reach) / d)
+})

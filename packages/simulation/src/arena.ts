@@ -5,6 +5,10 @@ import {
   worldEventRules,
   speciesRules,
   isSpecies,
+  arenaPickupConfig,
+  counterToolIds,
+  speciesChoices,
+  type ArenaPickup,
   isCounterTool,
   counterTools,
   counterToolStartingUses,
@@ -32,6 +36,7 @@ import {
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 import { moveCell, updateAim, separateSiblings, splitLaunch, mergeReadyAt } from './movement.js'
 import {
+  beginAbility,
   purchaseFailure,
   abilityPackFailure,
   packMassFailure,
@@ -120,6 +125,7 @@ export class Arena {
   private readonly rewindHistory = new AbsorptionHistory()
   private readonly cellTurns: Point[] = []
   lagCompensatedAbsorptions = 0
+  private pickupCounts = { abilities: 0, counters: 0 }
   private nextId = 1
   private randomState: number
 
@@ -165,6 +171,29 @@ export class Arena {
     if (eventId === undefined) this.foodCount++
     this.massFlow.spawned += food.mass
     return food
+  }
+  addPickup(point: Point, pickup: ArenaPickup) {
+    const food = this.add<Food>({
+      id: this.nextId++,
+      kind: 'food',
+      x: point.x,
+      y: point.y,
+      radius: arenaPickupConfig.radius,
+      mass: rules.foodMass,
+      pickup,
+    })
+    this.pickupCounts[isCounterTool(pickup) ? 'counters' : 'abilities']++
+    this.massFlow.spawned += food.mass
+    return food
+  }
+  private replenishPickups() {
+    for (const group of ['abilities', 'counters'] as const) {
+      const target = Math.floor((this.foodTarget * arenaPickupConfig[group]) / rules.foodTarget)
+      if (this.pickupCounts[group] >= target) continue
+      const pool = group === 'counters' ? counterToolIds : speciesChoices
+      const pickup = pool[Math.floor(this.random() * pool.length)]!
+      this.addPickup(this.randomPoint(), pickup)
+    }
   }
   expireEventFood(id: number) {
     const food = this.entities.get(id)
@@ -397,18 +426,24 @@ export class Arena {
         owner.diedAt = this.tick
         this.deathPoints.set(owner.id, { x: body.x, y: body.y })
       }
-    } else if (body.kind === 'food' && body.eventId === undefined) this.foodCount--
+    } else if (body.kind === 'food' && body.pickup)
+      this.pickupCounts[isCounterTool(body.pickup) ? 'counters' : 'abilities']--
+    else if (body.kind === 'food' && body.eventId === undefined) this.foodCount--
     else if (body.kind === 'pellet') this.pellets.delete(body)
     else if (body.kind === 'hazard') this.hazards.delete(body)
   }
   private record(kind: ArenaEventKind, cell: Cell, from: Point = cell) {
+    const player = this.players.get(cell.owner)
+    const species =
+      kind === 'evolve'
+        ? player?.species
+        : kind === 'ability-start' || kind === 'ability-end'
+          ? (player?.fieldSpecies ?? player?.species)
+          : undefined
     this.events.push({
       kind,
       ...(kind === 'eject' ? { ejectedAt: this.tick } : {}),
-      ...((kind === 'evolve' || kind === 'ability-start' || kind === 'ability-end') &&
-      this.players.get(cell.owner)?.species
-        ? { species: this.players.get(cell.owner)!.species! }
-        : {}),
+      ...(species ? { species } : {}),
       owner: cell.owner,
       cellId: cell.id,
       x: cell.x,
@@ -432,6 +467,7 @@ export class Arena {
       this.record('ability-end', first)
       if (cause) this.events[this.events.length - 1]!.cancelledBy = cause
     }
+    player.fieldSpecies = null
   }
   private spendPackMass(player: Player, totalMass: number, cost: number) {
     const fraction = 1 - cost / totalMass
@@ -500,14 +536,16 @@ export class Arena {
       return
     }
     player.charges[equipped] = player.charges[equipped]! - 1
+    this.startAbility(player, equipped, first)
+  }
+  private startAbility(player: Player, species: Species, cell: Cell, pickup?: Food) {
+    if (pickup && player.abilityUntil) this.cancelAbility(player)
+    beginAbility(player, species, this.tick, !!pickup)
+    const ability = speciesRules[species].ability
     if (ability.effect === 'spikes') this.spikeContacts.set(player.id, new Set())
-    player.protectedUntil = 0
-    player.abilityAim = { ...player.aim }
     if (ability.blocksDueling) for (const c of player.cells) this.rewindHistory.forget(c.id)
-    player.abilityStartedAt = this.tick
-    player.abilityUntil = this.tick + ticksFor(ability.duration)
-    player.abilityReadyAt = this.tick + ticksFor(ability.cooldown)
-    this.record('ability-start', first)
+    this.record('ability-start', cell, pickup ?? cell)
+    if (pickup) this.events[this.events.length - 1]!.pickup = species
   }
   private launchPiece(player: Player, parent: Cell, mass: number, angle: number, impulse: number) {
     const pose = splitLaunch(parent, angle, impulse)
@@ -773,7 +811,16 @@ export class Arena {
     if (target.kind === 'food') this.worldEvents.collect(player.id, target)
     this.remove(target)
     setMass(cell, cell.mass + target.mass)
-    this.record(target.kind === 'cell' ? 'consume' : 'feed', cell, target)
+    const pickup = target.kind === 'food' ? target.pickup : undefined
+    if (target.kind === 'food' && pickup && isSpecies(pickup))
+      this.startAbility(player, pickup, cell, target)
+    else {
+      this.record(target.kind === 'cell' ? 'consume' : 'feed', cell, target)
+      if (pickup && isCounterTool(pickup)) {
+        player.toolCharges[pickup]++
+        this.events[this.events.length - 1]!.pickup = pickup
+      }
+    }
     if (target.kind === 'cell') {
       const rival = this.players.get(target.owner)!
       if (rival.cells.size) rival.partialLosses++
@@ -849,7 +896,7 @@ export class Arena {
     this.tick++
     this.worldEvents.advance(this)
     const actors: Cell[] = []
-    const casts: { player: Player; tool: CounterTool }[] = []
+    const casts: { player: Player; tool: CounterTool; target?: Point }[] = []
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
       const input = inputs?.get(player.id) ?? idleInput
@@ -859,7 +906,16 @@ export class Arena {
       if (input.buyAbility && isSpecies(input.buyAbility))
         this.buyAbility(player, input.buyAbility, groupCenter(player).mass)
       if (input.buyTool && isCounterTool(input.buyTool)) this.buyTool(player, input.buyTool)
-      if (input.tool && isCounterTool(input.tool)) casts.push({ player, tool: input.tool })
+      if (input.tool && isCounterTool(input.tool))
+        casts.push({
+          player,
+          tool: input.tool,
+          ...(input.toolTarget
+            ? { target: input.toolTarget }
+            : input.steering.mode === 'target'
+              ? { target: input.steering }
+              : {}),
+        })
       if (input.split || input.eject) player.protectedUntil = 0
       if (input.split) this.split(player)
       if (input.eject) this.eject(player, input)
@@ -889,7 +945,7 @@ export class Arena {
       actors.push(...player.cells)
     }
     for (const cast of casts.sort((a, b) => a.player.id - b.player.id))
-      castCounterTool(this, cast.player, cast.tool)
+      castCounterTool(this, cast.player, cast.tool, cast.target)
     this.worldEvents.moveFood(this)
     this.moveHazards()
     this.movePellets()
@@ -935,6 +991,7 @@ export class Arena {
     this.replaceHazards()
     const replenish = Math.min(rules.foodPerTick, this.foodTarget - this.foodCount)
     for (let i = 0; i < replenish; i++) this.addFood()
+    this.replenishPickups()
     this.rewindHistory.record(this.tick, this.rewindWindow, this.players)
   }
 }

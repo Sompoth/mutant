@@ -1,6 +1,6 @@
 import { arenaConfig as rules, evolutionConfig, speciesRules } from '@mutant-io/game-config'
 import { moveWithinWalls } from './walls.js'
-import { activeForm } from './evolution.js'
+import { activeAbility, activeForm } from './evolution.js'
 import { confine, type Cell, type Player, type Point, type Steering } from './entities.js'
 import { stepSeconds as dt, ticksFor } from './fixed-step.js'
 
@@ -54,7 +54,8 @@ export function dashHeading(cell: Cell, player: Player, tick: number): Point {
   if (
     !speed ||
     tick <
-      player.abilityStartedAt + ticksFor(speciesRules[player.species ?? 'predator'].ability.windup)
+      player.abilityStartedAt +
+        ticksFor(speciesRules[player.fieldSpecies ?? player.species ?? 'predator'].ability.windup)
   )
     return player.abilityAim
   return { x: cell.vx / speed, y: cell.vy / speed }
@@ -68,13 +69,13 @@ export function moveCell(
   tick = 0,
   turns?: Point[],
 ) {
-  const form = activeForm(player, tick)
+  const ability = activeAbility(player, tick)
   const speed = movementSpeed(cell.mass, player, tick)
   if (
     player &&
-    form?.ability.effect === 'dash' &&
+    ability?.effect === 'dash' &&
     tick < player.abilityUntil &&
-    tick >= player.abilityStartedAt + ticksFor(form.ability.windup)
+    tick >= player.abilityStartedAt + ticksFor(ability.windup)
   ) {
     const stride = Math.min(
       evolutionConfig.dashSpeed * dt,

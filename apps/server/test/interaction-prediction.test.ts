@@ -740,3 +740,63 @@ describe('mutation and gate anticipation', () => {
     expect(resumed.takePredicted().filter((e) => e.kind === 'transit')).toHaveLength(0)
   })
 })
+
+describe('arena pickups', () => {
+  it.each(['titan', 'wave'] as const)(
+    'reconciles a predicted %s once through old snapshots and a rejection',
+    (pickup) => {
+      for (const accept of [true, false]) {
+        const a = new Arena(9, 0),
+          p = a.addPlayer({ x: 1100, y: 1100 }),
+          item = a.addPickup({ x: 1151, y: 1100 }, pickup)
+        const c = link(a, p, 8)
+        for (let i = 0; i < 16; i++) c.step(right, accept ? right : idleInput)
+        const effects = c.predicted.filter((e) => e.pickup === pickup)
+        expect(effects).toHaveLength(1)
+        expect(effects[0]!.sourceId).toBe(item.id)
+        c.drain(36)
+        expect(c.replica.interactions.size).toBe(0)
+        expect(c.delivered.filter((e) => e.pickup)).toHaveLength(0)
+        expect(a.entities.has(item.id)).toBe(!accept)
+        expect(c.replica.world.player.toolCharges.wave).toBe(p.toolCharges.wave)
+        expect(c.replica.world.player.fieldSpecies).toBe(p.fieldSpecies)
+        expect(
+          accept ? c.replica.interactions.stats.confirmed : c.replica.interactions.stats.rejected,
+        ).toBeGreaterThan(0)
+      }
+    },
+  )
+})
+
+it.each(counterToolIds)(
+  'predicts a split %s on the input frame with one charge and one reconciled cast',
+  (tool) => {
+    const w = new Arena(9, 0),
+      p = w.addPlayer({ x: 3200, y: 3100 }, 200),
+      c = link(w, p, 10)
+    c.step({ ...right, split: true })
+    c.step({
+      ...idleInput,
+      tool,
+      ...(tool === 'disruptor' ? { toolTarget: { x: 3000, y: 3650 } } : {}),
+    })
+    const pred = c.predicted.filter((e) => e.tool === tool),
+      host = w.events.find((e) => e.tool === tool)!
+    expect(pred).toHaveLength(1)
+    expect(c.replica.world.player.toolCharges[tool]).toBe(0)
+    expect(host).toBeDefined()
+    if (tool === 'disruptor') {
+      expect(pred[0]!.fromX).toBeCloseTo(host.fromX, 1)
+      expect(pred[0]!.x).toBeCloseTo(host.x, 0)
+      expect(pred[0]!.y).toBeCloseTo(host.y, 0)
+    } else {
+      expect(pred[0]!.pulses).toHaveLength(2)
+      expect(host.pulses).toHaveLength(2)
+      expect(pred[0]!.pulses!.map((s) => s.radius)).toEqual(host.pulses!.map((s) => s.radius))
+    }
+    c.drain()
+    expect(c.delivered.filter((e) => e.tool === tool)).toHaveLength(0)
+    expect(c.replica.interactions.size).toBe(0)
+    expect(c.replica.world.player.toolCharges[tool]).toBe(p.toolCharges[tool])
+  },
+)

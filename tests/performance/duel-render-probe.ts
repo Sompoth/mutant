@@ -1,3 +1,5 @@
+import type { ArenaWireFrame, OwnerState } from '@mutant-io/shared'
+import type { ArenaPickup } from '@mutant-io/game-config'
 import type { Page } from '@playwright/test'
 import type { ArenaEvent, Cell, Entity, Player, Point } from '@mutant-io/simulation'
 
@@ -47,12 +49,31 @@ export interface ObservedConsume {
   victimOwner: number
   radius: number
 }
+type FieldSample = {
+  center: Point
+  count: number
+  mass: number
+  stock: Player['toolCharges']
+  field: Player['fieldSpecies']
+  items: (Point & { id: number; pickup: ArenaPickup })[]
+}
+export type FieldReceipt = {
+  tick: number
+  event: ArenaEvent
+  center: Point
+  count: number
+  stock: Player['toolCharges']
+  field: Player['fieldSpecies']
+}
 interface InspectedSession {
+  room: { onMessage(type: 'frame', fn: (frame: ArenaWireFrame) => void): unknown }
+
   world: { arena: { tick: number; entities: Map<number, Entity> }; player: Player }
   camera: Point & { zoom: number }
   clock: { alpha: number }
   network: { state: string; ping: number | null; botCellsEaten: number }
   replica: {
+    duelOwner(id: number): OwnerState | undefined
     remotePosition(e: Entity): Point
     remoteOffsets: Map<number, Point>
     clock: { displayTick: number; lastArrival: number }
@@ -61,6 +82,8 @@ interface InspectedSession {
     correction: number | null
   }
   onFeedback(listener: (event: ArenaEvent) => void): () => void
+  cursor: Point | null
+  worldTarget(p: Point): Point
   currentSteering(): { mode: string; x?: number; y?: number }
   guards: Set<number>
   displayCells(): Iterable<Cell>
@@ -77,6 +100,10 @@ declare global {
     duelTrace: {
       target: number
       draws: DuelDraw[]
+      fieldReceipts: FieldReceipt[]
+      fieldState(): FieldSample
+      aim(): Point | null
+      screen(point: Point): Point
       consumes: ObservedConsume[]
       graphics: { context: string; renderer: string | null }
       visible(id: number): { tick: number; present: boolean }
@@ -96,9 +123,9 @@ declare global {
 
 /** Test-only, read-only inspection of the same session and positions used by Pixi.
  * This also works against the unchanged, minified shipping frontend. */
-export async function observeDraws(page: Page) {
+export async function observeDraws(page: Page, fieldReceipts = false) {
   await page.locator('.arena-surface canvas').waitFor()
-  await page.evaluate(() => {
+  await page.evaluate((withFieldReceipts) => {
     // tsx preserves function names when serializing these test-only helpers into Chromium.
     Reflect.set(globalThis, '__name', (fn: unknown) => fn)
     const surface = document.querySelector<HTMLElement>('.arena-surface')!
@@ -139,6 +166,53 @@ export async function observeDraws(page: Page) {
     }
     const probe = (window.duelTrace = {
       graphics,
+      fieldReceipts: [] as FieldReceipt[],
+      fieldState(): FieldSample {
+        const own = live.world.player,
+          state = live.replica.duelOwner(own.id) ?? own
+        let x = 0,
+          y = 0,
+          mass = 0
+        for (const body of own.cells) {
+          const c = live.authoritativeCell(body) ?? body
+          x += c.x * c.mass
+          y += c.y * c.mass
+          mass += c.mass
+        }
+        const items: FieldSample['items'] = []
+        for (const e of live.world.arena.entities.values())
+          if (e.kind === 'food' && e.pickup)
+            items.push({ id: e.id, x: e.x, y: e.y, pickup: e.pickup })
+        return {
+          center: mass ? { x: x / mass, y: y / mass } : { x: 0, y: 0 },
+          mass,
+          count: own.cells.size,
+          stock: { ...state.toolCharges },
+          field: state.fieldSpecies,
+          items,
+        }
+      },
+      aim() {
+        return live.cursor ? live.worldTarget(live.cursor) : null
+      },
+      screen(p: Point) {
+        const r = surface.getBoundingClientRect(),
+          x = (p.x - live.camera.x) * live.camera.zoom,
+          y = (p.y - live.camera.y) * live.camera.zoom
+        const scale = Math.min(
+          1,
+          (r.width / 2 - 16) / Math.max(1, Math.abs(x)),
+          (r.height / 2 - 16) / Math.max(1, Math.abs(y)),
+        )
+        for (const factor of [1, 0.78, 0.55, 0.32, 0.16]) {
+          const point = {
+            x: r.left + r.width / 2 + x * scale * factor,
+            y: r.top + r.height / 2 + y * scale * factor,
+          }
+          if (surface.contains(document.elementFromPoint(point.x, point.y))) return point
+        }
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      },
       target: 0,
       draws: [] as DuelDraw[],
       consumes: [] as ObservedConsume[],
@@ -191,19 +265,19 @@ export async function observeDraws(page: Page) {
         const c = live.world.arena.entities.get(target)
         if (!c) return null
         const p = c.kind === 'cell' ? sample(c).rendered : c
-        const r = surface.getBoundingClientRect()
-        return {
-          x: Math.max(
-            r.left + 3,
-            Math.min(r.right - 3, r.left + r.width / 2 + (p.x - live.camera.x) * live.camera.zoom),
-          ),
-          y: Math.max(
-            r.top + 3,
-            Math.min(r.bottom - 3, r.top + r.height / 2 + (p.y - live.camera.y) * live.camera.zoom),
-          ),
-        }
+        return window.duelTrace.screen(p)
       },
     })
+    if (withFieldReceipts)
+      live.room.onMessage('frame', (frame) => {
+        for (const event of frame.events ?? [])
+          if (event.pickup || event.kind === 'tool' || event.kind === 'split') {
+            const { center, count, stock, field } = probe.fieldState()
+            probe.fieldReceipts.push({ tick: frame.tick, event, center, count, stock, field })
+          }
+        if (probe.fieldReceipts.length > 128)
+          probe.fieldReceipts.splice(0, probe.fieldReceipts.length - 128)
+      })
     live.onFeedback((event) => {
       if (
         event.kind !== 'consume' ||
@@ -257,6 +331,6 @@ export async function observeDraws(page: Page) {
       })
       if (probe.draws.length > 2400) probe.draws.splice(0, 300)
     })
-  })
+  }, fieldReceipts)
   return page.evaluate(() => window.duelTrace.owner)
 }

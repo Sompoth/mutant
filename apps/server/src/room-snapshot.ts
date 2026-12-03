@@ -8,6 +8,8 @@ import {
   groupCenter,
   isHidden,
   toolInView,
+  pulseInView,
+  activeAbility,
   type Arena,
   type ArenaEvent,
   type Entity,
@@ -80,10 +82,17 @@ export class InterestView {
       if (death) this.center = { x: death.x, y: death.y }
     }
     const { center, extent } = this.area(player)
-    for (const event of events) {
+    for (const source of events) {
+      let event = source
       const own = event.owner === player.id
       if (!own) {
         if (isHidden(arena.players.get(event.owner), arena.tick)) continue
+        if (event.pulses) {
+          const pulses = event.pulses.filter((p) => pulseInView(p, center, extent, extent))
+          const first = pulses[0]
+          if (!first) continue
+          event = { ...event, ...first, fromX: first.x, fromY: first.y, pulses }
+        }
         const visible =
           event.kind === 'tool'
             ? toolInView(event, center, extent, extent)
@@ -100,7 +109,7 @@ export class InterestView {
         if (replace < 0) continue
         this.events.splice(replace, 1)
       }
-      if (own && inputSeq !== undefined && actionReceipt(event.kind)) {
+      if (own && inputSeq !== undefined && !event.pickup && actionReceipt(event.kind)) {
         this.events.push({ ...event, inputSeq })
       } else if (!own && event.kind === 'split') {
         // The predicted child identity and its launch point belong to the acting seat.
@@ -220,7 +229,9 @@ export class InterestView {
       if (
         body.kind === 'cell' &&
         body.owner !== player.id &&
-        (phaseForm(arena.players.get(body.owner)?.species) ||
+        (phaseForm(
+          arena.players.get(body.owner)?.fieldSpecies ?? arena.players.get(body.owner)?.species,
+        ) ||
           this.baseline ||
           !this.known.has(body.id))
       )
@@ -247,16 +258,15 @@ export class InterestView {
     const forms: ArenaSnapshot['forms'] = []
     for (const id of this.visibleOwners) {
       const p = arena.players.get(id)
-      if (p?.species && id !== player.id)
+      if (p && (p.species || p.fieldSpecies) && id !== player.id)
         forms.push({
           id,
           species: p.species,
+          ...(p.fieldSpecies ? { fieldSpecies: p.fieldSpecies } : {}),
           revealedUntil: p.revealedUntil,
           abilityStartedAt: p.abilityStartedAt,
           abilityUntil: p.abilityUntil,
-          ...(speciesRules[p.species].ability.effect === 'dash' && p.abilityUntil > arena.tick
-            ? { abilityAim: p.abilityAim }
-            : {}),
+          ...(activeAbility(p, arena.tick)?.effect === 'dash' ? { abilityAim: p.abilityAim } : {}),
         })
     }
     const events: ArenaEvent[] = []

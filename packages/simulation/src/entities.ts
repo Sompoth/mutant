@@ -1,4 +1,9 @@
-import { arenaConfig as rules, type Species, type CounterTool } from '@mutant-io/game-config'
+import {
+  arenaConfig as rules,
+  type Species,
+  type CounterTool,
+  type ArenaPickup,
+} from '@mutant-io/game-config'
 
 export interface Point {
   x: number
@@ -29,6 +34,7 @@ export interface Cell extends Moving {
 export interface Food extends Disc {
   kind: 'food'
   mass: number
+  pickup?: ArenaPickup
   eventId?: number
   movedAt?: number
 }
@@ -56,6 +62,7 @@ export interface PlayerInput {
   evolve?: Species
   cycle?: boolean
   ability?: boolean
+  toolTarget?: Point
   tool?: CounterTool
   buyTool?: CounterTool
   buyAbility?: Species
@@ -73,6 +80,7 @@ export function neutralEvolution(startingUses = 0) {
   return {
     charges: {} as Partial<Record<Species, number>>,
     species: null as Species | null,
+    fieldSpecies: null as Species | null,
     abilityStartedAt: 0,
     abilityUntil: 0,
     abilityReadyAt: 0,

@@ -4,6 +4,7 @@ import {
   speciesRules,
   counterTools,
   counterToolIds,
+  isCounterTool,
   type CounterTool,
   speciesChoices,
   type Appearance,
@@ -15,6 +16,7 @@ import {
   abilityPackFailure,
   packMassFailure,
   counterToolFailure,
+  activeAbility,
   eventRunning,
   type EventControl,
   type Participation,
@@ -132,6 +134,7 @@ export abstract class GameSession {
     const { arena, player } = this.world
     const center = groupCenter(player)
     const ownerTick = this.ownerTick
+    const active = activeAbility(player, ownerTick)
     const mergeAt = Math.max(ownerTick, ...Array.from(player.cells, (c) => c.mergeAt))
     const survey = surveyArena(arena, player)
     if (this.standings) {
@@ -160,6 +163,7 @@ export abstract class GameSession {
         ? { count: this.collisionContact.count, report: this.collisionContact.report }
         : null,
       species: player.species,
+      fieldSpecies: active ? player.fieldSpecies : null,
       charges: { ...player.charges },
       spendableMass: Math.max(0, Math.floor(center.mass - rules.metabolicFloor)),
       toolSlots: counterToolIds.map((id) => ({
@@ -207,17 +211,12 @@ export abstract class GameSession {
         : arena.worldEvents.report(player.id),
       eventTools: import.meta.env.DEV && (!this.network || this.network.supportsEventTools),
 
-      ability: player.species ? speciesRules[player.species].ability : null,
+      ability: active ?? (player.species ? speciesRules[player.species].ability : null),
       abilityUnavailable: player.species ? abilityFailure(player, ownerTick) : undefined,
-      abilityWindup:
-        player.species && player.abilityUntil > ownerTick
-          ? Math.max(
-              0,
-              player.abilityStartedAt +
-                ticksFor(speciesRules[player.species].ability.windup) -
-                ownerTick,
-            ) / simulationConfig.ticksPerSecond
-          : 0,
+      abilityWindup: active
+        ? Math.max(0, player.abilityStartedAt + ticksFor(active.windup) - ownerTick) /
+          simulationConfig.ticksPerSecond
+        : 0,
       abilityActive: Math.max(0, player.abilityUntil - ownerTick) / simulationConfig.ticksPerSecond,
       abilityCooldown:
         Math.max(0, player.abilityReadyAt - ownerTick) / simulationConfig.ticksPerSecond,
@@ -307,7 +306,10 @@ export abstract class GameSession {
         transit: event.provisional ? 'Entering gate' : 'Gate crossed',
         death: 'Specimen lost',
         eject: 'Mass ejected',
-        feed: '',
+        feed:
+          event.pickup && isCounterTool(event.pickup)
+            ? counterTools[event.pickup].name + ' +1 use'
+            : '',
         tool:
           event.disrupted === 'dash'
             ? 'Rush interrupted'
@@ -596,6 +598,7 @@ export abstract class GameSession {
       ...(eject && this.cursor && !this.pointer
         ? { ejectTarget: this.worldTarget(this.cursor) }
         : {}),
+      ...(tool === 'disruptor' && this.cursor ? { toolTarget: this.worldTarget(this.cursor) } : {}),
       ...(buyAbility ? { buyAbility } : {}),
       ...(buyTool ? { buyTool } : {}),
       ...(tool ? { tool } : {}),

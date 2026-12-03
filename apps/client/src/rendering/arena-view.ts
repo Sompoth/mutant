@@ -1,4 +1,4 @@
-import { arenaConfig, speciesRules } from '@mutant-io/game-config'
+import { arenaConfig } from '@mutant-io/game-config'
 import {
   activeAbility,
   dashHeading,
@@ -132,8 +132,8 @@ export async function mountArena(
       halfHeight = scene.size.height / (2 * zoom)
     if (event.kind === 'tool') {
       if (event.tool && (local || toolInView(event, session.camera, halfWidth, halfHeight))) {
-        tools.play(event, event.tool, arena.entities.get(event.cellId)?.radius ?? 0, local)
-        views.get(event.cellId)?.body.kick(0.05)
+        tools.play(event, event.tool, local)
+        for (const pulse of event.pulses ?? [event]) views.get(pulse.cellId)?.body.kick(0.05)
       }
       return
     }
@@ -219,6 +219,9 @@ export async function mountArena(
         top <= edgeY ||
         right >= arenaConfig.size - edgeX ||
         bottom >= arenaConfig.size - edgeY,
+      session.camera,
+      width / (2 * zoom),
+      height / (2 * zoom),
     )
     eventField.update(
       arena.worldEvents.state,
@@ -276,13 +279,21 @@ export async function mountArena(
         }
         sprite.visible = true
         const gold = e.kind === 'food' && e.eventId !== undefined
-        sprite.texture = gold ? lights.gold : e.kind === 'food' ? lights.food : lights.pellet
-        sprite.tint = gold
-          ? 0xffffff
-          : e.kind === 'food'
-            ? foodColors[e.id % foodColors.length]!
-            : 0xffc36b
-        sprite.setSize(e.radius * (e.kind === 'food' ? 4.7 : 3.4))
+        const pickup = e.kind === 'food' ? e.pickup : undefined
+        sprite.texture = pickup
+          ? lights.pickups.get(pickup)!
+          : gold
+            ? lights.gold
+            : e.kind === 'food'
+              ? lights.food
+              : lights.pellet
+        sprite.tint =
+          gold || pickup
+            ? 0xffffff
+            : e.kind === 'food'
+              ? foodColors[e.id % foodColors.length]!
+              : 0xffc36b
+        sprite.setSize(e.radius * (pickup ? 3.3 : e.kind === 'food' ? 4.7 : 3.4))
         sprite.position.set(px, py)
       } else {
         const own = e.kind === 'cell' && e.owner === session.world.player.id
@@ -319,7 +330,8 @@ export async function mountArena(
         // Their membranes, trails and event particles carry the split animation.
         view.body.node.position.set(px, py)
         drawMutationMarks(overlay, kind, px, py, e.radius, zoom)
-        const effect = activeAbility(player, abilityTick)?.effect
+        const ability = activeAbility(player, abilityTick)
+        const effect = ability?.effect
         const revealed = effect === 'phase' && (player?.revealedUntil ?? 0) > arena.tick
         view.body.node.alpha = effect === 'phase' && !revealed ? 0.32 : 1
         if (revealed) overlay.circle(px, py, e.radius + 5).stroke({ width: 2.5, color: 0xe2adff })
@@ -360,10 +372,7 @@ export async function mountArena(
             .stroke({ color: 0x72bfff, width: 1 / zoom, alpha: 0.78 })
         } else if (effect === 'dash' && player && e.kind === 'cell') {
           const { x: dx, y: dy } = dashHeading(e, player, abilityTick)
-          const winding =
-            player.species &&
-            abilityTick <
-              player.abilityStartedAt + ticksFor(speciesRules[player.species].ability.windup)
+          const winding = abilityTick < player.abilityStartedAt + ticksFor(ability!.windup)
           if (winding)
             overlay
               .moveTo(px + dx * e.radius, py + dy * e.radius)

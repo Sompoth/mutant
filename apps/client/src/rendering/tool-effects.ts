@@ -1,6 +1,6 @@
 import { Container, Graphics, type Texture } from 'pixi.js'
 import { arenaConfig, counterTools, type CounterTool } from '@mutant-io/game-config'
-import type { ArenaEvent, Point } from '@mutant-io/simulation'
+import { pulseInView, type ArenaEvent, type Point, type ToolPulse } from '@mutant-io/simulation'
 import type { Quality } from '../game/preferences'
 
 interface Waypoint extends Point {
@@ -11,7 +11,6 @@ interface Cast {
   tool: CounterTool
   local: boolean
   age: number
-  sourceRadius: number
   path: Waypoint[]
 }
 const duration = { disruptor: 0.65, dust: 0.95, wave: 0.8 }
@@ -47,7 +46,7 @@ function trace(g: Graphics, path: Waypoint[], start: number, end: number) {
 function bolt(g: Graphics, cast: Cast, t: number, pixel: number, quiet: boolean) {
   const path = cast.path
   const reach = path[path.length - 1]!.distance
-  const muzzle = (path[1]?.distance ?? 0) >= cast.sourceRadius ? cast.sourceRadius : 0
+  const muzzle = 0
   const start = pointAlong(path, muzzle)
   const travel = quiet ? 1 : Math.min(1, t / 0.7)
   const end = muzzle + (reach - muzzle) * travel
@@ -79,7 +78,7 @@ function dust(
   g: Graphics,
   haze: Texture,
   grains: Float32Array,
-  event: ArenaEvent,
+  event: ToolPulse,
   t: number,
   pixel: number,
   quality: Quality,
@@ -141,7 +140,7 @@ function dust(
 
 function wave(
   g: Graphics,
-  event: ArenaEvent,
+  event: ToolPulse,
   t: number,
   pixel: number,
   quality: Quality,
@@ -229,7 +228,7 @@ export class ToolEffects {
     this.node.addChild(this.ink)
     this.node.visible = false
   }
-  play(event: ArenaEvent, tool: CounterTool, sourceRadius: number, local: boolean) {
+  play(event: ArenaEvent, tool: CounterTool, local: boolean) {
     if (this.casts.length >= 16) {
       const oldestRemote = this.casts.findIndex((cast) => !cast.local)
       if (oldestRemote < 0 && !local) return
@@ -238,7 +237,6 @@ export class ToolEffects {
     this.casts.push({
       event,
       tool,
-      sourceRadius,
       local,
       age: 0,
       path: tool === 'disruptor' ? shotPath(event) : [],
@@ -246,7 +244,16 @@ export class ToolEffects {
     this.node.visible = true
     this.redrawIn = 0
   }
-  update(dt: number, zoom: number, quality: Quality, quiet: boolean, atEdge: boolean) {
+  update(
+    dt: number,
+    zoom: number,
+    quality: Quality,
+    quiet: boolean,
+    atEdge: boolean,
+    center: Point,
+    halfWidth: number,
+    halfHeight: number,
+  ) {
     if (!this.node.visible) return
     if (atEdge && !this.bounds.parent) {
       this.node.addChild(this.bounds)
@@ -272,9 +279,12 @@ export class ToolEffects {
     for (const cast of this.casts) {
       const t = cast.age / duration[cast.tool]
       if (cast.tool === 'disruptor') bolt(g, cast, t, pixel, quiet)
-      else if (cast.tool === 'dust')
-        dust(g, this.haze, this.grains, cast.event, t, pixel, quality, quiet)
-      else wave(g, cast.event, t, pixel, quality, quiet)
+      else
+        for (const pulse of cast.event.pulses ?? [cast.event]) {
+          if (!pulseInView(pulse, center, halfWidth, halfHeight)) continue
+          if (cast.tool === 'dust') dust(g, this.haze, this.grains, pulse, t, pixel, quality, quiet)
+          else wave(g, pulse, t, pixel, quality, quiet)
+        }
     }
     this.node.visible = this.casts.length > 0
   }

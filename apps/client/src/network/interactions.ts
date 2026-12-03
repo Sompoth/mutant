@@ -1,6 +1,6 @@
 import { arenaConfig, networkConfig as net } from '@mutant-io/game-config'
 import type { ArenaSnapshot } from '@mutant-io/shared'
-import type { CounterTool, Species } from '@mutant-io/game-config'
+import type { ArenaPickup, CounterTool, Species } from '@mutant-io/game-config'
 import type { ArenaEvent, Entity, Pellet, Point } from '@mutant-io/simulation'
 
 export type InteractionKind =
@@ -39,6 +39,7 @@ export interface PendingInteraction {
   readonly mass: number
   /** The last acknowledged input sequence that may still confirm this action. */
   readonly deadline: number
+  readonly pickup?: ArenaPickup
   readonly tool?: CounterTool
   readonly objective?: number
   readonly species?: Species
@@ -140,7 +141,8 @@ export class InteractionPredictionManager {
 
   private repeated(e: ArenaEvent, predictedContact: boolean) {
     let key: string
-    if (e.inputSeq !== undefined) key = `a:${e.owner}:${e.inputSeq}:${e.kind}:${e.cellId}`
+    if (e.pickup && e.sourceId !== undefined) key = 'pickup:' + e.sourceId
+    else if (e.inputSeq !== undefined) key = `a:${e.owner}:${e.inputSeq}:${e.kind}:${e.cellId}`
     else if (e.kind === 'transit') key = 'gate:' + e.owner + ':' + e.objective + ':' + e.occurredAt
     else if (e.kind === 'death') key = 'death:' + e.cellId
     else if ((e.kind === 'consume' || e.kind === 'merge') && e.sourceId !== undefined)
@@ -161,7 +163,7 @@ export class InteractionPredictionManager {
   }
 
   private match(e: ArenaEvent, ack: number, entries = this.items) {
-    if (e.kind === 'feed' || e.kind === 'fracture') {
+    if (e.pickup || e.kind === 'feed' || e.kind === 'fracture') {
       if (e.sourceId === undefined) return undefined
       if (entries === this.items) return this.byTarget(e.sourceId)
       for (const p of entries.values()) if (p.target === e.sourceId) return p
@@ -231,7 +233,8 @@ export class InteractionPredictionManager {
           confirmed.push({ prediction: p, event })
           continue
         }
-      } else if (p && (event.kind === 'feed' || event.kind === 'fracture')) reject(p)
+      } else if (p && (event.pickup || event.kind === 'feed' || event.kind === 'fracture'))
+        reject(p)
       dispatchable.push(event)
     }
     for (const p of this.items.values())

@@ -45,21 +45,23 @@ Spiky splits one eligible cell per rival on contact during a cast. Shielded and 
 
 ## Counter-tools
 
-Each new life starts with one use of each tool. Aim with your usual steering, then press a number or tap its HUD button to fire. Each cast spends one use, even on a miss. The button shows how many uses remain and when the tool will be ready again.
+Each new life starts with one use of each tool. Point the cursor or steer with the joystick, then press a number or tap the tool button to fire. Each cast spends one use, even on a miss. The button shows how many uses remain and when the tool will be ready again.
 
-| Shortcut | Tool         | Effect                                                                                                                                                                        | Cooldown | Refill             |
-| -------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------ |
-| **1**    | Disruptor    | Fires an aimed trace up to 620 units past your largest cell. The first physical rival blocks the shot. Hitting an active Energy Shield or Spiky Carapace ends it immediately. | 6 s      | 3 uses for 12 mass |
-| **2**    | Reveal Dust  | A pulse exposes nearby phased opponents to everyone for up to 1.5 s. Revealed Phantoms stay intangible. Range 290 units.                                                      | 12 s     | 2 uses for 8 mass  |
-| **3**    | Repulse Wave | Pushes rival cells outward within 265 units. The impulse is stronger near the caster.                                                                                         | 9 s      | 2 uses for 16 mass |
+| Shortcut | Tool         | Effect                                                                                                                                                                                                                           | Cooldown | Refill             |
+| -------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------ |
+| **1**    | Disruptor    | Fires from your mass-weighted center toward the cursor, with a range of 620 units plus the largest cell radius. The first physical rival blocks the shot. Hitting an active Energy Shield or Spiky Carapace ends it immediately. | 6 s      | 3 uses for 12 mass |
+| **2**    | Reveal Dust  | Each cell reveals phased opponents within 450 units of its edge for up to 1.5 s. Revealed opponents stay intangible.                                                                                                             | 12 s     | 2 uses for 8 mass  |
+| **3**    | Repulse Wave | Every cell pulses out to 265 units. A rival in overlapping waves receives the strongest push once.                                                                                                                               | 9 s      | 2 uses for 16 mass |
 
 Open **Refill** beside the tool buttons to buy packs with your current mass. Purchases leave at least 10 mass across your cells. You can stock up during cooldown. Unused charges last until death and survive a reconnect to the same life. Open **Settings → Counter-tool controls** for the tool descriptions during play.
 
 Pulse range is measured between cell edges. Spawn protection resists all three tools. Equipment, remaining charges and the original ability cooldown survive disruption. [Balance observations](BALANCE_LOG.md)
 
-Disruptor leaves a cyan bolt trail from your largest cell. It can bank off arena walls and hit a rival on the return path within its original range. Reveal Dust spreads in a violet cloud, and Repulse Wave sends out two mint rings. With reduced motion, the same cues briefly mark the shot path or affected area.
+Disruptor leaves a cyan bolt trail from your group’s center of mass. It can bank off arena walls and hit a rival on the return path within its original range. Reveal Dust spreads in a violet cloud, and Repulse Wave sends out two mint rings. With reduced motion, the same cues briefly mark the shot path or affected area.
 
 Ejected pellets, moving hazards and cells rebound from the walls. Glancing hits preserve sideways motion. A pellet that banks into a hazard pushes it in the direction it arrives.
+
+Glowing diamonds carry an ability that activates as soon as you eat it, including before your first evolution. It replaces the current active effect and preserves your equipped mutation, pack charges and manual cooldown. Eating a glowing hexagon adds one use of its pictured counter-tool for this life.
 
 ## World events
 

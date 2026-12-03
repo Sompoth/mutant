@@ -26,10 +26,16 @@ export * from './ejection.js'
 export * from './absorption.js'
 export { rewindTicks, type RewindDecision } from './absorption-history.js'
 export * from './evolution.js'
-export { counterToolFailure, toolOrigin, traceDisruptor } from './counter-tools.js'
+export { counterCast, counterToolFailure, toolOrigin, traceDisruptor } from './counter-tools.js'
 export { moveWithinWalls } from './walls.js'
 export * from './world-events.js'
-export { toolInView, type ArenaEvent, type ArenaEventKind } from './events.js'
+export {
+  pulseInView,
+  toolInView,
+  type ToolPulse,
+  type ArenaEvent,
+  type ArenaEventKind,
+} from './events.js'
 export * from './fixed-step.js'
 export * from './sandbox.js'
 export {

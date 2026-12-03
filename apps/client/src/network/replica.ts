@@ -1,6 +1,8 @@
 import {
   arenaConfig,
   counterTools,
+  isCounterTool,
+  isSpecies,
   worldEventRules,
   networkConfig as net,
   simulationConfig,
@@ -10,6 +12,7 @@ import {
 import {
   Arena,
   abilityFailure,
+  beginAbility,
   purchaseFailure,
   isPhased,
   eventRunning,
@@ -25,8 +28,7 @@ import {
   radiusForMass,
   setMass,
   ticksFor,
-  toolOrigin,
-  traceDisruptor,
+  counterCast,
   updateAim,
   moveCell,
   type ArenaEvent,
@@ -319,10 +321,7 @@ export class ArenaReplica {
       player.ejectAt = Math.max(player.ejectAt, p.tick + ticksFor(arenaConfig.ejectCooldown))
       player.protectedUntil = 0
     } else if (p.kind === 'ability' && p.species) {
-      const ability = speciesRules[p.species].ability
-      player.abilityStartedAt = p.tick
-      player.abilityUntil = p.tick + ticksFor(ability.duration)
-      player.abilityReadyAt = p.tick + ticksFor(ability.cooldown)
+      beginAbility(player, p.species, p.tick, false)
       if (p.aim) player.abilityAim = { ...p.aim }
       player.charges = { ...player.charges, [p.species]: (player.charges[p.species] ?? 1) - 1 }
       player.protectedUntil = 0
@@ -397,36 +396,26 @@ export class ArenaReplica {
     const player = this.world.player
     if (counterToolFailure(player, tool, tick)) return
     const group = this.preview?.player ?? player
-    const origin = toolOrigin(group.cells)
-    if (!origin) return
+    const cast = counterCast(
+      this.world.arena,
+      group,
+      tool,
+      tick,
+      input.toolTarget ?? (input.steering.mode === 'target' ? input.steering : undefined),
+    )
+    if (!cast) return
     const p = this.track({
       kind: 'tool',
       seq: input.seq,
       tick,
-      cellId: origin.id,
+      cellId: cast.event.cellId,
       mass: 0,
       deadline: input.seq,
       tool,
     })
     if (!p) return
     this.overlayAll(p)
-    if (tool === 'disruptor') {
-      // Path only: which rival is hit, and whether a defense breaks, comes from the host.
-      const path = traceDisruptor(this.world.arena, group, origin, tick)
-      this.emit('tool', origin, origin, {
-        tool,
-        inputSeq: input.seq,
-        x: path.x,
-        y: path.y,
-        ...(path.ricochets.length ? { ricochets: path.ricochets } : {}),
-        radius: counterTools.disruptor.beamRadius,
-      })
-    } else
-      this.emit('tool', origin, origin, {
-        tool,
-        inputSeq: input.seq,
-        radius: origin.radius + counterTools[tool].range,
-      })
+    this.predicted.push({ ...cast.event, inputSeq: input.seq })
   }
   /** Inspect visible bodies around a single cell. Remote interpolation can put a body behind its latest index position. */
   private *contacts(cell: Cell, group: Player, tick: number) {
@@ -520,13 +509,24 @@ export class ArenaReplica {
           cellId: cell.id,
           target: body.id,
           ...(pieces ? { body, pieces } : {}),
+          ...(body.kind === 'food' && body.pickup
+            ? { pickup: body.pickup, aim: { ...group.aim } }
+            : {}),
           mass: pieces ? 0 : body.mass,
           deadline: input.seq + ticksFor(net.interactionGraceSeconds),
         })
         if (!p) return
         this.world.arena.index.remove(target)
         this.applyContact(p, tick)
-        this.emit(pieces > 1 ? 'fracture' : 'feed', cell, body)
+        if (p.pickup && isSpecies(p.pickup))
+          this.emit('ability-start', cell, body, { pickup: p.pickup, species: p.pickup })
+        else
+          this.emit(
+            pieces > 1 ? 'fracture' : 'feed',
+            cell,
+            body,
+            p.pickup ? { pickup: p.pickup } : {},
+          )
       }
     }
   }
@@ -535,6 +535,18 @@ export class ArenaReplica {
     this.preview ??= new PredictedGroup(this.world.player)
     if (p.body && p.pieces) this.preview.fracture(p.cellId, p.body, p.seq, tick, p.pieces)
     else this.preview.growth.set(p.cellId, (this.preview.growth.get(p.cellId) ?? 0) + p.mass)
+    if (p.pickup)
+      for (const player of [this.world.player, this.preview.player]) {
+        if (isCounterTool(p.pickup))
+          player.toolCharges = {
+            ...player.toolCharges,
+            [p.pickup]: player.toolCharges[p.pickup] + 1,
+          }
+        else {
+          beginAbility(player, p.pickup, p.tick, true)
+          if (p.aim) player.abilityAim = { ...p.aim }
+        }
+      }
   }
   /** Undo the presentation of a prediction the host did not confirm. */
   private restore(p: PendingInteraction) {
@@ -586,7 +598,7 @@ export class ArenaReplica {
       arena.worldEvents.forget(id)
     }
     if (body.kind === 'hazard') arena.hazards.delete(body)
-    if (body.kind === 'food' && body.eventId === undefined) arena.foodCount--
+    if (body.kind === 'food' && body.eventId === undefined && !body.pickup) arena.foodCount--
   }
   private latePosition(body: Entity | undefined) {
     if (!body) return
@@ -689,7 +701,7 @@ export class ArenaReplica {
           arena.players.set(p.id, p)
         } else if (body.kind === 'pellet') arena.pellets.add(body)
         else if (body.kind === 'hazard') arena.hazards.add(body)
-        else if (body.eventId === undefined) arena.foodCount++
+        else if (body.eventId === undefined && !body.pickup) arena.foodCount++
       }
       arena.index.update(body)
       if (body.kind === 'cell' && body.owner === self.id) {
@@ -711,7 +723,13 @@ export class ArenaReplica {
       this.sample(food, frame.tick, remoteBefore)
     }
     // Remote shields are a visible boolean in this snapshot. Their exact expiry stays on the host.
-    for (const p of arena.players.values()) if (p !== self) p.protectedUntil = 0
+    for (const p of arena.players.values())
+      if (p !== self) {
+        p.protectedUntil = 0
+        p.fieldSpecies = null
+        p.species = null
+        p.abilityUntil = 0
+      }
     for (const id of frame.guards) {
       const p = arena.players.get(id)
       if (p && p !== self) p.protectedUntil = frame.tick + 1

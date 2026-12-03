@@ -28,7 +28,8 @@ type FoodRow = [
   radius: number,
   mass: number,
   eventId?: number | null,
-  movedAt?: number,
+  movedAt?: number | null,
+  pickup?: import('@mutant-io/game-config').ArenaPickup,
 ]
 type MotionFields = [
   id: number,
@@ -99,8 +100,9 @@ function encodeBody(b: Entity): BodyRow {
   if (b.kind === 'cell') return cellRow(b)
   if (b.kind === 'food') {
     const row: FoodRow = ['f', b.id, b.x, b.y, b.radius, b.mass]
-    if (b.eventId !== undefined || b.movedAt !== undefined) row.push(b.eventId ?? null)
-    if (b.movedAt !== undefined) row.push(b.movedAt)
+    if (b.eventId !== undefined || b.movedAt !== undefined || b.pickup) row.push(b.eventId ?? null)
+    if (b.movedAt !== undefined || b.pickup) row.push(b.movedAt ?? null)
+    if (b.pickup) row.push(b.pickup)
     return row
   }
   const px = b.x === b.previousX ? null : b.previousX,
@@ -126,7 +128,7 @@ function encodeBody(b: Entity): BodyRow {
 }
 function decodeBody(row: BodyRow): Entity {
   if (row[0] === 'f') {
-    const [, id, x, y, radius, mass, eventId, movedAt] = row
+    const [, id, x, y, radius, mass, eventId, movedAt, pickup] = row
     return {
       kind: 'food',
       id,
@@ -135,7 +137,8 @@ function decodeBody(row: BodyRow): Entity {
       radius,
       mass,
       ...(eventId == null ? {} : { eventId }),
-      ...(movedAt === undefined ? {} : { movedAt }),
+      ...(movedAt == null ? {} : { movedAt }),
+      ...(pickup ? { pickup } : {}),
     }
   }
   if (row[0] === 'h' || row[0] === 'p') {

@@ -20,7 +20,7 @@ import type {
 } from '@mutant-io/simulation'
 
 /** Version 12 adds branching forms and authoritative arena objectives. */
-export const ARENA_PROTOCOL = 12
+export const ARENA_PROTOCOL = 13
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -82,7 +82,8 @@ export interface ArenaSnapshot {
   events: ArenaEvent[]
   forms: {
     id: number
-    species: Species
+    species: Species | null
+    fieldSpecies?: Species
     revealedUntil: number
     abilityStartedAt: number
     abilityUntil: number
@@ -143,6 +144,7 @@ export function isInputFrame(value: unknown): value is InputFrame {
       'split',
       'eject',
       'ejectTarget',
+      'toolTarget',
       'evolve',
       'cycle',
       'ability',
@@ -164,6 +166,11 @@ export function isInputFrame(value: unknown): value is InputFrame {
     (value.ability === undefined || typeof value.ability === 'boolean') &&
     (value.split === undefined || typeof value.split === 'boolean') &&
     (value.eject === undefined || typeof value.eject === 'boolean') &&
+    (value.toolTarget === undefined ||
+      (value.tool === 'disruptor' &&
+        record(value.toolTarget) &&
+        keys(value.toolTarget, ['x', 'y']) &&
+        steering({ ...value.toolTarget, mode: 'target' }))) &&
     (value.ejectTarget === undefined ||
       (value.eject === true &&
         record(value.ejectTarget) &&

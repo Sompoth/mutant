@@ -81,7 +81,11 @@ export function CounterTools({
                 </li>
               ))}
             </ul>
-            <p>Refills last for this life. {arenaConfig.metabolicFloor} mass stays in reserve.</p>
+            <p>
+              Eat a hexagonal counter pickup for one use. Diamond ability pickups activate on
+              contact. Refills last for this life. {arenaConfig.metabolicFloor} mass stays in
+              reserve.
+            </p>
           </div>
         </FieldDialog>
       )}
