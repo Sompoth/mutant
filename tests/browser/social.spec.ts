@@ -81,10 +81,33 @@ test('two independent field profiles become friends and enter the same private p
     await btn(page, 'History').click()
     await expect(page.getByText('Private practice ·', { exact: false })).toBeVisible()
     await btn(page, 'Clans').click()
-    await page.getByLabel('Clan name').fill('Basin Watch')
-    await page.getByLabel('Clan tag').fill('BASN')
-    await btn(page, 'Create clan').click()
-    await expect(page.getByRole('heading', { name: 'Basin Watch' })).toBeVisible()
+    const clan = page.getByRole('heading', { name: 'Basin Watch' }),
+      create = btn(page, 'Create clan')
+    const interrupted = page
+      .getByRole('alert')
+      .filter({ hasText: /timed out|failed to fetch|load failed|network|abort/i })
+    async function createClan() {
+      await page.getByLabel('Clan name').fill('Basin Watch')
+      await page.getByLabel('Clan tag').fill('BASN')
+      await create.click()
+    }
+    if (isMobile)
+      await page.route('**/arena-net/social/group/create', (route) => route.abort(), { times: 1 })
+    await createClan()
+    await expect(clan.or(interrupted).first()).toBeVisible({ timeout: 20000 })
+    const clanReloadAfterTimeout = (await interrupted.isVisible()) && !(await clan.isVisible())
+    if (clanReloadAfterTimeout) {
+      // Read the authoritative group again before retrying a write with an unknown outcome.
+      await btn(page, 'Close dialog').click()
+      await btn(page, 'Field network').click()
+      await btn(page, 'Clans').click()
+      await expect(clan.or(create).first()).toBeVisible()
+      if (await create.isVisible()) await createClan()
+    }
+    await expect(clan).toBeVisible({ timeout: 20000 })
+    const [groups] =
+      await db.sql`select count(*)::int as n from social_groups where name='Basin Watch'`
+    expect(groups?.n).toBe(1)
     const errors = [...(await page.pageErrors()), ...(await peer.pageErrors())]
     // The SDK probes the optional WebSocket options argument before its native fallback.
     // Both independent sockets have already delivered a two-seat standings frame.
@@ -95,7 +118,12 @@ test('two independent field profiles become friends and enter the same private p
         /colyseus/i.test(err.stack ?? ''),
     )
     expect(errors.filter((err) => !sdkProbes.includes(err))).toEqual([])
-    const network = { rtt, sdkProtocolProbes: sdkProbes.length, ...(await link.stats()) }
+    const network = {
+      rtt,
+      clanReloadAfterTimeout,
+      sdkProtocolProbes: sdkProbes.length,
+      ...(await link.stats()),
+    }
     console.log('social browser transport', JSON.stringify(network))
     await info.attach('social-transport', {
       body: JSON.stringify(network),
