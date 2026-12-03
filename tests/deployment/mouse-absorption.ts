@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, expect } from '@playwright/test'
@@ -12,7 +12,16 @@ import { observeDraws, type DuelDraw } from '../performance/duel-render-probe.js
 function observedCoverage(frames: DuelDraw[]) {
   let matchedFrames = 0,
     unsupportedFrames = 0,
-    longestMs = 0
+    longestMs = 0,
+    baseRatioPairs = 0,
+    baseRatioInsideReach = 0
+  let closest: {
+    tick: number
+    massRatio: number
+    distance: number
+    reach: number
+    gap: number
+  } | null = null
   let ongoing = new Map<string, number>()
   for (const frame of frames) {
     const rival = frame.rival
@@ -26,10 +35,18 @@ function observedCoverage(frames: DuelDraw[]) {
         const drawnInside =
           Math.hypot(own.rendered.x - rival.rendered.x, own.rendered.y - rival.rendered.y) <=
           own.rendered.radius - arenaConfig.consumeDepth * rival.rendered.radius
-        const serverOutside =
-          Math.hypot(confirmed.x - rival.snapshot.x, confirmed.y - rival.snapshot.y) >
-          confirmed.radius - arenaConfig.consumeDepth * rival.snapshot.radius
-        if (!drawnInside || !serverOutside) continue
+        const distance = Math.hypot(confirmed.x - rival.snapshot.x, confirmed.y - rival.snapshot.y)
+        const reach = confirmed.radius - arenaConfig.consumeDepth * rival.snapshot.radius
+        const gap = distance - reach
+        // A public trace can measure base mass and geometry. Defense and exact host ticks need host evidence.
+        const massRatio = confirmed.mass / rival.snapshot.mass
+        if (massRatio >= arenaConfig.consumeRatio) {
+          baseRatioPairs++
+          if (gap <= 0) baseRatioInsideReach++
+          if (!closest || gap < closest.gap)
+            closest = { tick: frame.tick, massRatio, distance, reach, gap }
+        }
+        if (!drawnInside || gap <= 0) continue
         const pair = confirmed.id + '/' + rival.snapshot.id
         const since = ongoing.get(pair) ?? frame.t
         next.set(pair, since)
@@ -39,7 +56,23 @@ function observedCoverage(frames: DuelDraw[]) {
     if (next.size) unsupportedFrames++
     ongoing = next
   }
-  return { matchedFrames, unsupportedFrames, longestMs: Math.round(longestMs) }
+  return {
+    matchedFrames,
+    unsupportedFrames,
+    longestMs: Math.round(longestMs),
+    baseRatioPairs,
+    baseRatioInsideReach,
+    closest,
+  }
+}
+
+if (process.argv.includes('--analyze-trace')) {
+  const path = process.argv[process.argv.indexOf('--analyze-trace') + 1]
+  assert.ok(path, 'Supply a previously recorded public-mouse.json')
+  const saved = JSON.parse(await readFile(path, 'utf8')) as { frames: DuelDraw[] }
+  assert.ok(Array.isArray(saved.frames), 'Missing recorded draws')
+  console.info(JSON.stringify(observedCoverage(saved.frames)))
+  process.exit(0)
 }
 
 const origin = new URL(process.env.PLAYTEST_BASE_URL ?? 'https://localhost:18443')

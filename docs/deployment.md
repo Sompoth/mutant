@@ -60,10 +60,13 @@ From a separate workstation, use the committed verification commands with the pr
 $env:PLAYTEST_BASE_URL = 'https://playmutant.io'
 pnpm exec tsx tests/deployment/online.ts
 pnpm exec tsx tests/deployment/browser.ts
+pnpm exec tsx tests/deployment/social.ts
 pnpm exec tsx tests/deployment/room-check.ts 25 --minute
 pnpm exec tsx tests/deployment/room-check.ts --events
 pnpm exec tsx tests/deployment/guest-restart.ts --mission-only
 ```
+
+The social check opens three fresh browser contexts, creates two temporary player handles, exercises friendship, a reserved party, private history, profile privacy and a spectator at room capacity, and closes its three guest accounts. It reports the authentication-provider and clan settings actually exposed by the host.
 
 To verify a public guest across an approved maintenance window, run `pnpm exec tsx tests/deployment/guest-restart.ts --wait-for-operator` from the workstation with the same `PLAYTEST_BASE_URL`. It plays a public life, buys and equips Tidal Ink, and holds the guest cookie in memory. Wait for its prompt. After the database and game are healthy again, press Enter to compare the complete guest profile. The container restart is a separate operator action.
 
@@ -126,6 +129,6 @@ For moderation, run `node apps/server/dist/progression/admin.js reports list` in
 
 The previous production release is `f0808344b4805deff0b0a1d9b3d4d130c071b88a`. The local source rollback tag is `rollback/pre-stage8-social`. An operator can take a non-disruptive DB-only checkpoint using `deploy/online-backup.sh` over the existing SSH connection. It locks out concurrent deployments, writes the dump privately under `/opt/mutant-io/backups`, validates its catalog and verifies checksums. The release record identifies the checkpoint taken before approval. [Verification report](../SOCIAL_FEATURES_REPORT.md)
 
-At the approved maintenance window, use the current release's existing `backup.sh` to pair a fresh database dump with the pending receipt volume. Verify the backup, deploy the approved revision, check readiness and reconcile the ledger. Repeat registration and reset with a test mailbox, the Google callback with the registered client, and a two-browser public/private join. Keep SMTP and Google disabled until the operator provides working credentials.
+The December 3 Stage 8 rollout retained a coordinated PostgreSQL and receipt backup at `/opt/mutant-io/backups/20261203T141420Z-Yi3sal`. The dump catalog, receipt archive and both SHA-256 checks passed before the new images were activated. The deployment advanced the schema from 5 to 7 and reconciled the currency ledger. When SMTP or Google credentials are added, verify registration and reset with a test mailbox and complete the Google callback with the registered client.
 
 If the application must roll back, stop new admissions at the maintenance window, let the Stage 8 outbox drain, and retain a fresh backup. Re-activate the prior images with the existing additive schema. Replaying a Stage 8 private receipt through the old writer can misclassify it as a public life, so require an empty Stage 8 outbox before using that writer. For a database rollback, restore the matching dump and receipt archive into a new database and receipt volume as described above. Restoring a pre-cutover snapshot discards subsequent writes from the active view. Retain the displaced volumes for recovery. Docker restarts invalidate in-memory room grants and spectator sessions.

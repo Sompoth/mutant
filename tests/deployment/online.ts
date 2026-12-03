@@ -35,10 +35,10 @@ async function guest() {
   assert.equal(ticket.status, 200)
   return { cookie, ticket: ((await ticket.json()) as { ticket: string }).ticket }
 }
-async function waitFor(check: () => boolean, label: string, ms = 12000) {
+async function waitFor(check: () => boolean, label: string | (() => string), ms = 12000) {
   const deadline = Date.now() + ms
   while (!check() && Date.now() < deadline) await delay(80)
-  assert.ok(check(), label)
+  if (!check()) assert.fail(typeof label === 'string' ? label : label())
 }
 const one = await guest(),
   two = await guest()
@@ -58,12 +58,29 @@ try {
   const first = a.frame!.tick,
     frames = b.frames,
     started = performance.now()
+  const before = a.frame!.self
+  assert.equal(before.diedAt, null, 'A living guest must cast')
+  assert.ok(before.toolCharges.dust > 0, 'The guest must have a Dust charge')
   const seq = a.input({ ...idleInput, tool: 'dust' })
   await waitFor(() => a.frame!.ack >= seq, 'server acknowledged input')
   await waitFor(
-    () => a.events.some((e) => e.tool === 'dust' && e.owner === a.frame!.self.id),
-    'server confirmed cast',
+    () =>
+      a.events.some((e) => e.tool === 'dust' && e.owner === before.id && e.inputSeq === seq) &&
+      a.frame!.self.toolCharges.dust === before.toolCharges.dust - 1,
+    () =>
+      'Missing Dust receipt or debit ' +
+      JSON.stringify({
+        seq,
+        ack: a.frame!.ack,
+        tick: a.frame!.tick,
+        diedAt: a.frame!.self.diedAt,
+        stockBefore: before.toolCharges.dust,
+        stockAfter: a.frame!.self.toolCharges.dust,
+        ownEvents: a.events.filter((e) => e.owner === before.id).map((e) => [e.kind, e.inputSeq]),
+        notices: a.notices.slice(-3),
+      }),
   )
+  const dustStockAfterCast = a.frame!.self.toolCharges.dust
   const token = a.room.reconnectionToken,
     owner = a.frame!.self.id
   await a.interrupt()
@@ -84,6 +101,9 @@ try {
       crossGuestIdentity: 'separate',
       reconnected: true,
       confirmedTool: 'dust',
+      confirmedInput: seq,
+      dustStockBefore: before.toolCharges.dust,
+      dustStockAfterCast,
       developmentGrants: 'disabled',
       publicMetrics: 'blocked',
       seconds: +seconds.toFixed(2),
