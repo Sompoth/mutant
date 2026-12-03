@@ -49,17 +49,23 @@ export async function readProfile() {
   return request<GuestProfile>('profile')
 }
 export async function arenaCredential(accountRequired = false) {
-  const issue = async () => {
-    await session()
-    return (await request<{ ticket: string }>('ticket', {})).ticket
+  const issue = async () => (await request<{ ticket: string }>('ticket', {})).ticket
+  if (!accountRequired) {
+    try {
+      await session()
+      return await issue()
+    } catch {
+      return undefined
+    }
   }
-  try {
-    return await issue()
-  } catch (error) {
-    if (!accountRequired) return undefined
-    if (!(error instanceof GuestError) || error.status < 500) throw error
-    // A social reservation can only admit its owner. Retry before consuming the room grant.
-    return issue()
+  // Social entries arrive from an authenticated response. Reuse its cookie.
+  // Three seven-second attempts fit inside a newly delivered private reservation.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await issue()
+    } catch (error) {
+      if (attempt >= 3 || !(error instanceof GuestError) || error.status < 500) throw error
+    }
   }
 }
 export async function accountAction(action: string, data: Record<string, string> = {}) {
