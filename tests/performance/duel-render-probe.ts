@@ -112,10 +112,16 @@ declare global {
       graphics: { context: string; renderer: string | null }
       visible(id: number): { tick: number; present: boolean }
       owner: number
-      choose(peer: number): {
+      choose(
+        peer: number,
+        intercept?: boolean,
+      ): {
         aim: number
         bot: boolean
         splitReach: boolean
+        point?: Point
+        dashReach?: boolean
+        shop?: string
         eats: number
         mass: number
         id: number
@@ -168,6 +174,10 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
       context: gl ? String(gl.getParameter(gl.VERSION)) : 'unavailable',
       renderer: gl ? String(gl.getParameter(vendor?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)) : null,
     }
+    const patrol = [2000, 4200, 6400, 8600, 10400].flatMap((y, i) =>
+      (i % 2 ? [10400, 1800] : [1800, 10400]).map((x) => ({ x, y })),
+    )
+    let waypoint = -1
     const probe = (window.duelTrace = {
       graphics,
       fieldReceipts: [] as FieldReceipt[],
@@ -226,7 +236,7 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
         return { tick: live.world.arena.tick, present: live.world.arena.entities.has(id) }
       },
       owner: live.world.player.id,
-      choose(peer: number) {
+      choose(peer: number, intercept = false) {
         const c = [...live.displayCells()].sort((a, b) => b.mass - a.mass)[0]
         if (!c) return null
         const near = [...live.world.arena.entities.values()]
@@ -239,14 +249,103 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
               e.owner !== peer &&
               e.owner !== c.owner &&
               !live.guards.has(e.owner) &&
-              c.mass > 1.6 * e.mass &&
-              d(sample(e).rendered) <= Math.max(900, 8 * c.radius),
+              c.mass > (intercept ? 1.38 : 1.6) * e.mass &&
+              d(sample(e).rendered) <= Math.max(intercept ? 1550 : 900, 8 * c.radius),
           )
           .sort((a, b) => d(a) - d(b))[0]
         const hazards = near.filter(
           (e) =>
             e.kind === 'hazard' || (e.kind === 'cell' && e.owner !== c.owner && e.mass > c.mass),
         )
+        if (intercept) {
+          if (waypoint < 0) waypoint = patrol.indexOf([...patrol].sort((a, b) => d(a) - d(b))[0]!)
+          if (d(patrol[waypoint]!) < 260) waypoint = (waypoint + 1) % patrol.length
+          const way = patrol[waypoint]!
+          const dx = way.x - c.x,
+            dy = way.y - c.y,
+            length = Math.hypot(dx, dy) || 1
+          const visibleFood = near.filter(
+            (e) =>
+              e.kind === 'food' &&
+              d(e) < 420 &&
+              hazards.every((h) => Math.hypot(h.x - e.x, h.y - e.y) > h.radius + c.radius + 22),
+          )
+          // Forage while crossing the map. Searching around a depleted patch can miss every rival.
+          const foodScore = (p: Point) =>
+            d(p) - (1.35 * ((p.x - c.x) * dx + (p.y - c.y) * dy)) / length
+          const food =
+            c.mass < 245
+              ? visibleFood.sort((a, b) => d(a) - d(b))[0]
+              : visibleFood
+                  .filter((e) => foodScore(e) < 0)
+                  .sort((a, b) => foodScore(a) - foodScore(b))[0]
+          const confirmed = live.authoritativeCell(c) ?? c
+          const gap = victim ? Math.hypot(victim.x - confirmed.x, victim.y - confirmed.y) : Infinity
+          const lead = Math.min(0.75, Math.max(0.12, gap / 700 + (live.network.ping ?? 0) / 2000))
+          const point = victim
+            ? { x: victim.x + victim.vx * lead, y: victim.y + victim.vy * lead }
+            : (food ?? way)
+          const owner = live.world.player
+          const form = owner.species
+          const active = owner.abilityUntil > live.world.arena.tick
+          const shop =
+            !active && owner.peakMass >= 340 && form === 'predator'
+              ? 'Buy Lance Rush'
+              : !active && owner.peakMass >= 150 && !form
+                ? 'Buy Rapid Dash'
+                : form === 'lancer' && !owner.charges.lancer
+                  ? 'Refill Lance Rush'
+                  : form === 'predator' && !owner.charges.predator
+                    ? 'Refill Rapid Dash'
+                    : undefined
+          const goalDx = point.x - c.x,
+            goalDy = point.y - c.y
+          const heading = Math.atan2(goalDy, goalDx),
+            stride = Math.min(340, Math.hypot(goalDx, goalDy))
+          let steering = point,
+            best = -Infinity
+          for (const turn of [0, 0.65, -0.65, 1.2, -1.2, 1.75, -1.75, Math.PI]) {
+            const dx = Math.cos(heading + turn),
+              dy = Math.sin(heading + turn)
+            const end = { x: c.x + dx * stride, y: c.y + dy * stride }
+            let clearance = 95
+            for (const h of hazards) {
+              const projection = Math.max(0, Math.min(stride, (h.x - c.x) * dx + (h.y - c.y) * dy))
+              const margin = h.kind === 'cell' ? 130 : 22
+              clearance = Math.min(
+                clearance,
+                Math.hypot(c.x + dx * projection - h.x, c.y + dy * projection - h.y) -
+                  h.radius -
+                  c.radius -
+                  margin,
+              )
+            }
+            const score = clearance + 65 * Math.cos(turn)
+            if (score > best) {
+              best = score
+              steering = turn === 0 ? point : end
+            }
+            if (turn === 0 && clearance >= 0) break
+          }
+          return {
+            aim: victim?.id ?? food?.id ?? 0,
+            bot: !!victim,
+            point: { x: steering.x, y: steering.y },
+            ...(shop ? { shop } : {}),
+            splitReach: !!victim && c.mass > 2.6 * victim.mass && gap < 170 + c.radius,
+            dashReach:
+              !!victim &&
+              (form === 'predator' || form === 'lancer') &&
+              !!owner.charges[form] &&
+              owner.abilityReadyAt <= live.world.arena.tick &&
+              !active &&
+              gap < (form === 'lancer' ? 520 : 400) + c.radius &&
+              gap > c.radius / 2,
+            eats: live.network.botCellsEaten,
+            mass: c.mass,
+            id: c.id,
+          }
+        }
         const food = near
           .filter(
             (e) =>

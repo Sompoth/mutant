@@ -80,23 +80,76 @@ try {
   const [hunter, peer] = await Promise.all([observeDraws(a), observeDraws(b)])
   await a.bringToFront()
   await a.getByLabel('Online arena controls').focus()
+  if (process.argv.includes('--sparring')) {
+    // Two normal guests converge for one warm-up split. Strict acceptance only counts the separately tracked AI.
+    const until = Date.now() + 35000
+    let split = false
+    await b.getByLabel('Online arena controls').focus()
+    while (Date.now() < until) {
+      const [own, friend] = await Promise.all([
+        a.evaluate(() => window.duelTrace.fieldState()),
+        b.evaluate(() => window.duelTrace.fieldState()),
+      ])
+      if (!own.count || !friend.count || own.mass >= 105) break
+      const positions = await Promise.all([
+        a.evaluate((p) => window.duelTrace.screen(p), friend.center),
+        b.evaluate((p) => window.duelTrace.screen(p), own.center),
+      ])
+      await Promise.all([
+        a.mouse.move(positions[0]!.x, positions[0]!.y),
+        b.mouse.move(positions[1]!.x, positions[1]!.y),
+      ])
+      if (
+        !split &&
+        Math.hypot(own.center.x - friend.center.x, own.center.y - friend.center.y) < 260
+      ) {
+        await b.keyboard.press('Space')
+        split = true
+      }
+      await wait(100)
+    }
+    const respawn = b.getByRole('button', { name: 'Play again' })
+    if (await respawn.isVisible()) await respawn.click({ timeout: 600 }).catch(() => undefined)
+    await a.bringToFront()
+    await a.getByLabel('Online arena controls').focus()
+  }
+  const intercept = process.argv.includes('--intercept')
   const deadline = Date.now() + Number(process.env.DUEL_SECONDS ?? 180) * 1000
   const targets = new Set<number>(),
     splits = new Set<number>(),
     frames: DuelDraw[] = []
-  let trackedAt = 0,
+  let lastDash = 0,
+    dashPresses = 0,
+    lastStatus = 0,
+    lastShop = 0,
+    trackedAt = 0,
     last = 0,
     kills = 0,
     maxMass = 0
   while (Date.now() < deadline) {
-    const state = await a.evaluate((id) => window.duelTrace.choose(id), peer)
+    const state = await a.evaluate(
+      ({ peer, intercept }) => window.duelTrace.choose(peer, intercept),
+      { peer, intercept },
+    )
     if (!state) {
       const again = a.getByRole('button', { name: 'Play again' })
       if (await again.isVisible()) await again.click({ timeout: 900 }).catch(() => undefined)
       await wait(110)
       continue
     }
-    if (await a.getByLabel('Close ability choices').isVisible()) await a.keyboard.press('Escape')
+    const close = a.getByLabel('Close ability choices')
+    if (intercept && state.shop && Date.now() - lastShop > 1800) {
+      lastShop = Date.now()
+      if (!(await close.isVisible()))
+        await a
+          .getByRole('button', { name: 'Ability shop', exact: true })
+          .click({ timeout: 550 })
+          .catch(() => undefined)
+      const pack = a.getByRole('button', { name: state.shop, exact: true })
+      if ((await pack.isVisible()) && (await pack.isEnabled()))
+        await pack.click({ timeout: 550 }).catch(() => undefined)
+    }
+    if (await close.isVisible()) await a.keyboard.press('Escape')
     maxMass = Math.max(maxMass, state.mass)
     kills = Math.max(kills, state.eats)
     if (state.bot) targets.add(state.aim)
@@ -104,14 +157,36 @@ try {
       trackedAt = Date.now()
       last = state.aim
     }
-    const pos = await a.evaluate(({ aim, bot }) => {
+    const pos = await a.evaluate(({ aim, bot, point }) => {
       window.duelTrace.target = bot ? aim : 0
       document.querySelector<HTMLCanvasElement>('.arena-surface canvas')!.dataset.profileRival =
         String(window.duelTrace.target)
-      return window.duelTrace.cursor(aim)
+      return point ? window.duelTrace.screen(point) : window.duelTrace.cursor(aim)
     }, state)
     if (pos) await a.mouse.move(pos.x, pos.y)
-    if (state.bot && Date.now() - trackedAt > 1500 && !splits.has(state.aim) && state.splitReach) {
+    if (intercept && state.dashReach && Date.now() - lastDash > 1500) {
+      lastDash = Date.now()
+      dashPresses++
+      await a.keyboard.press('q')
+    }
+    if (Date.now() - lastStatus > 30000) {
+      console.log(
+        JSON.stringify({
+          stage: 'hunting',
+          mass: Math.round(state.mass),
+          targets: targets.size,
+          splits: splits.size,
+          dashPresses,
+        }),
+      )
+      lastStatus = Date.now()
+    }
+    if (
+      state.bot &&
+      Date.now() - trackedAt > (intercept ? 80 : 1500) &&
+      !splits.has(state.aim) &&
+      state.splitReach
+    ) {
       splits.add(state.aim)
       await a.keyboard.press('Space')
     }
@@ -159,6 +234,7 @@ try {
     covered: covered.length,
     coverage: observedCoverage(frames),
     splits: splits.size,
+    dashPresses,
     trackedVictimReceipts: receipts,
     removedOnLaterFrame,
     rtt:
