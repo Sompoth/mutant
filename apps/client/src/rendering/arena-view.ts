@@ -425,12 +425,24 @@ export async function mountArena(
       }
     session.visibleEntities = foodCount + views.size
     if (app.canvas.hasAttribute('data-profile')) {
+      const target = Number(app.canvas.dataset.profileRival)
+      const membranes =
+        target > 0
+          ? [...session.displayCells()]
+              .map((c) => c.id)
+              .concat(target)
+              .flatMap((id) => {
+                const view = views.get(id)
+                return view?.frame === frame ? [{ id, ...view.body.membranePose() }] : []
+              })
+          : undefined
       app.canvas.dispatchEvent(
         new CustomEvent('arena-profile', {
           bubbles: true,
           detail: {
             entities: arena.entities.size,
             drawn: session.visibleEntities,
+            ...(membranes ? { membranes } : {}),
             created,
             reused,
             particles: fx.live,

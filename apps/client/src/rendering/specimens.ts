@@ -142,6 +142,18 @@ export class Organism {
     this.node.alpha = 1
     this.node.visible = true
   }
+  /** Render diagnostics in world units, after smoothing, breathing and directional stretch. */
+  membranePose() {
+    const radius = anatomy[this.kind].radius
+    return {
+      x: this.node.x,
+      y: this.node.y,
+      radius: this.visualRadius,
+      radiusX: radius * this.tissue.scale.x,
+      radiusY: radius * this.tissue.scale.y,
+      rotation: this.tissue.rotation,
+    }
+  }
   kick(amount: number) {
     this.pulse = Math.max(this.pulse, amount)
   }

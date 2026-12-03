@@ -384,6 +384,26 @@ describe('rewind evidence and fairness', () => {
       if (cap) expect(d.rows[0]!.rewind!.historical!.reason).toBeUndefined()
     },
   )
+  it('resolves a deferred pair as a current contact when later food growth brings it into reach', () => {
+    const d = witnessedContact(3)
+    for (let n = 0; n < 12; n++) d.arena.addFood(at)
+    const rows: RivalDecision[] = []
+    d.arena.onRivalDecision = (e) => {
+      if (e.target.id === d.b.id) rows.push(e)
+    }
+    const moving: PlayerInput = { steering: { mode: 'direction', x: 1, y: 0 } }
+    d.arena.step(
+      new Map([
+        [d.hunter.id, { ...moving, eject: true, view: 1 }],
+        [d.prey.id, moving],
+      ]),
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ outcome: 'endpoint', current: { reason: undefined } })
+    expect(rows[0]?.rewind).toBeUndefined()
+    expect(d.arena.lagCompensatedAbsorptions).toBe(0)
+    expect(d.hunter.cellsEaten).toBe(1)
+  })
   it('gives a competing live contact priority over a valid older one', () => {
     const d = endOfTickContact(7, 1, true)
     expect(d.rows[0]?.outcome).toBe('superseded')

@@ -37,8 +37,7 @@ import {
   type Point,
 } from '@mutant-io/simulation'
 import {
-  hasInputAction,
-  sameSteering,
+  creditsHeldInput,
   type ArenaSnapshot,
   type InputFrame,
   type OwnerState,
@@ -766,9 +765,15 @@ export class ArenaReplica {
       for (const cmd of reserved) if (cmd.seq <= frame.ack) this.acknowledgedSteering = cmd.steering
     this.lastAck = frame.ack
     this.history = this.history.filter((cmd) => cmd.seq > frame.ack)
+    let heldSteering = this.acknowledgedSteering
     while (this.credited < Math.min(frame.heldTicks ?? 0, this.history.length)) {
       const cmd = this.history[this.credited]!
-      if (hasInputAction(cmd) || !sameSteering(cmd.steering, this.acknowledgedSteering)) break
+      if (
+        cmd.seq !== frame.ack + this.credited + 1 ||
+        !creditsHeldInput(heldSteering, cmd, this.history[this.credited + 1])
+      )
+        break
+      heldSteering = cmd.steering
       this.credited++
     }
     this.replayOwner()
@@ -872,54 +877,58 @@ export class ArenaReplica {
     return body.kind === 'cell' ? this.rivalContactPosition(body, pose, alpha) : pose
   }
 
-  /** Near a duel, carry only the motion both cells share from the same authoritative snapshot.
-   * This keeps parallel paths separated without changing the owner, predicting a kill, or
-   * pushing a stationary opponent ahead of an approaching player. */
+  /** Compare the two visible cells on a common timeline during a pursuit. A long
+   * owner replay can meet buffered prey even when the last host poses were far apart. */
   private rivalContactPosition(rival: Cell, buffered: Point, alpha: number): Point {
     const vx = rival.vx + rival.impulseX,
       vy = rival.vy + rival.impulseY
     const speed = Math.hypot(vx, vy)
     if (!speed || (this.samples.get(rival.id)?.length ?? 0) < 2) return buffered
     let closest = 2,
-      anchor: Cell | undefined
-    for (const own of this.authoritative.values()) {
-      const separation = Math.hypot(own.x - rival.x, own.y - rival.y) / (own.radius + rival.radius)
+      base: Cell | undefined,
+      shown: Point | undefined
+    for (const sample of this.authoritative.values()) {
+      const body = this.world.arena.entities.get(sample.id)
+      if (body?.kind !== 'cell') continue
+      const draw = this.position(body, alpha)
+      const separation =
+        Math.min(
+          Math.hypot(sample.x - rival.x, sample.y - rival.y),
+          Math.hypot(draw.x - buffered.x, draw.y - buffered.y),
+        ) /
+        (sample.radius + rival.radius)
       if (separation < closest) {
         closest = separation
-        anchor = own
+        base = sample
+        shown = draw
       }
     }
-    if (!anchor) return buffered
+    if (!base || !shown) return buffered
     const ux = vx / speed,
       uy = vy / speed
-    const sharedSpeed = (anchor.vx + anchor.impulseX) * ux + (anchor.vy + anchor.impulseY) * uy
-    if (sharedSpeed <= 0) return buffered
-    const body = this.world.arena.entities.get(anchor.id)
-    if (body?.kind !== 'cell') return buffered
-    const drawn = this.position(body, alpha)
-    const lead = (drawn.x - anchor.x) * ux + (drawn.y - anchor.y) * uy
-    // A recovery burst can leave the owner many radii ahead of its last acknowledged pose.
-    // Limit shared travel to the owner's bounded replay horizon, including its render correction.
+    const dx = shown.x - base.x,
+      dy = shown.y - base.y
+    if (!dx && !dy) return buffered
+    const lead = dx * ux + dy * uy
+    // Only shared travel can advance a fleeing rival alongside the local replay.
+    // A split toward stationary prey and a local direction change keep their own lead.
     const ticks = Math.min(
       net.maxPredictionHistory,
       Math.max(0, this.localTick - this.latest + alpha) +
         (net.correctionMs * simulationConfig.ticksPerSecond) / 1000,
     )
-    const maxTravel = (speed * ticks) / simulationConfig.ticksPerSecond
-    const travel = Math.min(
-      maxTravel,
-      Math.max(-maxTravel, lead * Math.min(1, speed / sharedSpeed)),
-    )
-    const weight =
-      Math.min(1, 2 - closest) *
-      Math.min(
-        1,
-        sharedSpeed / Math.hypot(anchor.vx + anchor.impulseX, anchor.vy + anchor.impulseY),
-      )
-    const advance = ((rival.x - buffered.x) * ux + (rival.y - buffered.y) * uy + travel) * weight
+    const travel =
+      lead > 0
+        ? (Math.min(lead, (speed * ticks) / simulationConfig.ticksPerSecond) * lead) /
+          Math.hypot(dx, dy)
+        : 0
+    const weight = Math.min(1, 2 - closest)
     const clamp = (v: number) =>
       Math.max(rival.radius, Math.min(arenaConfig.size - rival.radius, v))
-    return { x: clamp(buffered.x + ux * advance), y: clamp(buffered.y + uy * advance) }
+    return {
+      x: clamp(buffered.x + weight * (rival.x + ux * travel - buffered.x)),
+      y: clamp(buffered.y + weight * (rival.y + uy * travel - buffered.y)),
+    }
   }
   private remotePosition(body: Entity): Point {
     const list = this.samples.get(body.id)

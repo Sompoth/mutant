@@ -19,6 +19,15 @@ export function readArenaOptions(
   const difficulty = env.BOT_DIFFICULTY ?? botConfig.defaultDifficulty
   if (difficulty !== 'easy' && difficulty !== 'normal' && difficulty !== 'hard')
     throw new Error('BOT_DIFFICULTY must be easy, normal or hard.')
+  const rewindEnabled = env.ABSORPTION_LAG_COMPENSATION_ENABLED
+  if (rewindEnabled !== undefined && rewindEnabled !== 'true' && rewindEnabled !== 'false')
+    throw new Error('ABSORPTION_LAG_COMPENSATION_ENABLED must be true or false.')
+  const rewindMs = setting(
+    'LAG_COMPENSATION_MS',
+    networkConfig.lagCompensationMs,
+    networkConfig.maxLagCompensationMs,
+    0,
+  )
   return {
     capacity: setting('ROOM_CAPACITY', networkConfig.capacity, 100),
     ...(env.MAX_ACTIVE_ROOMS !== undefined
@@ -31,12 +40,7 @@ export function readArenaOptions(
     graceSeconds: setting('RECONNECT_SECONDS', networkConfig.graceSeconds, 60),
     protectionSeconds: setting('SPAWN_PROTECTION_SECONDS', networkConfig.protectionSeconds, 15),
     snapshotHz: setting('SNAPSHOT_HZ', networkConfig.snapshotHz, simulationConfig.ticksPerSecond),
-    lagCompensationMs: setting(
-      'LAG_COMPENSATION_MS',
-      networkConfig.lagCompensationMs,
-      networkConfig.maxLagCompensationMs,
-      0,
-    ),
+    lagCompensationMs: rewindEnabled === 'false' ? 0 : rewindMs,
   }
 }
 export interface ServerConfig {

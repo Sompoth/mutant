@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import { chromium, expect } from '@playwright/test'
+import { rehearsalBrowserArgs } from './browser-certificate.js'
+import { observeDraws, type DuelDraw } from '../performance/duel-render-probe.js'
+
+const origin = new URL(process.env.PLAYTEST_BASE_URL ?? 'https://localhost:18443')
+assert.equal(origin.protocol, 'https:')
+const output = process.env.DUEL_TRACE_DIR ?? '.tools/duel-browser'
+await mkdir(output, { recursive: true })
+const password = randomBytes(16).toString('hex')
+const browser = await chromium.launch({
+  args: [
+    ...(await rehearsalBrowserArgs(origin)),
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+  ],
+})
+try {
+  const contexts = await Promise.all(
+    [0, 1].map(() => browser.newContext({ viewport: { width: 1100, height: 700 } })),
+  )
+  const [a, b] = await Promise.all(contexts.map((c) => c.newPage()))
+  assert(a && b)
+  await a.goto(origin.origin)
+  await a.getByLabel('Guest name').fill('Field observer')
+  await a.getByRole('button', { name: 'Create private room' }).click()
+  await a.getByLabel('AI opponents').check()
+  await a.getByLabel('Human capacity').fill('12')
+  await a.getByLabel('Password (optional)').fill(password)
+  await a.getByRole('button', { name: 'Create arena' }).click()
+  await a.getByRole('button', { name: 'Room & invite' }).click()
+  const invite = await a.getByLabel('Invitation link').inputValue()
+  await a.getByRole('button', { name: 'Close dialog' }).click()
+  await b.goto(invite)
+  const dialog = b.getByRole('dialog', { name: 'Join room' })
+  await dialog.getByLabel('Guest name').fill('Field witness')
+  await dialog.getByLabel('Room password').fill(password)
+  await dialog.getByRole('button', { name: 'Join arena' }).click()
+  await expect(a.getByLabel('Connected players')).toHaveText('2', { timeout: 30000 })
+  const [hunter, peer] = await Promise.all([observeDraws(a), observeDraws(b)])
+  await a.bringToFront()
+  await a.getByLabel('Online arena controls').focus()
+  const deadline = Date.now() + Number(process.env.DUEL_SECONDS ?? 180) * 1000
+  const targets = new Set<number>(),
+    splits = new Set<number>(),
+    frames: DuelDraw[] = []
+  let trackedAt = 0,
+    last = 0,
+    kills = 0,
+    maxMass = 0
+  while (Date.now() < deadline) {
+    const state = await a.evaluate((id) => window.duelTrace.choose(id), peer)
+    if (!state) {
+      const again = a.getByRole('button', { name: 'Play again' })
+      if (await again.isVisible()) await again.click({ timeout: 900 }).catch(() => undefined)
+      await wait(110)
+      continue
+    }
+    if (await a.getByLabel('Close ability choices').isVisible()) await a.keyboard.press('Escape')
+    maxMass = Math.max(maxMass, state.mass)
+    kills = Math.max(kills, state.eats)
+    if (state.bot) targets.add(state.aim)
+    if (last !== state.aim) {
+      trackedAt = Date.now()
+      last = state.aim
+    }
+    const pos = await a.evaluate(({ aim, bot }) => {
+      window.duelTrace.target = bot ? aim : 0
+      document.querySelector<HTMLCanvasElement>('.arena-surface canvas')!.dataset.profileRival =
+        String(window.duelTrace.target)
+      return window.duelTrace.cursor(aim)
+    }, state)
+    if (pos) await a.mouse.move(pos.x, pos.y)
+    if (state.bot && Date.now() - trackedAt > 1500 && !splits.has(state.aim) && state.splitReach) {
+      splits.add(state.aim)
+      await a.keyboard.press('Space')
+    }
+    frames.push(...(await a.evaluate(() => window.duelTrace.draws.splice(0))))
+    if (kills) break
+    await wait(65)
+  }
+  const covered = frames.filter(
+    (f) =>
+      f.rival &&
+      f.cells.some(
+        ({ rendered: c }) =>
+          Math.hypot(c.x - f.rival!.rendered.x, c.y - f.rival!.rendered.y) <=
+          c.radius - 0.35 * f.rival!.rendered.radius,
+      ),
+  )
+  const summary = {
+    origin: origin.hostname,
+    hunter,
+    independentSeats: 2,
+    targets: targets.size,
+    kills,
+    maxMass,
+    frames: frames.length,
+    covered: covered.length,
+    splits: splits.size,
+    rtt:
+      frames
+        .map((f) => f.rtt)
+        .filter((x): x is number => x !== null)
+        .at(-1) ?? null,
+  }
+  await writeFile(join(output, 'public-mouse.json'), JSON.stringify({ summary, frames }))
+  console.log(JSON.stringify(summary))
+} finally {
+  await browser.close()
+}

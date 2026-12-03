@@ -143,6 +143,43 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
   expect(groupCenter(replica.world.player).mass).toBe(80)
 })
 
+it('keeps escaping prey ahead when mouse replay reaches its buffered pose before the host pair is near', () => {
+  const arena = new Arena(24, 0, 'off')
+  const ours = arena.addPlayer({ x: 3000, y: 5000 }, 160),
+    rival = arena.addPlayer({ x: 3130, y: 5000 }, 40)
+  const lead = [...ours.cells][0]!,
+    prey = [...rival.cells][0]!
+  lead.vx = 170
+  prey.vx = 225
+  const interest = new InterestView(),
+    replica = new ArenaReplica()
+  replica.apply(structuredClone(interest.frame(arena, ours, 0)), 0)
+  arena.tick = 10
+  prey.x = 3210
+  arena.index.update(prey)
+  replica.apply(structuredClone(interest.frame(arena, ours, 0)), 333)
+  const remote = replica.world.arena.entities.get(prey.id)!
+  // These are legitimate pending absolute mouse samples, including a delayed input batch.
+  let crossedBufferedPose = false
+  for (let seq = 1; seq <= 32; seq++) {
+    replica.predict({
+      v: ARENA_PROTOCOL,
+      seq,
+      steering: { mode: 'target', x: 3400 + seq, y: 5000 },
+    })
+    const local = [...replica.world.player.cells][0]!
+    const draw = replica.position(local, 1)
+    if (Math.abs(draw.x - 3130) > 15) continue
+    crossedBufferedPose = true
+    const shown = replica.position(remote, 1)
+    expect(shown.x - draw.x).toBeGreaterThan(lead.radius - 0.35 * prey.radius)
+  }
+  expect(crossedBufferedPose).toBe(true)
+  expect(lead.x).toBe(3000)
+  expect(prey.x).toBe(3210)
+  expect(ours.cellsEaten).toBe(0)
+})
+
 it('replays a predicted wall impact with the same steering and knockback as the host', () => {
   const arena = new Arena(7, 0),
     self = arena.addPlayer({ x: 0, y: 1000 })

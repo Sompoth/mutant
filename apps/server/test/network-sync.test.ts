@@ -5,6 +5,7 @@ import { arenaConfig, networkConfig, simulationConfig } from '@mutant-io/game-co
 import { Arena, groupCenter, idleInput, ticksFor } from '@mutant-io/simulation'
 import {
   ARENA_PROTOCOL,
+  creditsHeldInput,
   decodeArenaFrame,
   encodeArenaFrame,
   FrameDelta,
@@ -92,6 +93,24 @@ it('preserves the host cooldown and every eligible ejection in an ordered 35-ste
   }
 })
 
+it('credits only continuous intermediate cursor positions on time the server has already spent', () => {
+  const mouse = (seq: number, x: number, y = 100) => ({
+    v: ARENA_PROTOCOL,
+    seq,
+    steering: { mode: 'target' as const, x, y },
+  })
+  const held = mouse(7, 100).steering,
+    head = mouse(8, 106),
+    next = mouse(9, 112)
+  expect(creditsHeldInput(held, head, next)).toBe(true)
+  expect(creditsHeldInput(held, head, undefined)).toBe(false)
+  expect(creditsHeldInput(held, head, mouse(9, 101))).toBe(false)
+  expect(creditsHeldInput(held, head, mouse(9, 900))).toBe(false)
+  expect(creditsHeldInput(held, { ...head, split: true }, next)).toBe(false)
+  expect(creditsHeldInput(held, head, { ...next, eject: true })).toBe(false)
+  expect(creditsHeldInput(held, head, { ...next, steering: { mode: 'idle' } })).toBe(false)
+  expect(creditsHeldInput(held, head, mouse(10, 112))).toBe(false)
+})
 it('sends nested owner stock changes once and reconstructs the owner on a fresh stream', () => {
   const arena = new Arena(2, 0),
     owner = arena.addPlayer({ x: 600, y: 600 }, 200)

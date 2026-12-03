@@ -43,6 +43,23 @@ describe('server configuration', () => {
     expect(() => readArenaOptions({ LAG_COMPENSATION_MS: '251' })).toThrow('LAG_COMPENSATION_MS')
   })
 
+  it('can disable rival rewind independently of its configured maximum', () => {
+    expect(
+      readArenaOptions({ ABSORPTION_LAG_COMPENSATION_ENABLED: 'false', LAG_COMPENSATION_MS: '100' })
+        .lagCompensationMs,
+    ).toBe(0)
+    expect(
+      readArenaOptions({ ABSORPTION_LAG_COMPENSATION_ENABLED: 'true', LAG_COMPENSATION_MS: '100' })
+        .lagCompensationMs,
+    ).toBe(100)
+    expect(
+      readArenaOptions({ ABSORPTION_LAG_COMPENSATION_ENABLED: 'true' }).lagCompensationMs,
+    ).toBe(0)
+    expect(() => readArenaOptions({ ABSORPTION_LAG_COMPENSATION_ENABLED: 'yes' })).toThrow(
+      'ABSORPTION_LAG_COMPENSATION_ENABLED',
+    )
+  })
+
   it('accepts an empty AI population and restricts the decision inspector to development', () => {
     expect(
       readArenaOptions({

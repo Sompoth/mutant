@@ -34,7 +34,7 @@ import {
   guestName,
   isInputFrame,
   unpackControls,
-  sameSteering,
+  creditsHeldInput,
   hasInputAction,
   FrameDelta,
   validJoin,
@@ -414,15 +414,16 @@ export function arenaRoom(
       const start = performance.now()
       this.commands.clear()
       for (const s of this.seats.values()) {
-        // Credit identical ticks already simulated during a delivery gap. Never skip an action or turn.
+        // Retire movement already simulated while waiting for the next ordered batch.
+        let heldSteering = s.steering
         let head = s.inputs[0]
         while (
           s.held > 0 &&
           head &&
           head.seq === s.ack + 1 &&
-          !hasInputAction(head) &&
-          sameSteering(head.steering, s.steering)
+          creditsHeldInput(heldSteering, head, s.inputs[1])
         ) {
+          heldSteering = head.steering
           s.ack = head.seq
           s.held--
           s.lastTick = this.arena.tick

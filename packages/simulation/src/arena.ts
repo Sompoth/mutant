@@ -61,6 +61,7 @@ interface DeferredContact {
   target: Cell
   current: AbsorptionVerdict
   rewind: RewindDecision
+  endpointCandidate: boolean
   sweptCandidate: boolean
 }
 export interface RivalDecision {
@@ -747,6 +748,7 @@ export class Arena {
             target,
             current: verdict,
             rewind,
+            endpointCandidate: nearby.includes(target),
             sweptCandidate: paths.includes(target),
           })
           continue
@@ -794,7 +796,7 @@ export class Arena {
           cell,
           target,
           claim.current,
-          true,
+          claim.endpointCandidate,
           claim.sweptCandidate,
           'superseded',
           undefined,
@@ -803,6 +805,18 @@ export class Arena {
         continue
       }
       const current = absorptionVerdict(this, cell, target)
+      if (current.reason !== 'distance') {
+        this.traceRival(
+          cell,
+          target,
+          current,
+          claim.endpointCandidate,
+          claim.sweptCandidate,
+          current.reason ? 'rejected' : 'endpoint',
+        )
+        if (!current.reason) this.absorb(this.players.get(cell.owner)!, cell, target)
+        continue
+      }
       const rewind = this.rewindHistory.check(
         this.tick,
         this.rewindWindow,
@@ -817,7 +831,7 @@ export class Arena {
           cell,
           target,
           current,
-          true,
+          claim.endpointCandidate,
           claim.sweptCandidate,
           rewind.reason ? 'rejected' : 'historical',
           undefined,

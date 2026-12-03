@@ -1,6 +1,7 @@
 import {
   arenaConfig,
   networkConfig,
+  simulationConfig,
   isSpecies,
   isCounterTool,
   type Appearance,
@@ -189,6 +190,35 @@ export function hasInputAction(i: PlayerInput) {
     i.buyAbility ||
     i.tool ||
     i.buyTool
+  )
+}
+// At most one ordinary transmission batch of cursor drift while the camera follows a moving cell.
+const cursorBatchTravel =
+  (arenaConfig.speedAtStartMass * networkConfig.inputBatchTicks) / simulationConfig.ticksPerSecond
+
+/** A missing input interval has already been simulated by the host. During a continuous mouse
+ * sweep an intermediate target can be acknowledged against that interval. Preserve the newest
+ * target, actions, changes of mode, reversals and discontinuous mouse jumps. */
+export function creditsHeldInput(held: Steering, head: InputFrame, next: InputFrame | undefined) {
+  if (hasInputAction(head)) return false
+  const cursor = head.steering
+  if (sameSteering(held, cursor)) return true
+  if (
+    held.mode !== 'target' ||
+    cursor.mode !== 'target' ||
+    next?.steering.mode !== 'target' ||
+    next.seq !== head.seq + 1 ||
+    hasInputAction(next)
+  )
+    return false
+  const dx = cursor.x - held.x,
+    dy = cursor.y - held.y
+  const nx = next.steering.x - cursor.x,
+    ny = next.steering.y - cursor.y
+  return (
+    dx * nx + dy * ny >= 0 &&
+    Math.hypot(dx, dy) <= cursorBatchTravel &&
+    Math.hypot(nx, ny) <= cursorBatchTravel
   )
 }
 export interface ControlBatch {

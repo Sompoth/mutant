@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
-import { createHash, X509Certificate } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { connect } from 'node:tls'
 import { chromium, devices, expect as playwrightExpect, webkit, type Page } from '@playwright/test'
+import { rehearsalBrowserArgs } from './browser-certificate.js'
 import { arenaConfig, sandboxConfig } from '@mutant-io/game-config'
 
 const origin = new URL(process.env.PLAYTEST_BASE_URL || 'https://localhost:18443')
@@ -12,27 +11,9 @@ const expect = playwrightExpect.configure({ timeout: 20000 })
 const webKitTouch = process.argv.includes('--webkit-touch')
 const output = join('.tools', 'stage10', origin.hostname, ...(webKitTouch ? ['webkit-touch'] : []))
 await mkdir(output, { recursive: true })
-const args: string[] = []
+const args = await rehearsalBrowserArgs(origin)
 const engineReadyMs: Record<string, number> = {}
 const liveDiagnostics: Record<string, Record<string, string>> = {}
-// Trust the single rehearsal leaf only after Node validates its hostname and the supplied test CA.
-if (origin.hostname === 'localhost') {
-  const leaf = await new Promise<Buffer>((resolve, reject) => {
-    const socket = connect(
-      { host: origin.hostname, port: Number(origin.port), servername: origin.hostname },
-      () => {
-        const cert = socket.getPeerCertificate()
-        socket.end()
-        resolve(cert.raw)
-      },
-    )
-    socket.once('error', reject)
-  })
-  const key = new X509Certificate(leaf).publicKey.export({ type: 'spki', format: 'der' })
-  args.push(
-    '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(key).digest('base64'),
-  )
-}
 const browser = await chromium.launch({ args })
 const desktop = await browser.newContext({ viewport: { width: 1366, height: 768 } })
 const touchBrowser = webKitTouch ? await webkit.launch() : browser
