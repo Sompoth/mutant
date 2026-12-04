@@ -66,9 +66,13 @@ export class SocialHttp {
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     try {
+      const secret = credential(req)
+      if (req.method === 'GET' && path === 'session') {
+        res.end(JSON.stringify(await this.profiles.lobbyAccount(secret)))
+        return
+      }
       await this.repo.ready()
-      const secret = credential(req),
-        owner = await this.repo.authenticate(secret),
+      const owner = await this.repo.authenticate(secret),
         ip = source(req, this.trustedProxy)
       if (!secret) throw denied()
       const signedIn = (result: { account: string; cookie: string; all: boolean }) => {

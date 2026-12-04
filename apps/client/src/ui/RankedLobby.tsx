@@ -30,7 +30,9 @@ export default function RankedLobby({
   reduced,
   mode,
   changeMode,
+  initialTab,
 }: {
+  initialTab: 'record' | 'ladder'
   changeMode: (mode: import('@mutant-io/shared').QueueMode) => void
   mode: import('@mutant-io/shared').QueueMode
   join: (entry: RankedEntry) => void
@@ -45,7 +47,7 @@ export default function RankedLobby({
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   const [now, setNow] = useState(0),
-    [tab, setTab] = useState<'record' | 'ladder'>('record'),
+    [tab, setTab] = useState<'record' | 'ladder'>(initialTab),
     [page, setPage] = useState(1),
     [scope, setScope] = useState<'public' | 'friends'>('public'),
     [board, setBoard] = useState<RankedBoard>()
@@ -182,7 +184,7 @@ export default function RankedLobby({
       <div className="ranked-lobby" data-motion={reduced ? 'reduced' : 'full'}>
         {error && <p role="alert">{error}</p>}
         {!profile ? (
-          <p role="status">Loading competitive record…</p>
+          !error && <p role="status">Loading competitive record…</p>
         ) : (
           <>
             <header className="ranked-heading">
@@ -297,7 +299,7 @@ export default function RankedLobby({
                 ) : (
                   <>
                     <small>{profile.eligibility}</small>
-                    <button onClick={account}>Open field network</button>
+                    <button onClick={account}>Account and sign-in options</button>
                   </>
                 ))}
               {phase === 'ready' && (

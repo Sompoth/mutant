@@ -5,6 +5,8 @@ import {
   validCode,
   type DirectoryView,
   type Launch,
+  type LobbyAccount,
+  type QueueMode,
 } from '@mutant-io/shared'
 import { gameModes, speciesChoices, speciesRules } from '@mutant-io/game-config'
 import { usesLabel } from '../game/arena-hud'
@@ -12,27 +14,36 @@ import type { PresentationSettings } from '../game/preferences'
 import { loadDirectory, prepareEntry, type ArenaEntry } from '../network/lobby'
 import { Collection } from './Collection'
 import { FieldDialog } from './FieldDialog'
+import type { FieldSection } from './FieldBook'
+import { ModeSelection } from './ModeSelection'
+import { Icon, type IconName } from './Icons'
 
 type Panel = 'Public rooms' | 'Create private room' | 'Join room' | 'Collection' | 'How to play'
-const panels: Panel[] = [
-  'Public rooms',
-  'Create private room',
-  'Join room',
-  'Collection',
-  'How to play',
-]
+const socialLinks = [
+  ['Friends', 'people', 'Friends'],
+  ['Rankings', 'trophy', 'Leaderboards'],
+  ['History', 'history', 'Match history'],
+  ['Collection', 'box', 'Collection'],
+  ['Profile', 'person', 'Player profile'],
+  ['Party', 'endless', 'Party management'],
+  ['Clans', 'flag', 'Clans'],
+] as const satisfies readonly (readonly [string, IconName, string])[]
 export function Lobby({
   settings,
   online,
   practice,
   tutorial,
   ranked,
+  account,
+  fieldSection,
 }: {
+  account: LobbyAccount | null
+  fieldSection: (section: FieldSection) => void
   settings: PresentationSettings
   online: (entry: ArenaEntry) => void
   practice: () => void
   tutorial: () => void
-  ranked: (mode: import('@mutant-io/shared').QueueMode) => void
+  ranked: (mode: QueueMode, tab?: 'record' | 'ladder') => void
 }) {
   const { nickname } = useSyncExternalStore(settings.subscribe, settings.get)
   const [code, setCode] = useState(
@@ -64,8 +75,12 @@ export function Lobby({
       controller.abort()
       clearTimeout(timer)
     }
-  }, [panel])
+  }, [])
   useEffect(() => () => pending.current?.abort(), [])
+  function openPanel(next: Panel) {
+    setError('')
+    setPanel(next)
+  }
   function close() {
     pending.current?.abort()
     pending.current = null
@@ -106,56 +121,62 @@ export function Lobby({
   )
   return (
     <>
-      <div className="lobby-entry">
+      <div className="lobby-entry mode-console">
+        <ModeSelection
+          directory={directory}
+          account={account}
+          busy={busy}
+          quick={() => void enter({ kind: 'quick' })}
+          preview={(mode) => void enter({ kind: 'competitive', mode })}
+          ranked={ranked}
+          sandbox={practice}
+        />
+        <section className="private-strip" aria-label="Private Rooms">
+          <Icon name="lock" size={16} />
+          <strong>Private Rooms</strong>
+          <button aria-label="Create private room" onClick={() => openPanel('Create private room')}>
+            Create
+          </button>
+          <button aria-label="Join room" onClick={() => openPanel('Join room')}>
+            Join
+          </button>
+        </section>
         <form
+          className="quick-entry"
           onSubmit={(e) => {
             e.preventDefault()
             void enter({ kind: 'quick' })
           }}
         >
           {guest}
-          <button className="lobby-primary" disabled={busy} type="submit" autoFocus={!panel}>
+          <button className="lobby-primary" disabled={busy} type="submit">
             Quick Play <span aria-hidden="true">→</span>
           </button>
         </form>
-        <p className="lobby-population" aria-live="polite">
-          {directory
-            ? directory.humans +
-              (directory.humans === 1 ? ' human · ' : ' humans · ') +
-              directory.bots +
-              ' AI online'
-            : directory === null
-              ? 'Population unavailable'
-              : 'Checking population…'}
-        </p>
-        <nav className="lobby-links" aria-label="Arena lobby">
-          {directory?.rankedQueue && (
-            <button onClick={() => ranked('ranked-duel')}>Ranked Duel</button>
-          )}
-          {directory?.survivalQueue && (
-            <button onClick={() => ranked('ranked-survival')}>Ranked Survival</button>
-          )}
-          {directory?.duoQueue && <button onClick={() => ranked('duo-battle')}>Duo Battle</button>}
-          {panels.slice(0, 3).map((p) => (
+        <nav className="arena-shortcuts" aria-label="Arena lobby">
+          <button onClick={() => openPanel('Public rooms')}>Public rooms</button>
+          <button onClick={practice}>Play sandbox</button>
+          <button onClick={() => openPanel('How to play')}>How to play</button>
+        </nav>
+        <nav className="player-shortcuts" aria-label="Player hub">
+          {socialLinks.map(([label, icon, accessible]) => (
             <button
-              key={p}
+              key={label}
+              aria-label={accessible}
+              title={
+                label === 'Clans' && account && !account.clans ? 'Clans · Coming Soon' : accessible
+              }
               onClick={() => {
-                setError('')
-                setPanel(p)
+                if (label === 'Rankings') ranked('ranked-duel', 'ladder')
+                else if (label === 'Collection') openPanel(label)
+                else fieldSection(label)
               }}
             >
-              {p}
+              <Icon name={icon} size={17} />
+              <span>{label}</span>
             </button>
           ))}
         </nav>
-        <div className="lobby-secondary">
-          <button onClick={practice}>Play sandbox</button>
-          {panels.slice(3).map((p) => (
-            <button key={p} onClick={() => setPanel(p)}>
-              {p}
-            </button>
-          ))}
-        </div>
         {!panel && error && <p role="alert">{error}</p>}
       </div>
       {panel && (

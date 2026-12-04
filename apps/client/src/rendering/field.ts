@@ -70,7 +70,8 @@ export async function createObservationField(
     scene.update(ticker.elapsedMS)
     const { width: w, height: h } = scene.size,
       { x, y, zoom } = camera.get(),
-      compact = w < 700
+      compact = w < 700,
+      portraitLobby = compact && h > w
     const dt = Math.min(ticker.elapsedMS / 1000, 0.1)
     time += dt
     const basis = Math.min(compact ? w * 1.17 : w * 0.81, h, 1050)
@@ -79,10 +80,11 @@ export async function createObservationField(
     group.scale.set(zoom)
     atmosphere.update(w, h, arenaConfig.size / 2 - x, arenaConfig.size / 2 - y, time, settings)
     for (const [i, s] of specimens.entries()) {
-      const r = basis * s.radius
+      const r = basis * s.radius * (portraitLobby && i === 0 ? 0.62 : 1)
       if (w !== previousW || h !== previousH) {
-        const px = (compact ? [0.55, 0.21, 0.8][i]! : s.x) * w,
-          py = (compact && h > w ? [0.61, 0.74, 0.49][i]! : s.y) * h
+        // The mode grid fills the middle of a portrait screen. Frame the specimens around it.
+        const px = (portraitLobby ? [0.83, 0.2, 0.78][i]! : s.x) * w,
+          py = portraitLobby ? [Math.min(106, h * 0.2), h * 0.91, h * 0.86][i]! : s.y * h
         s.body.node.position.set(px, py)
         const dir = s.kind === 'vesicle' ? -1 : 1
         const lx = px + dir * (r * 1.28 + 20),

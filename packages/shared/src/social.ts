@@ -7,6 +7,11 @@ export interface PlayerCard {
   label: string
   avatar: string
 }
+export interface LobbyAccount {
+  /** Present only for a currently authenticated session. */
+  duel: { rank: string; rating: number } | null
+  clans: boolean
+}
 export interface SocialMe extends PlayerCard {
   visibility: Privacy
   show_presence: boolean

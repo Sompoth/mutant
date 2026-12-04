@@ -8,14 +8,21 @@ export function Account({
   perform,
   link,
   consumed,
+  initialMode,
 }: {
+  initialMode: 'login' | 'register'
   me: SocialMe
   perform: Perform
   link: { kind: string; token: string } | null
   consumed: () => void
 }) {
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login')
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode)
   const [closing, close] = useState(false)
+  function google(intent: 'login' | 'link') {
+    void perform(async () =>
+      location.assign((await field<{ url: string }>('auth/google', { intent })).url),
+    )
+  }
   const linked = link?.kind === 'verify' || link?.kind === 'reset'
   const command = linked ? link.kind : mode
   return (
@@ -31,6 +38,18 @@ export function Account({
           Google sign-in expired or the identity belongs to another account. Start again or sign in
           to the existing account.
         </p>
+      )}
+      {me.googleEnabled && !linked && (
+        <div className="field-switch">
+          {(!me.registered || !me.google) && (me.registered || mode === 'register') && (
+            <button className="lobby-primary" onClick={() => google('link')}>
+              {me.registered ? 'Link Google to this account' : 'Register with Google'}
+            </button>
+          )}
+          {mode !== 'register' && (
+            <button onClick={() => google('login')}>Sign in with Google</button>
+          )}
+        </div>
       )}
       {(!me.registered || linked) && (
         <>
@@ -105,37 +124,15 @@ export function Account({
             </form>
           )}
           {!linked && !me.emailEnabled && mode !== 'login' && (
-            <p>Email delivery is unavailable on this host.</p>
+            <p role="status">
+              {me.googleEnabled
+                ? 'Email delivery is unavailable. Use Google to register or sign in.'
+                : mode === 'register'
+                  ? 'New account registration is unavailable on this server. Guests can still play Endless Arena and Practice.'
+                  : 'Password reset is unavailable until email delivery is enabled.'}
+            </p>
           )}
         </>
-      )}
-      {me.googleEnabled && (
-        <div className="field-switch">
-          {(!me.google || !me.registered) && (
-            <button
-              onClick={() =>
-                void perform(async () =>
-                  location.assign(
-                    (await field<{ url: string }>('auth/google', { intent: 'link' })).url,
-                  ),
-                )
-              }
-            >
-              Link Google to this account
-            </button>
-          )}
-          <button
-            onClick={() =>
-              void perform(async () =>
-                location.assign(
-                  (await field<{ url: string }>('auth/google', { intent: 'login' })).url,
-                ),
-              )
-            }
-          >
-            Sign in with Google
-          </button>
-        </div>
       )}
       {me.registered && (
         <button

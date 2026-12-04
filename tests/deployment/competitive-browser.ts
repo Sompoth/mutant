@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { chromium, expect as browserExpect, type Page } from '@playwright/test'
 import type { DirectoryView } from '@mutant-io/shared'
 import { createGameServer } from '../../apps/server/src/server.js'
@@ -50,17 +52,71 @@ try {
   const pages = await Promise.all(contexts.map((context) => context.newPage()))
   const errors: string[] = []
   for (const p of pages) p.on('pageerror', (e) => errors.push(e.name + ': ' + e.message))
+  const screenshotDir = process.env.LOBBY_SCREENSHOTS
+  if (screenshotDir) await mkdir(screenshotDir, { recursive: true })
   await Promise.all(
-    pages.map(async (p) => {
+    pages.map(async (p, index) => {
+      const button = (name: string) => p.getByRole('button', { name, exact: true })
       await p.goto(origin.origin + '/?playtest=internal')
-      await p.getByRole('button', { name: 'Ranked Duel', exact: true }).click()
+      await expect(button('Ranked Duel')).toHaveAccessibleDescription(/Sign in to compete/)
+      await expect(button('Endless Arena')).toBeEnabled()
+      await expect(p.getByRole('region', { name: 'Private Rooms' })).toBeVisible()
+      for (const name of ['Duo Battle', 'Ranked Survival', 'Team Wars']) {
+        await expect(button(name)).toBeDisabled()
+        await expect(button(name)).toHaveAccessibleDescription(/Coming Soon/)
+      }
+      await expect(p.getByText('Engine ready', { exact: true })).toBeVisible()
+      if (screenshotDir) {
+        await p.evaluate(() => document.fonts.ready.then(() => undefined))
+        await p.screenshot({
+          path: join(screenshotDir, index === 0 ? 'lobby-desktop.png' : 'lobby-mobile.png'),
+        })
+      }
+      await button('Register').click()
+      await expect(p.getByRole('heading', { name: 'Guest account' })).toBeVisible()
+      const me = await p.request.get(origin.origin + '/arena-net/social/me')
+      assert.equal(me.status(), 200)
+      const capabilities = (await me.json()) as {
+        googleEnabled: boolean
+        emailEnabled: boolean
+        clans: boolean
+      }
+      if (capabilities.googleEnabled) await expect(button('Register with Google')).toBeVisible()
+      if (capabilities.emailEnabled) await expect(button('Email verification link')).toBeVisible()
+      if (!capabilities.googleEnabled && !capabilities.emailEnabled)
+        await expect(p.getByText(/New account registration is unavailable/)).toBeVisible()
+      await button('Close dialog').click()
+      await button('Sign in').click()
+      await expect(button('Sign in with email')).toBeVisible()
+      if (capabilities.googleEnabled) await expect(button('Sign in with Google')).toBeVisible()
+      await button('Close dialog').click()
+      for (const [destination, control] of [
+        ['Player profile', 'Edit profile'],
+        ['Friends', 'Search'],
+        ['Party management', 'Create party'],
+        ['Match history', 'Ranked Duel history'],
+      ] as const) {
+        await button(destination).click()
+        await expect(button(control)).toBeVisible()
+        await button('Close dialog').click()
+      }
+      await button('Clans').click()
+      if (capabilities.clans) await expect(button('Search clans')).toBeVisible()
+      else await expect(p.getByText(/Clans are disabled/)).toBeVisible()
+      await button('Close dialog').click()
+      await button('Collection').click()
+      await expect(p.getByRole('heading', { name: 'Achievements', exact: true })).toBeVisible()
+      await button('Close dialog').click()
+      await button('Leaderboards').click()
+      await expect(p.getByLabel('Competitive leaderboard')).toBeVisible()
+      await button('Close dialog').click()
+      await button('Ranked Duel').click()
       await expect(p.getByLabel('Skill rating')).toHaveText('1000')
       await expect(p.getByText('Sign in to a verified account to queue.')).toBeVisible()
       await p.getByRole('button', { name: 'Leaderboard', exact: true }).click()
       await expect(p.getByLabel('Competitive leaderboard')).toBeVisible()
       await p.getByLabel('Close dialog').click()
-      await p.getByRole('button', { name: 'Public rooms' }).click()
-      await p.getByRole('button', { name: 'Join Practice Duel (AI)', exact: true }).click()
+      await button('Practice').click()
       await expect(p.getByLabel('Duel competitors')).toContainText('Practice AI')
       await p.getByRole('button', { name: 'Ready to play' }).click()
       await expect(p.getByLabel('Round number')).toContainText('Round 1')

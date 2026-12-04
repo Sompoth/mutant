@@ -9,7 +9,8 @@ import { FullscreenButton } from './FullscreenButton'
 import { Icon } from './Icons'
 import { useObservation } from './useObservation'
 import { Lobby } from './Lobby'
-import type { QueueMode } from '@mutant-io/shared'
+import type { FieldSection } from './FieldBook'
+import type { LobbyAccount, QueueMode } from '@mutant-io/shared'
 import type { ArenaEntry } from '../network/lobby'
 import { Sandbox } from './Sandbox'
 import { observePlaytest, trackPlaytest } from '../network/playtest'
@@ -23,9 +24,46 @@ export function App() {
   const [duelVisit, setDuelVisit] = useState(0)
   const [playing, setPlaying] = useState<'local' | 'tutorial' | ArenaEntry | null>(null)
   const [accountLink, setAccountLink] = useState(consumeAccountLink)
-  const [networkOpen, openNetwork] = useState(
-    () => !!accountLink || new URLSearchParams(location.search).has('profile'),
+  const [networkOpen, openNetwork] = useState<FieldSection | 'Register' | null>(() =>
+    accountLink
+      ? 'Account'
+      : new URLSearchParams(location.search).has('profile')
+        ? 'Profile'
+        : null,
   )
+  const [account, setAccount] = useState<LobbyAccount | null>(null)
+  const [rankedTab, setRankedTab] = useState<'record' | 'ladder'>('record')
+  function visitField(section: FieldSection | 'Register') {
+    sessionStorage.setItem('mutant-field-active', '1')
+    openNetwork(section)
+  }
+  function visitRanked(mode: QueueMode, tab: 'record' | 'ladder' = 'record') {
+    setRankedTab(tab)
+    showRanked(mode)
+  }
+  useEffect(() => {
+    if (playing || networkOpen || rankedOpen) return
+    let current: AbortController | undefined
+    const read = () => {
+      if (document.visibilityState !== 'visible') return
+      current?.abort()
+      const request = new AbortController()
+      current = request
+      void field<LobbyAccount>('session', undefined, request.signal)
+        .then((value) => {
+          if (!request.signal.aborted) setAccount(value)
+        })
+        .catch(() => {
+          if (!request.signal.aborted) setAccount(null)
+        })
+    }
+    read()
+    document.addEventListener('visibilitychange', read)
+    return () => {
+      current?.abort()
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [playing, networkOpen, rankedOpen])
   useEffect(() => {
     if (playing || networkOpen || !sessionStorage.getItem('mutant-field-active')) return
     const beat = () => {
@@ -40,7 +78,7 @@ export function App() {
       const link = consumeAccountLink()
       if (link) {
         setAccountLink(link)
-        openNetwork(true)
+        openNetwork('Account')
       }
     }
     window.addEventListener('hashchange', receive)
@@ -80,14 +118,20 @@ export function App() {
               {health.status}
             </span>
           </div>
+          {!playing && (
+            <div className="lobby-auth">
+              <button onClick={() => visitField('Account')}>
+                <Icon name="person" size={16} />
+                {account?.duel ? 'My account' : 'Sign in'}
+              </button>
+              {!account?.duel && <button onClick={() => visitField('Register')}>Register</button>}
+            </div>
+          )}
           <button
             className="icon-button field-network-trigger"
             aria-label="Field network"
             title="Profiles and friends"
-            onClick={() => {
-              sessionStorage.setItem('mutant-field-active', '1')
-              openNetwork(true)
-            }}
+            onClick={() => visitField('Profile')}
           >
             <Icon name="layers" size={19} />
             <span>Field network</span>
@@ -116,7 +160,7 @@ export function App() {
             playAgain={() => {
               if ('grant' in playing) {
                 setPlaying(null)
-                showRanked(playing.mode)
+                visitRanked(playing.mode)
               } else setDuelVisit((n) => n + 1)
             }}
             nickname={prefs.nickname}
@@ -143,14 +187,16 @@ export function App() {
         <Observation
           health={health}
           settings={settings}
-          ranked={showRanked}
+          account={account}
+          fieldSection={visitField}
+          ranked={visitRanked}
           onStart={(entry) => {
             audio.unlock()
             setPlaying(entry)
           }}
         />
       )}
-      {rankedOpen && (
+      {rankedOpen && !networkOpen && (
         <Suspense
           fallback={
             <p role="status" className="arena-notice">
@@ -160,6 +206,7 @@ export function App() {
         >
           <RankedLobby
             mode={rankedOpen}
+            initialTab={rankedTab}
             changeMode={showRanked}
             reduced={settings.reduced}
             close={() => showRanked(null)}
@@ -168,10 +215,7 @@ export function App() {
               audio.unlock()
               setPlaying(entry)
             }}
-            account={() => {
-              showRanked(null)
-              openNetwork(true)
-            }}
+            account={() => visitField('Account')}
           />
         </Suspense>
       )}
@@ -186,9 +230,14 @@ export function App() {
           <FieldBook
             key={accountLink?.token || accountLink?.kind || 'field'}
             accountLink={accountLink}
+            initialSection={networkOpen}
+            rankedHistory={() => {
+              openNetwork(null)
+              visitRanked('ranked-duel')
+            }}
             inArena={!!playing}
             close={() => {
-              openNetwork(false)
+              openNetwork(null)
               setAccountLink(null)
               if (new URLSearchParams(location.search).has('profile')) {
                 const url = new URL(location.href)
@@ -197,7 +246,8 @@ export function App() {
               }
             }}
             join={(entry) => {
-              openNetwork(false)
+              openNetwork(null)
+              showRanked(null)
               setAccountLink(null)
               audio.unlock()
               setPlaying(entry.kind === 'invite' ? { ...entry, accountRequired: true } : entry)
@@ -217,9 +267,13 @@ function Observation({
   settings,
   onStart,
   ranked,
+  account,
+  fieldSection,
 }: {
   health: ServerHealth
-  ranked: (mode: QueueMode) => void
+  account: LobbyAccount | null
+  fieldSection: (section: FieldSection) => void
+  ranked: (mode: QueueMode, tab?: 'record' | 'ladder') => void
   settings: PresentationSettings
   onStart: (entry: 'local' | 'tutorial' | ArenaEntry) => void
 }) {
@@ -235,7 +289,7 @@ function Observation({
         tabIndex={0}
         aria-label="Observation camera. Use arrow keys to pan, plus and minus to zoom, and Home to reset."
       />
-      <section className="hud" aria-label="Observation field">
+      <section className="hud lobby-hud" aria-label="Observation field">
         <div className="field-title">
           <div className="eyebrow">
             <span className="live-indicator" aria-hidden="true"></span>Multiplayer lobby
@@ -249,6 +303,8 @@ function Observation({
             settings={settings}
             online={onStart}
             ranked={ranked}
+            account={account}
+            fieldSection={fieldSection}
             practice={() => onStart('local')}
             tutorial={() => onStart('tutorial')}
           />

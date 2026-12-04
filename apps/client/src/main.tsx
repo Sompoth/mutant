@@ -6,6 +6,7 @@ import '@fontsource/ibm-plex-mono/latin-500.css'
 import { App } from './ui/App'
 import './ui/styles.css'
 import './ui/presentation.css'
+import './ui/lobby.css'
 
 const root = document.getElementById('root')
 if (root) createRoot(root).render(<App />)

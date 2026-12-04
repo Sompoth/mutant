@@ -8,22 +8,36 @@ import { Contacts, Inbox } from './social/Contacts'
 import { GroupsPanel } from './social/Groups'
 import { Spectate } from './social/Spectate'
 import './social/field-book.css'
-type Tab = 'Profile' | 'Friends' | 'Party' | 'History' | 'Clans' | 'Inbox' | 'Account' | 'Spectate'
+export type FieldSection =
+  | 'Profile'
+  | 'Friends'
+  | 'Party'
+  | 'History'
+  | 'Clans'
+  | 'Inbox'
+  | 'Account'
+  | 'Spectate'
 export default function FieldBook({
   close,
   join,
   inArena,
   accountLink,
+  initialSection,
+  rankedHistory,
 }: {
   close: () => void
   join: (e: FieldEntry) => void
+  initialSection: FieldSection | 'Register'
+  rankedHistory: () => void
   inArena: boolean
   accountLink: { kind: string; token: string } | null
 }) {
   const initialName = new URLSearchParams(location.search).get('profile') ?? ''
   const [name, view] = useState(initialName),
     [link, setLink] = useState(accountLink),
-    [tab, select] = useState<Tab>(accountLink ? 'Account' : 'Profile')
+    [tab, select] = useState<FieldSection>(
+      accountLink || initialSection === 'Register' ? 'Account' : initialSection,
+    )
   const [me, identify] = useState<SocialMe | null>(null),
     [state, update] = useState<FieldState | null>(null),
     [error, fail] = useState(''),
@@ -35,8 +49,10 @@ export default function FieldBook({
     sequence = useRef(0)
   const refresh = useCallback(async (withMe: boolean) => {
     const seq = ++sequence.current
-    const who = withMe ? await field<SocialMe>('me') : null
-    const data = await field<FieldState>('state')
+    const [who, data] = await Promise.all([
+      withMe ? field<SocialMe>('me') : null,
+      field<FieldState>('state'),
+    ])
     if (alive.current && seq === sequence.current) {
       if (who) identify(who)
       update(data)
@@ -95,12 +111,12 @@ export default function FieldBook({
     fail('')
     tell('')
   }
-  const tabs: Tab[] = [
+  const tabs: FieldSection[] = [
     'Profile',
     'Friends',
     'Party',
     'History',
-    ...(me?.clans ? ['Clans' as const] : []),
+    'Clans',
     'Inbox',
     'Account',
     ...(!inArena ? ['Spectate' as const] : []),
@@ -169,6 +185,11 @@ export default function FieldBook({
                 join={join}
                 inArena={inArena}
               />
+            ) : tab === 'Clans' && !me.clans ? (
+              <section className="social-section">
+                <h3>Clans</h3>
+                <p>Coming Soon · Clans are disabled on this server.</p>
+              </section>
             ) : tab === 'Party' || tab === 'Clans' ? (
               <GroupsPanel
                 key={tab}
@@ -179,9 +200,18 @@ export default function FieldBook({
                 perform={perform}
               />
             ) : tab === 'History' ? (
-              <History />
+              <>
+                {!inArena && <button onClick={rankedHistory}>Ranked Duel history</button>}
+                <History />
+              </>
             ) : tab === 'Account' ? (
-              <Account me={me} perform={perform} link={link} consumed={() => setLink(null)} />
+              <Account
+                me={me}
+                perform={perform}
+                link={link}
+                initialMode={initialSection === 'Register' ? 'register' : 'login'}
+                consumed={() => setLink(null)}
+              />
             ) : tab === 'Inbox' ? (
               <Inbox state={state} perform={perform} join={join} />
             ) : (

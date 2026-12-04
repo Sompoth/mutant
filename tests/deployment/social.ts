@@ -130,10 +130,19 @@ try {
   await expect(a.getByRole('heading', { name: 'Guest account' })).toBeVisible()
   if (!capabilities.emailEnabled) {
     await button(a, 'Register guest').click()
-    await expect(a.getByText('Email delivery is unavailable on this host.')).toBeVisible()
+    await expect(
+      a.getByText(
+        capabilities.googleEnabled
+          ? /Email delivery is unavailable/
+          : /New account registration is unavailable/,
+      ),
+    ).toBeVisible()
   }
   if (!capabilities.googleEnabled) await expect(button(a, 'Sign in with Google')).toHaveCount(0)
-  if (!capabilities.clans) await expect(button(a, 'Clans')).toHaveCount(0)
+  if (!capabilities.clans) {
+    await button(a, 'Clans').click()
+    await expect(a.getByText(/Clans are disabled/)).toBeVisible()
+  }
   const balances = await Promise.all([wallet(host), wallet(guest)])
   for (const page of [a, b]) {
     const response = await page.context().request.post('/arena-net/account/session', {

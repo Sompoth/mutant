@@ -110,7 +110,7 @@ If certificate issuance is pending, compare A and AAAA responses at authoritativ
 
 ## Stage 8 accounts and social features
 
-Keep optional credentials in the protected server environment. The production Compose file forwards them only to the Node service. Local sessions and guest gameplay continue with the integration variables empty. Set `SOCIAL_CLANS=true` to expose clan operations and the Clans panel. Restore it to `false` to disable them while retaining memberships.
+Keep optional credentials in the protected server environment. The production Compose file forwards them only to the Node service. Local sessions and guest gameplay continue with the integration variables empty. Set `SOCIAL_CLANS=true` to enable clan creation, discovery and membership operations. When the flag is false the lobby still lists Clans and explains its availability. Existing memberships persist.
 
 | Server setting                             | Purpose                                                                                                                                   |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |

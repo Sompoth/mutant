@@ -1,7 +1,8 @@
 import { ratingTier } from '@mutant-io/game-config'
 import type { Sql, TransactionSql } from 'postgres'
 import { restrictedName } from '@mutant-io/shared'
-import type { HistoryRow, PlayerCard, SocialMe } from '@mutant-io/shared'
+import { digest } from '../progression/tokens.js'
+import type { HistoryRow, LobbyAccount, PlayerCard, SocialMe } from '@mutant-io/shared'
 import { AccountError } from '../progression/contracts.js'
 import type { PostgresProgress } from '../progression/postgres.js'
 import type { IdentityConfig } from './auth.js'
@@ -59,6 +60,18 @@ export class Profiles {
   ) {}
   get sql() {
     return this.repo.sql
+  }
+  async lobbyAccount(secret: string | undefined): Promise<LobbyAccount> {
+    const guest = { duel: null, clans: this.config.clans }
+    if (!secret || !/^[a-f0-9]{64}$/.test(secret)) return guest
+    const settings = this.repo.rankings.settings
+    const [session] = await this.sql`select r.rating, r.wins+r.losses+r.draws games
+      from guest_sessions s join profiles p on p.id=s.account
+      left join competitive_ratings r on r.account=s.account and r.mode='ranked-duel' and r.season=${settings.season}
+      where s.digest=${digest(secret)} and s.authenticated_at is not null and s.expires_at>now() and p.closed_at is null`
+    if (!session) return guest
+    const rating = session.rating ?? settings.startingRating
+    return { ...guest, duel: { rating, rank: ratingTier(rating, session.games ?? 0, settings) } }
   }
   async me(owner: string): Promise<SocialMe> {
     await ensurePlayer(this.sql, owner)
