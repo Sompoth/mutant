@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { arenaConfig, simulationConfig } from '@mutant-io/game-config'
+import { arenaConfig, networkConfig, simulationConfig } from '@mutant-io/game-config'
 import { ARENA_PROTOCOL, type ArenaSnapshot, type InputFrame } from '@mutant-io/shared'
 import {
   Arena,
@@ -9,6 +9,7 @@ import {
   radiusForMass,
   rewindTicks,
   type PlayerInput,
+  type Point,
 } from '@mutant-io/simulation'
 import { ArenaReplica } from '../../apps/client/src/network/replica.js'
 import { InterestView } from '../../apps/server/src/room-snapshot.js'
@@ -16,7 +17,7 @@ import { InterestView } from '../../apps/server/src/room-snapshot.js'
 const hz = simulationConfig.ticksPerSecond
 const stepMs = 1000 / hz
 const right: PlayerInput = { steering: { mode: 'direction', x: 1, y: 0 } }
-const caps = [0, 50, 100, 150, 250]
+const caps = [0, 50, 100, 150, 250, networkConfig.lagCompensationMs]
 
 /** Two legal, parallel paths. Each authoritative separation exceeds absorption reach by gap units. */
 function pursuit(gap: number, capMs: number) {
@@ -38,17 +39,36 @@ function pursuit(gap: number, capMs: number) {
   return { world, hunter, prey, a, b, escape }
 }
 
+/**
+ * The host never has a current contact. A kill must match the hunter's screen: its current cell
+ * covering the prey pose it viewed, inside the rewind window, while both cells still touch.
+ */
 function trial(gap: number, capMs: number, age: number) {
   const { world, hunter, prey, a, b, escape } = pursuit(gap, capMs)
+  const cap = rewindTicks(capMs),
+    viewed = new Map<number, Point>(),
+    margin = 0.5
   for (let n = 0; n < 20; n++) {
+    const view = world.tick >= age ? world.tick + 1 - age : undefined
+    const reach = a.radius - b.radius * arenaConfig.consumeDepth,
+      touch = a.radius + b.radius
     world.step(
       new Map([
-        [hunter.id, { ...right, ...(world.tick >= age ? { view: world.tick + 1 - age } : {}) }],
+        [hunter.id, { ...right, ...(view === undefined ? {} : { view }) }],
         [prey.id, escape],
       ]),
     )
-    if (!world.entities.has(b.id)) break
+    const old = view === undefined ? undefined : viewed.get(view)
+    const screen = old ? Math.hypot(a.x - old.x, a.y - old.y) : Infinity
+    const now = Math.hypot(a.x - b.x, a.y - b.y)
+    const inWindow = view !== undefined && view >= world.tick - cap
+    if (!world.entities.has(b.id)) {
+      assert.ok(inWindow && screen <= reach + margin && now <= touch + margin, 'unseen kill')
+      return hunter.opponentsDefeated
+    }
+    assert.ok(!(inWindow && screen < reach - margin && now < touch - margin), 'seen cover kept')
     assert.equal(absorptionVerdict(world, a, b).reason, 'distance')
+    viewed.set(world.tick, { x: b.x, y: b.y })
   }
   return hunter.opponentsDefeated
 }
@@ -133,7 +153,7 @@ for (const ms of caps) {
   let pursuitKills = 0
   for (const gap of [2, 8, 14, 20, 26, 32, 38, 44])
     for (const age of [1, 2, 3, 4, 5, 6, 7, 8]) pursuitKills += trial(gap, ms, age)
-  assert.equal(pursuitKills, 0, 'a parallel pursuit gained a kill')
+  if (!ms) assert.equal(pursuitKills, 0, 'a parallel pursuit gained a kill without rewind')
   const wins = Object.fromEntries(
     scenarios.map((kind) => {
       let kills = 0
@@ -154,25 +174,43 @@ for (const ms of caps) {
   )
 }
 
-/** Sample actual replica draw positions, with sequenced inputs and snapshots delayed independently. */
+/**
+ * Sample actual replica predictions with sequenced inputs and snapshots delayed independently.
+ * Each command carries the presented tick, as the session sends it. The client must never show
+ * an absorption the host refuses, and the host must never absorb one the client did not show.
+ */
 for (const oneWayTicks of [0, 2, 5, 7, 13]) {
-  const { world, hunter, prey, a, b, escape } = pursuit(12, 0)
+  const { world, hunter, prey, a, b, escape } = pursuit(12, networkConfig.lagCompensationMs)
   const view = new InterestView(),
     replica = new ArenaReplica()
   const queue: { due: number; frame: ArenaSnapshot }[] = []
   const inputs: { due: number; command: InputFrame }[] = []
   let held: PlayerInput = right,
     ack = 0
+  // A live room publishes only stepped, recorded ticks.
+  world.step(
+    new Map([
+      [hunter.id, right],
+      [prey.id, escape],
+    ]),
+  )
   replica.apply(structuredClone(view.frame(world, hunter, 0)), 0)
-  let falseCover = 0,
-    frames = 0,
-    minDrawn = Infinity,
-    minHost = Infinity,
-    maxHost = 0
-  const firstMeasured = Math.max(12, oneWayTicks + 8)
-  for (let n = 1; n < firstMeasured + 15; n++) {
-    const command = { ...right, seq: n, v: ARENA_PROTOCOL }
+  const reach = a.radius - b.radius * arenaConfig.consumeDepth
+  let predictedAt = -1,
+    killedAt = -1,
+    minDrawn = Infinity
+  const last = 90
+  for (let n = 1; n <= last; n++) {
+    const seen = replica.presentedTick
+    const command: InputFrame = {
+      ...right,
+      seq: n,
+      v: ARENA_PROTOCOL,
+      ...(seen === undefined ? {} : { view: seen }),
+    }
     replica.predict(command)
+    if (predictedAt < 0 && replica.takePredicted().some((e) => e.kind === 'consume'))
+      predictedAt = n
     inputs.push({ due: n + oneWayTicks, command })
     while (inputs[0] && inputs[0].due <= n) {
       const { command: received } = inputs.shift()!
@@ -185,6 +223,7 @@ for (const oneWayTicks of [0, 2, 5, 7, 13]) {
         [prey.id, escape],
       ]),
     )
+    if (killedAt < 0 && !world.entities.has(b.id)) killedAt = n
     view.collect(world, hunter, world.events)
     if (n % 3 !== 1)
       queue.push({
@@ -196,31 +235,29 @@ for (const oneWayTicks of [0, 2, 5, 7, 13]) {
     for (const alpha of [0.5, 1]) {
       replica.clock.advance(stepMs / 2)
       replica.present(stepMs / 2, right.steering, alpha)
-      const own = [...replica.displayCells()][0]!,
-        rival = replica.world.arena.entities.get(b.id)!
-      const p = replica.position(own, alpha),
+      const rival = replica.world.arena.entities.get(b.id)
+      if (!rival || replica.interactions.claimed(b.id)) continue
+      const p = replica.position([...replica.displayCells()][0]!, alpha),
         q = replica.position(rival, alpha)
-      const shown = Math.hypot(q.x - p.x, q.y - p.y)
-      const host = absorptionVerdict(world, a, b)
-      if (n < firstMeasured) continue
-      frames++
-      minHost = Math.min(minHost, host.distance)
-      maxHost = Math.max(maxHost, host.distance)
-      minDrawn = Math.min(minDrawn, shown)
-      if (shown <= host.reach && host.reason === 'distance') falseCover++
+      minDrawn = Math.min(minDrawn, Math.hypot(q.x - p.x, q.y - p.y))
     }
   }
-  assert.equal(hunter.opponentsDefeated, 0)
-  assert.equal(falseCover, 0, 'drawn overlap exceeded host reach')
+  const { rejected, confirmed } = replica.interactions.stats
+  assert.equal(rejected, 0, 'shown absorption refused by the host')
+  assert.equal(predictedAt >= 0, killedAt >= 0, 'host absorption not shown first')
+  if (killedAt >= 0) assert.ok(predictedAt <= killedAt, 'host absorbed before the screen')
+  assert.ok(hunter.opponentsDefeated <= 1)
   const round = (n: number) => +n.toFixed(2)
   console.log(
     JSON.stringify({
       rttMs: round(oneWayTicks * stepMs * 2),
-      frames,
-      falseCover,
+      windowMs: networkConfig.lagCompensationMs,
+      shownAtTick: predictedAt,
+      hostAtTick: killedAt,
+      confirmed,
+      rejected,
       minDrawn: round(minDrawn),
-      reach: round(a.radius - b.radius * arenaConfig.consumeDepth),
-      hostDistance: [round(minHost), round(maxHost)],
+      reach: round(reach),
     }),
   )
 }

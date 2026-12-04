@@ -97,10 +97,13 @@ export const networkConfig = Object.freeze({
   pingMs: 1000,
   maxInboundBytes: 2048,
   maxEventsPerFrame: 128,
-  /** Longest rival rewind the host applies to a lagging attacker's absorption check, in ms. */
-  lagCompensationMs: 0,
+  /**
+   * Longest rival rewind the host applies to an attacker's absorption check, in ms. Covers a
+   * round trip of about 330 ms plus the interpolation buffer and input batching.
+   */
+  lagCompensationMs: 600,
   /** Upper bound accepted from server configuration for the rewind window, in ms. */
-  maxLagCompensationMs: 250,
+  maxLagCompensationMs: 1000,
   /** Unconfirmed local interaction predictions kept at once. */
   maxPendingInteractions: 64,
   /** Extra simulated ticks a position-dependent prediction waits for confirmation, in seconds. */

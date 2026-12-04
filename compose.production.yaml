@@ -89,7 +89,7 @@ services:
       TRUST_GAME_PROXY: 'true'
       SNAPSHOT_HZ: '20'
       ABSORPTION_LAG_COMPENSATION_ENABLED:
-      LAG_COMPENSATION_MS: ${LAG_COMPENSATION_MS:-0}
+      LAG_COMPENSATION_MS: ${LAG_COMPENSATION_MS:-600}
     secrets: [db_password]
     volumes: [receipts:/app/.receipts]
     networks: [game, data]

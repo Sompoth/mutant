@@ -121,6 +121,61 @@ it('refuses an old view once the rival has escaped contact', async () => {
   }
 })
 
+it('absorbs a prey that pulled out of reach but still touches, as the hunter saw it, once on both guests', async () => {
+  const world = new Arena(15, 0, 'off')
+  const game = createGameServer({
+    handleSignals: false,
+    arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+  })
+  const peers: ArenaPeer[] = []
+  try {
+    await game.multiplayer.listen(0, '127.0.0.1')
+    const address = game.httpServer.address()
+    if (!address || typeof address === 'string') throw Error('Missing test listener')
+    const endpoint = 'ws://127.0.0.1:' + address.port
+    const hunter = await ArenaPeer.join(endpoint, 'Hunter')
+    peers.push(hunter)
+    const prey = await ArenaPeer.join(endpoint, 'Prey', hunter.room.roomId)
+    peers.push(prey)
+    await expect.poll(() => hunter.frame && prey.frame).toBeTruthy()
+    expect(world.lagCompensationTicks).toBeGreaterThan(0)
+    const h = world.players.get(hunter.frame!.self.id)!,
+      p = world.players.get(prey.frame!.self.id)!
+    world.setPlayerMass(h.id, 400)
+    world.setPlayerMass(p.id, 100)
+    const a = first(h),
+      b = first(p)
+    // Touching but outside reach: the host cannot absorb it at any current tick.
+    place(world, a, 4000, 4000)
+    place(world, b, 4110, 4000)
+    // A teleport between steps is only in the host history from the next stepped tick.
+    const placedAt = world.tick
+    await expect
+      .poll(() => hunter.bodies.get(b.id)?.x === 4110 && hunter.frame!.tick > placedAt)
+      .toBe(true)
+    const seen = hunter.frame!.tick
+    // The hunter moves onto the pose it saw while the prey pulls away, still touching.
+    place(world, a, 4080, 4000)
+    place(world, b, 4180, 4000)
+    expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeLessThan(a.radius + b.radius)
+    expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeGreaterThan(
+      a.radius - b.radius * arenaConfig.consumeDepth,
+    )
+    hunter.input({ steering: { mode: 'idle' }, view: seen })
+    await expect.poll(() => world.entities.has(b.id)).toBe(false)
+    expect(world.lagCompensatedAbsorptions).toBe(1)
+    expect(h.opponentsDefeated).toBe(1)
+    for (const peer of [hunter, prey])
+      await expect
+        .poll(() => peer.events.filter((e) => e.kind === 'consume' && e.sourceId === b.id).length)
+        .toBe(1)
+    await expect.poll(() => prey.frame?.self.diedAt).not.toBeNull()
+  } finally {
+    await Promise.all(peers.map((peer) => peer.leave()))
+    await game.multiplayer.gracefullyShutdown(false)
+  }
+})
+
 it('confirms a split child crossing the absorption boundary between ticks to both guests', async () => {
   const world = new Arena(21, 0, 'off')
   const game = createGameServer({

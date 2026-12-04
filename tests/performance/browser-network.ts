@@ -27,7 +27,12 @@ interface BrowserSession {
   authoritativePose(c: Cell): Cell
   positionOf(c: Cell, alpha: number): { x: number; y: number }
   previewCells?: () => readonly Cell[]
-  replica?: { pending: number; nextSeq: number; clock: { displayTick: number } }
+  replica?: {
+    pending: number
+    nextSeq: number
+    clock: { displayTick: number }
+    interactions: { stats: { rejected: number } }
+  }
 }
 import { createGameServer } from '../../apps/server/src/server.js'
 import { openArenaSite } from '../browser/arena-site.js'
@@ -47,6 +52,8 @@ interface Sample {
   cells: number
   ping: number | null
   pending: number
+  /** Locally shown interactions the host has refused so far. */
+  rejected: number
   diagnostics: DiagnosticsSample | undefined
 }
 interface Probe {
@@ -195,6 +202,7 @@ async function installProbe(tab: Page) {
         cells: this.world.player.cells.size + (this.previewCells?.().length ?? 0),
         ping: this.network.ping,
         pending: this.replica?.pending ?? 0,
+        rejected: this.replica?.interactions.stats.rejected ?? 0,
         diagnostics: this.network.measurements,
       })
     }
@@ -402,6 +410,7 @@ try {
       await expect
         .poll(() => Math.min(eater.vx, respawned.vx), { timeout: 8000 })
         .toBeGreaterThan(160)
+      const compensatedBefore = world.lagCompensatedAbsorptions
       const distance = absorptionVerdict(world, eater, respawned).reach + 12
       respawned.x = respawned.previousX = eater.x + distance
       respawned.y = respawned.previousY = eater.y
@@ -412,6 +421,12 @@ try {
       chase = undefined
       await wait(400 + rtt)
       const chaseResult = []
+      // The host judges the hunter's view: the prey may be absorbed only through that rewind, and
+      // the hunter must not have shown an absorption the host refused. A surviving prey was never
+      // drawn inside reach on either screen.
+      const absorbed = other.diedAt !== null
+      if (absorbed)
+        assert(world.lagCompensatedAbsorptions > compensatedBefore, 'absorbed without the view')
       for (const page of [a, b]) {
         const draws = await page.evaluate(() => window.networkProbe.samples)
         const matched = draws.flatMap((s) => {
@@ -419,17 +434,24 @@ try {
             shown = s.centerDistance
           return host && shown !== null ? [{ shown, host, sample: s }] : []
         })
-        assert(matched.length > 0, 'no draw samples matched a chase tick')
+        if (page === a)
+          assert.equal(
+            (draws.at(-1)?.rejected ?? 0) - (draws.find((d) => d.t >= start)?.rejected ?? 0),
+            0,
+            'hunter showed an absorption the host refused',
+          )
+        assert(absorbed || matched.length > 0, 'no draw samples matched a chase tick')
         assert(
           matched.every((m) => m.host.distance > m.host.reach),
           'chase setup entered authoritative reach',
         )
-        const falseCover = matched.filter((m) => m.shown <= m.host.reach).length
+        const falseCover = absorbed ? 0 : matched.filter((m) => m.shown <= m.host.reach).length
         chaseResult.push({
+          absorbed,
           samples: matched.length,
           falseCover,
           maxSeparationError: round(
-            Math.max(...matched.map((m) => Math.abs(m.shown - m.host.distance))),
+            Math.max(0, ...matched.map((m) => Math.abs(m.shown - m.host.distance))),
           ),
         })
         if (falseCover)
@@ -440,7 +462,6 @@ try {
           )
         assert.equal(falseCover, 0, 'parallel pursuit displayed an unsupported contact')
       }
-      assert.equal(other.diedAt, null)
       assert.deepEqual(errors, [])
       let renderGap
       if (!process.argv.includes('--baseline')) {
@@ -448,7 +469,7 @@ try {
           a.evaluate(() => window.chaseSteering(0)),
           b.evaluate(() => window.chaseSteering(0)),
         ])
-        place(respawned, 7000, 6500)
+        if (other.diedAt === null) place(respawned, 7000, 6500)
         owner.abilityReadyAt = owner.abilityUntil = owner.ejectAt = owner.splitAt = 0
         owner.charges.predator = 2
         owner.toolCharges.disruptor = 1

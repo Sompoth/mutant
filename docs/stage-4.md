@@ -6,6 +6,8 @@ Public rooms simulate the five opponent personalities alongside connected guests
 
 The server gives each bot an ordinary player and writes steering, split and eject intentions before the shared 30 Hz arena step. Each decision queries a single spatial-index region and filters it to an 810-unit circle and the standard visibility predicate. An opponent's shield, individual cell mass and proximity determine whether it can be hunted or poses a threat. This limits what a bot knows even when the room leaderboard includes distant guests.
 
+Bots see rival cells as a connected player does: `botConfig.perceptionDelaySeconds` (0.2 s, six ticks) behind the host. A guest sees rivals through a network trip and an interpolation buffer, so a bot without this delay reacted to a pursuer before the pursuer's own screen showed the chase. The bot's own cells, food and hazards stay current, like a player's predicted cell. A rival cell born after the viewed tick is not yet visible. Each bot input carries that viewed tick as its `view`, so host lag compensation treats bot and human attackers identically. [Perception](../apps/server/src/bots/perception.ts)
+
 A bot prefers nearby productive food patches, including eligible pellets. It follows a seeded waypoint when it has no target. Target persistence favors a recently observed body, and the next decision drops it if it disappears, leaves view or becomes unsafe. Between decisions the bot follows the last observed steering point. Split and eject intentions fire once.
 
 | Personality | Typical behavior                                                                                            |

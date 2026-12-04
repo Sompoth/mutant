@@ -47,6 +47,11 @@ export const botConfig = Object.freeze({
   explorationSeconds: 3,
   targetMemorySeconds: 1.6,
   maxDebugRows: 6,
+  /**
+   * Age of the rival poses a bot perceives, in seconds. A human sees rivals through a network
+   * round trip and an interpolation buffer; bots see them as a typical connected player would.
+   */
+  perceptionDelaySeconds: 0.2,
 })
 export const botProfiles = {
   Farmer: {

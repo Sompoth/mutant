@@ -143,7 +143,7 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
   expect(groupCenter(replica.world.player).mass).toBe(80)
 })
 
-it('keeps escaping prey ahead when mouse replay reaches its buffered pose before the host pair is near', () => {
+it('draws prey at its viewed pose but predicts no kill once it has outrun contact on the host', () => {
   const arena = new Arena(24, 0, 'off')
   const ours = arena.addPlayer({ x: 3000, y: 5000 }, 160),
     rival = arena.addPlayer({ x: 3130, y: 5000 }, 40)
@@ -171,10 +171,14 @@ it('keeps escaping prey ahead when mouse replay reaches its buffered pose before
     const draw = replica.position(local, 1)
     if (Math.abs(draw.x - 3130) > 15) continue
     crossedBufferedPose = true
+    // The host rewinds to this interpolated pose, so the screen must not move it.
     const shown = replica.position(remote, 1)
-    expect(shown.x - draw.x).toBeGreaterThan(lead.radius - 0.35 * prey.radius)
+    expect(shown.x).toBeLessThan(3210)
   }
   expect(crossedBufferedPose).toBe(true)
+  // The faster prey no longer touches the hunter at the host, which refuses any rewind.
+  expect(replica.takePredicted().some((e) => e.kind === 'consume')).toBe(false)
+  expect(replica.interactions.claimed(prey.id)).toBe(false)
   expect(lead.x).toBe(3000)
   expect(prey.x).toBe(3210)
   expect(ours.cellsEaten).toBe(0)

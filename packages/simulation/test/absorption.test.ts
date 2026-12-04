@@ -423,21 +423,38 @@ describe('rewind evidence and fairness', () => {
     },
   )
   it.each([
-    [90, 100],
-    [160, 150],
-  ])('rejects historical mass %i against %i even if current cells qualify', (before, rivalMass) => {
-    const d = duel(before, rivalMass)
+    [400, 400],
+    [400, 330],
+  ])(
+    'rejects a rival viewed at mass %i against %i even if current cells qualify',
+    (hunterMass, viewed) => {
+      const d = duel(hunterMass, viewed)
+      d.arena.lagCompensationTicks = 7
+      place(d.arena, d.b, 5, d.a)
+      d.arena.step()
+      expect(d.prey.diedAt).toBeNull()
+      d.arena.setPlayerMass(d.prey.id, 100)
+      place(d.arena, d.b, 110, d.a)
+      const rows: RivalDecision[] = []
+      d.arena.onRivalDecision = (e) => rows.push(e)
+      d.arena.step(new Map([[d.hunter.id, { ...idleInput, view: 1 }]]))
+      expect(d.prey.diedAt).toBeNull()
+      expect(rows.find((e) => e.attacker.id === d.a.id)?.rewind?.reason).toBe('mass-ratio')
+    },
+  )
+  it('uses the attacker mass on its own screen, not its mass at the viewed tick', () => {
+    const d = duel(90, 100)
     d.arena.lagCompensationTicks = 7
     place(d.arena, d.b, 5, d.a)
     d.arena.step()
     d.arena.setPlayerMass(d.hunter.id, 400)
-    d.arena.setPlayerMass(d.prey.id, 100)
     place(d.arena, d.b, 110, d.a)
     const rows: RivalDecision[] = []
     d.arena.onRivalDecision = (e) => rows.push(e)
     d.arena.step(new Map([[d.hunter.id, { ...idleInput, view: 1 }]]))
-    expect(d.prey.diedAt).toBeNull()
-    expect(rows.find((e) => e.attacker.id === d.a.id)?.rewind?.reason).toBe('mass-ratio')
+    expect(rows.find((e) => e.attacker.id === d.a.id)?.outcome).toBe('historical')
+    expect(d.prey.diedAt).not.toBeNull()
+    expect(d.arena.lagCompensatedAbsorptions).toBe(1)
   })
 })
 
@@ -450,10 +467,28 @@ describe('escape, protection and entity continuity across the history window', (
     d.arena.step(new Map([[d.hunter.id, { ...idleInput, view: 1 }]]))
     return rows
   }
-  it('refuses a separating defender that still touches both now and at the witness', () => {
+  it('absorbs a defender pulling away while it still touches the attacker', () => {
     const d = witnessedContact(7)
     place(d.arena, d.b, 45, d.a)
-    expect(useHistory(d)[0]?.rewind?.reason).toBe('separating')
+    const row = useHistory(d)[0]!
+    expect(row.current.reason).toBe('distance')
+    expect(row).toMatchObject({ outcome: 'historical', rewind: { tick: 1 } })
+    expect(row.rewind?.reason).toBeUndefined()
+    expect(d.prey.diedAt).not.toBeNull()
+    expect(d.arena.lagCompensatedAbsorptions).toBe(1)
+  })
+  it('refuses a defender that has broken contact, whatever the attacker saw', () => {
+    const d = witnessedContact(7)
+    place(d.arena, d.b, d.a.radius + d.b.radius + 1, d.a)
+    for (const row of useHistory(d)) expect(row.rewind?.reason).toBe('escaped')
+    expect(d.prey.diedAt).toBeNull()
+    expect(d.arena.lagCompensatedAbsorptions).toBe(0)
+  })
+  it('refuses a view taken in an earlier life of the attacker', () => {
+    const d = witnessedContact(7)
+    d.hunter.bornAt = d.arena.tick
+    place(d.arena, d.b, 45, d.a)
+    expect(useHistory(d)[0]?.rewind?.reason).toBe('lifecycle')
     expect(d.prey.diedAt).toBeNull()
   })
   it.each(['shield', 'titan', 'phantom'] as const)(
@@ -479,7 +514,7 @@ describe('escape, protection and entity continuity across the history window', (
       expect(d.prey.diedAt).toBeNull()
     },
   )
-  it('does not reuse the old mass and pose of a parent that split and kept its ID', () => {
+  it('judges a parent that split since the view by its current mass and pose', () => {
     const d = witnessedContact(7)
     place(d.arena, d.b, 150, d.a)
     d.arena.step(
@@ -489,8 +524,13 @@ describe('escape, protection and entity continuity across the history window', (
     d.a.vx = d.a.vy = 0
     place(d.arena, d.b, 50, d.a)
     const row = useHistory(d).find((e) => e.attacker.id === d.a.id)
-    expect(row?.rewind?.reason).toBe('lifecycle')
-    expect(d.prey.diedAt).toBeNull()
+    const { x, y, mass } = row!.attacker
+    expect(mass).toBeLessThan(240)
+    expect(row?.rewind?.samples?.attacker).toMatchObject({ x, y, mass })
+    expect(row?.rewind?.historical?.distance).toBeCloseTo(
+      Math.hypot(x - row!.rewind!.samples!.target.x, y - row!.rewind!.samples!.target.y),
+      8,
+    )
   })
   it('cannot transfer a contact to a respawned rival with the same owner', () => {
     const d = witnessedContact(7)

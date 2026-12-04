@@ -22,6 +22,7 @@ import {
   eventRunning,
   nextPurchased,
   absorptionVerdict,
+  rewindTicks,
   launchPellet,
   counterToolFailure,
   groupCenter,
@@ -463,11 +464,16 @@ export class ArenaReplica {
       maxCellMass: this.world.arena.maxCellMass,
     }
     for (const target of this.bodiesIn(cell.x - r, cell.y - r, cell.x + r, cell.y + r)) {
-      if (target.kind === 'cell' || this.interactions.claimed(target.id)) continue
+      if (this.interactions.claimed(target.id)) continue
       if (target.kind === 'pellet' && this.hiddenPellet(target.id)) continue
+      const actor = this.preview?.byId.get(cell.id) ?? cell
+      if (target.kind === 'cell') {
+        const body = this.rivalContact(actor, target, tick)
+        if (body) yield { target, body, pieces: 0 }
+        continue
+      }
       const at =
         target.kind === 'food' && target.movedAt === undefined ? target : this.position(target, 1)
-      const actor = this.preview?.byId.get(cell.id) ?? cell
       if (target.kind === 'hazard') {
         const hazard = { ...target, ...at }
         const pieces = hazardPieces(
@@ -481,6 +487,33 @@ export class ArenaReplica {
       } else if (!absorptionVerdict(view, actor, target, at).reason)
         yield { target, body: { ...target, x: at.x, y: at.y }, pieces: 0 }
     }
+  }
+  /**
+   * A rival cell this owner absorbs on screen: the owner's predicted cell against the rival's
+   * drawn pose. The host compares the same pair through attacker-view lag compensation and also
+   * requires the bodies to still touch, so the prediction checks the rival's extrapolated host pose.
+   */
+  private rivalContact(actor: Cell, rival: Cell, tick: number): Cell | undefined {
+    const self = this.world.player.id
+    if (rival.owner === self || this.world.arena.teammates(self, rival.owner)) return
+    // Beyond the host's rewind window the claim would be judged against a newer pose.
+    const view = this.presentedTick
+    if (view === undefined || tick - view >= rewindTicks(net.lagCompensationMs)) return
+    // The host rewinds to the whole viewed tick, within half a tick of the drawn pose.
+    const at = this.sampledPose(rival.id, view)
+    if (!at) return
+    // Remote guards and forms are only known up to the latest host frame.
+    const world = {
+      tick: this.latest,
+      players: this.world.arena.players,
+      maxCellMass: this.world.arena.maxCellMass,
+    }
+    if (absorptionVerdict(world, actor, rival, at).reason) return
+    const ahead = Math.max(0, tick - this.latest) / simulationConfig.ticksPerSecond
+    const hostX = rival.x + (rival.vx + rival.impulseX) * ahead,
+      hostY = rival.y + (rival.vy + rival.impulseY) * ahead
+    if (Math.hypot(actor.x - hostX, actor.y - hostY) > actor.radius + rival.radius) return
+    return { ...rival, x: at.x, y: at.y }
   }
   /** Idle owners still consume moving nutrients and hazards, and must advance pending claim deadlines. */
   private gateCell(tick: number) {
@@ -548,8 +581,9 @@ export class ArenaReplica {
       const cell = this.preview ? this.preview.byId.get(id) : own.get(id)
       if (!cell || !group.cells.has(cell)) continue
       for (const { target, body, pieces } of this.contacts(cell, group, tick)) {
+        const rival = body.kind === 'cell'
         const p = this.track({
-          kind: pieces ? 'fracture' : 'feed',
+          kind: rival ? 'consume' : pieces ? 'fracture' : 'feed',
           seq: input.seq,
           tick,
           cellId: cell.id,
@@ -568,7 +602,7 @@ export class ArenaReplica {
           this.emit('ability-start', cell, body, { pickup: p.pickup, species: p.pickup })
         else
           this.emit(
-            pieces > 1 ? 'fracture' : 'feed',
+            rival ? 'consume' : pieces > 1 ? 'fracture' : 'feed',
             cell,
             body,
             p.pickup ? { pickup: p.pickup } : {},
@@ -577,7 +611,7 @@ export class ArenaReplica {
     }
   }
   private applyContact(p: PendingInteraction, tick: number) {
-    if (p.kind !== 'feed' && p.kind !== 'fracture') return
+    if (p.kind !== 'feed' && p.kind !== 'fracture' && p.kind !== 'consume') return
     this.preview ??= new PredictedGroup(this.world.player, this.world.arena.size)
     if (p.body && p.pieces) this.preview.fracture(p.cellId, p.body, p.seq, tick, p.pieces)
     else this.preview.growth.set(p.cellId, (this.preview.growth.get(p.cellId) ?? 0) + p.mass)
@@ -943,61 +977,21 @@ export class ArenaReplica {
     }
     const base = this.remotePosition(body),
       offset = this.remoteOffsets.get(body.id)
-    const pose = { x: base.x + (offset?.x ?? 0), y: base.y + (offset?.y ?? 0) }
-    return body.kind === 'cell' ? this.rivalContactPosition(body, pose, alpha) : pose
+    // Rivals stay on the interpolation clock: the host judges absorption against this viewed pose.
+    return { x: base.x + (offset?.x ?? 0), y: base.y + (offset?.y ?? 0) }
   }
 
-  /** Compare the two visible cells on a common timeline during a pursuit. A long
-   * owner replay can meet buffered prey even when the last host poses were far apart. */
-  private rivalContactPosition(rival: Cell, buffered: Point, alpha: number): Point {
-    const vx = rival.vx + rival.impulseX,
-      vy = rival.vy + rival.impulseY
-    const speed = Math.hypot(vx, vy)
-    if (!speed || (this.samples.get(rival.id)?.length ?? 0) < 2) return buffered
-    let closest = 2,
-      base: Cell | undefined,
-      shown: Point | undefined
-    for (const sample of this.authoritative.values()) {
-      const body = this.world.arena.entities.get(sample.id)
-      if (body?.kind !== 'cell') continue
-      const draw = this.position(body, alpha)
-      const separation =
-        Math.min(
-          Math.hypot(sample.x - rival.x, sample.y - rival.y),
-          Math.hypot(draw.x - buffered.x, draw.y - buffered.y),
-        ) /
-        (sample.radius + rival.radius)
-      if (separation < closest) {
-        closest = separation
-        base = sample
-        shown = draw
+  /** Host pose at an exact tick between received samples, or undefined outside them. */
+  private sampledPose(id: number, tick: number): Point | undefined {
+    const list = this.samples.get(id)
+    if (!list?.length || tick < list[0]!.tick || tick > list.at(-1)!.tick) return
+    let a = list[0]!
+    for (const b of list) {
+      if (b.tick >= tick) {
+        const t = b.tick === a.tick ? 0 : (tick - a.tick) / (b.tick - a.tick)
+        return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
       }
-    }
-    if (!base || !shown) return buffered
-    const ux = vx / speed,
-      uy = vy / speed
-    const dx = shown.x - base.x,
-      dy = shown.y - base.y
-    if (!dx && !dy) return buffered
-    const lead = dx * ux + dy * uy
-    // Only shared travel can advance a fleeing rival alongside the local replay.
-    // A split toward stationary prey and a local direction change keep their own lead.
-    const ticks = Math.min(
-      net.maxPredictionHistory,
-      Math.max(0, this.localTick - this.latest + alpha) +
-        (net.correctionMs * simulationConfig.ticksPerSecond) / 1000,
-    )
-    const travel =
-      lead > 0
-        ? (Math.min(lead, (speed * ticks) / simulationConfig.ticksPerSecond) * lead) /
-          Math.hypot(dx, dy)
-        : 0
-    const weight = Math.min(1, 2 - closest)
-    const clamp = (v: number) =>
-      Math.max(rival.radius, Math.min(this.world.arena.size - rival.radius, v))
-    return {
-      x: clamp(buffered.x + weight * (rival.x + ux * travel - buffered.x)),
-      y: clamp(buffered.y + weight * (rival.y + uy * travel - buffered.y)),
+      a = b
     }
   }
   private remotePosition(body: Entity): Point {

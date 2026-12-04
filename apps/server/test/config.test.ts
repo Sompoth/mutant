@@ -45,7 +45,7 @@ describe('server configuration', () => {
       teamWarsSize: 3,
       teamWarsScoreLimit: 60,
       protectionSeconds: 1,
-      lagCompensationMs: 0,
+      lagCompensationMs: 600,
       populationTarget: 40,
       botDifficulty: 'normal',
       botDiagnostics: false,
@@ -63,8 +63,8 @@ describe('server configuration', () => {
     expect(() => readArenaOptions({ SNAPSHOT_HZ: '31' })).toThrow('SNAPSHOT_HZ')
     expect(() => readArenaOptions({ ROOM_CAPACITY: '0' })).toThrow('ROOM_CAPACITY')
     expect(readArenaOptions({ LAG_COMPENSATION_MS: '0' }).lagCompensationMs).toBe(0)
-    expect(readArenaOptions({ LAG_COMPENSATION_MS: '250' }).lagCompensationMs).toBe(250)
-    expect(() => readArenaOptions({ LAG_COMPENSATION_MS: '251' })).toThrow('LAG_COMPENSATION_MS')
+    expect(readArenaOptions({ LAG_COMPENSATION_MS: '1000' }).lagCompensationMs).toBe(1000)
+    expect(() => readArenaOptions({ LAG_COMPENSATION_MS: '1001' })).toThrow('LAG_COMPENSATION_MS')
   })
 
   it('can disable rival rewind independently of its configured maximum', () => {
@@ -78,7 +78,8 @@ describe('server configuration', () => {
     ).toBe(100)
     expect(
       readArenaOptions({ ABSORPTION_LAG_COMPENSATION_ENABLED: 'true' }).lagCompensationMs,
-    ).toBe(0)
+    ).toBe(600)
+    expect(readArenaOptions({}).lagCompensationMs).toBe(600)
     expect(() => readArenaOptions({ ABSORPTION_LAG_COMPENSATION_ENABLED: 'yes' })).toThrow(
       'ABSORPTION_LAG_COMPENSATION_ENABLED',
     )

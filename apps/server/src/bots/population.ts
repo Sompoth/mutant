@@ -17,6 +17,7 @@ import {
 } from '@mutant-io/simulation'
 import type { BotObservation, Ranking } from '@mutant-io/shared'
 import { BotBrain } from './brain.js'
+import { BotPerception } from './perception.js'
 
 const personalities = Object.keys(botProfiles) as BotPersonality[]
 interface Bot {
@@ -38,6 +39,7 @@ export class BotPopulation {
   private rotation = 0
   private retirementCursor = 0
   private introductions = new WeakMap<Player, { life: number; count: number }>()
+  private readonly perception = new BotPerception()
   constructor(
     private arena: Arena,
     readonly target: number,
@@ -178,14 +180,19 @@ export class BotPopulation {
     if (spawned) shieldSpawn(arena, spawned, this.protectionSeconds)
     this.decisionsThisTick = 0
     const bots = [...this.members.values()]
+    if (bots.length) this.perception.record(arena)
+    // Bots report the tick they observed, exactly as a player's input carries its displayed tick.
+    const view = this.perception.view(arena)
     // Rotate the first eligible thinker so a saturated decision budget cannot starve a bot.
     for (let i = 0; i < bots.length; i++) {
       const { player, brain } = bots[(this.rotation + i) % bots.length]!
       if (!player.cells.size) continue
+      let input: PlayerInput
       if (arena.tick >= brain.nextDecision && this.decisionsThisTick < tuning.maxDecisionsPerTick) {
-        inputs.set(player.id, brain.think(arena, player))
+        input = brain.think(arena, player, this.perception)
         this.decisionsThisTick++
-      } else inputs.set(player.id, brain.held())
+      } else input = brain.held()
+      inputs.set(player.id, view === undefined ? input : { ...input, view })
     }
     this.rotation = bots.length ? (this.rotation + 1) % bots.length : 0
     return spawned

@@ -3,6 +3,7 @@ import {
   arenaConfig,
   gameModes,
   counterToolIds,
+  networkConfig,
   simulationConfig,
   speciesChoices,
 } from '@mutant-io/game-config'
@@ -10,6 +11,8 @@ import {
   Arena,
   groupCenter,
   idleInput,
+  moveCell,
+  rewindTicks,
   type ArenaEvent,
   type Player,
   type PlayerInput,
@@ -138,6 +141,124 @@ describe('predicted food and pellet absorption', () => {
     const shown = c.replica.world.arena.index.query(1000, 960, 1100, 1040)
     expect(shown.some((e) => e.id === food.id)).toBe(true)
     expect(ownMass(c.replica)).toBeCloseTo(groupCenter(c.replica.world.player).mass, 8)
+  })
+})
+
+describe('predicted rival absorption', () => {
+  /**
+   * A hunter of mass 160 and prey of mass 40 travel in parallel at the same speed. Every host
+   * separation is `gap` units beyond reach but still touching, so only the hunter's view absorbs.
+   * Like the session, each host input carries the tick of the rival poses presented on screen.
+   */
+  function chase(gap: number, lag = 6, hostSteering?: PlayerInput) {
+    const arena = new Arena(1701, 0, 'off')
+    arena.lagCompensationTicks = rewindTicks(networkConfig.lagCompensationMs)
+    const hunter = arena.addPlayer({ x: 3000, y: 3000 }, 160)
+    const prey = arena.addPlayer({ x: 3200, y: 3000 }, 40)
+    const a = [...hunter.cells][0]!,
+      b = [...prey.cells][0]!
+    b.x = b.previousX = a.x + a.radius - arenaConfig.consumeDepth * b.radius + gap
+    arena.index.update(b)
+    const steady = { ...a }
+    for (let i = 0; i < simulationConfig.ticksPerSecond; i++)
+      moveCell(steady, right.steering, steady)
+    a.vx = b.vx = steady.vx
+    const escape: PlayerInput = {
+      steering: { mode: 'direction', x: a.vx / arenaConfig.speedAtStartMass, y: 0 },
+    }
+    const view = new InterestView(),
+      replica = new ArenaReplica(undefined, arena.mode)
+    replica.apply(structuredClone(view.frame(arena, hunter, 0)))
+    const queue: { due: number; frame: ArenaSnapshot }[] = []
+    const predicted: ArenaEvent[] = [],
+      delivered: ArenaEvent[] = []
+    let seq = 0
+    return {
+      arena,
+      hunter,
+      prey,
+      a,
+      b,
+      replica,
+      predicted,
+      delivered,
+      step(input: PlayerInput = right) {
+        const frame: InputFrame = { v: ARENA_PROTOCOL, seq: ++seq, ...input }
+        const seen = replica.presentedTick
+        expect(replica.predict(frame)).toBe(true)
+        predicted.push(...replica.takePredicted())
+        const host = { ...(hostSteering ?? input), ...(seen === undefined ? {} : { view: seen }) }
+        arena.step(
+          new Map([
+            [hunter.id, host],
+            [prey.id, escape],
+          ]),
+        )
+        view.collect(arena, hunter, arena.events, seq)
+        queue.push({
+          due: arena.tick + lag,
+          frame: structuredClone(view.frame(arena, hunter, seq)),
+        })
+        while (queue.length && queue[0]!.due <= arena.tick) {
+          replica.apply(queue.shift()!.frame)
+          delivered.push(...replica.dispatchable)
+        }
+        replica.stepPredictionTime()
+        replica.clock.advance(1000 / simulationConfig.ticksPerSecond)
+        replica.present(1000 / simulationConfig.ticksPerSecond)
+      },
+    }
+  }
+  const shown = (c: ReturnType<typeof chase>, id: number) =>
+    c.replica.world.arena.index.query(0, 0, 1e5, 1e5).some((e) => e.id === id)
+
+  it.each([3, 6, 10])(
+    'eats a fleeing rival as soon as it is covered on screen and confirms it once (%i-tick link)',
+    (lag) => {
+      const c = chase(12, lag)
+      let predictedAt = -1,
+        hostAt = -1
+      for (let i = 0; i < 60 && hostAt < 0; i++) {
+        c.step()
+        if (predictedAt < 0 && c.predicted.some((e) => e.kind === 'consume')) predictedAt = i
+        if (hostAt < 0 && !c.arena.entities.has(c.b.id)) hostAt = i
+        if (predictedAt >= 0) expect(shown(c, c.b.id)).toBe(false)
+      }
+      expect(predictedAt).toBeGreaterThanOrEqual(0)
+      expect(hostAt).toBeGreaterThanOrEqual(0)
+      expect(predictedAt).toBeLessThanOrEqual(hostAt)
+      expect(c.arena.lagCompensatedAbsorptions).toBe(1)
+      expect(c.hunter.opponentsDefeated).toBe(1)
+      for (let i = 0; i < lag + 4; i++) c.step()
+      expect(c.predicted.filter((e) => e.kind === 'consume' && e.sourceId === c.b.id)).toHaveLength(
+        1,
+      )
+      expect(c.delivered.filter((e) => e.kind === 'consume' && e.sourceId === c.b.id)).toHaveLength(
+        0,
+      )
+      expect(c.replica.interactions.size).toBe(0)
+      expect(c.replica.interactions.stats.rejected).toBe(0)
+      expect(ownMass(c.replica)).toBeCloseTo(groupCenter(c.replica.world.player).mass, 8)
+    },
+  )
+
+  it('restores a rival the host never let it reach and withdraws the provisional mass', () => {
+    const c = chase(12, 6, idleInput)
+    for (let i = 0; i < 40; i++) c.step()
+    expect(c.predicted.some((e) => e.kind === 'consume' && e.sourceId === c.b.id)).toBe(true)
+    expect(c.arena.entities.has(c.b.id)).toBe(true)
+    expect(c.replica.interactions.stats.rejected).toBeGreaterThanOrEqual(1)
+    expect(c.replica.interactions.size).toBe(0)
+    expect(shown(c, c.b.id)).toBe(true)
+    expect(ownMass(c.replica)).toBeCloseTo(groupCenter(c.replica.world.player).mass, 8)
+  })
+
+  it('never predicts eating a teammate', () => {
+    const c = chase(12, 6)
+    c.replica.world.arena.teams.set(c.hunter.id, 1)
+    c.replica.world.arena.teams.set(c.prey.id, 1)
+    for (let i = 0; i < 30; i++) c.step()
+    expect(c.predicted.some((e) => e.kind === 'consume')).toBe(false)
   })
 })
 

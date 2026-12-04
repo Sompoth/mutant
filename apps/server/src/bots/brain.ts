@@ -31,6 +31,7 @@ import {
 } from '@mutant-io/simulation'
 import type { BotActivity } from '@mutant-io/shared'
 import { visibleTo } from '../room-snapshot.js'
+import type { BotPerception } from './perception.js'
 
 interface Decision {
   activity: BotActivity
@@ -125,7 +126,8 @@ export class BotBrain {
   private get skill() {
     return botDifficulties[this.difficulty]
   }
-  think(arena: Arena, player: Player): PlayerInput {
+  /** Without `perception` the bot sees rivals at the current tick, as in isolated tests. */
+  think(arena: Arena, player: Player, perception?: BotPerception): PlayerInput {
     const center = groupCenter(player)
     const cells = [...player.cells]
     if (!cells.length) return idleInput
@@ -136,12 +138,17 @@ export class BotBrain {
       .query(center.x - range, center.y - range, center.x + range, center.y + range)
       .filter((e) => visibleTo(arena, e, player.id, center, range) && distance(center, e) <= range)
     const hazards = seen.filter((e): e is Hazard => e.kind === 'hazard')
-    const rivals = seen.filter(
-      (e): e is Cell =>
-        e.kind === 'cell' &&
-        e.owner !== player.id &&
-        (arena.players.get(e.owner)?.protectedUntil ?? 0) <= arena.tick,
-    )
+    const rivals = seen
+      .filter(
+        (e): e is Cell =>
+          e.kind === 'cell' &&
+          e.owner !== player.id &&
+          (arena.players.get(e.owner)?.protectedUntil ?? 0) <= arena.tick,
+      )
+      .flatMap((e) => {
+        const perceived = perception ? perception.rival(arena, e) : e
+        return perceived && distance(center, perceived) <= range ? [perceived] : []
+      })
     const passive = activeAbility(player, arena.tick)?.blocksDueling
     const remembered = arena.tick <= this.memoryUntil ? this.decision.targetId : undefined
     let prey: Cell | undefined,

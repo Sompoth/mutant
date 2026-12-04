@@ -1,5 +1,40 @@
 # Enemy absorption and collision synchronization
 
+## December 4 update: attacker-view compensation
+
+Covering an AI cell on screen still did not absorb it on the reporting network. From that workstation, ICMP to playmutant.io averaged 328 ms (325–336 ms over 10 samples) and HTTPS connection setup took about 290 ms. Earlier live checks on the same network recorded 354–389 ms WebSocket round trips. The screen shows the owner's predicted cell and rivals 55–240 ms behind on the interpolation clock, and inputs wait up to 67 ms for their batch. The resulting disagreement of about 450–550 ms was more than twice the experimental 250 ms window, and production ran with rewind disabled.
+
+Three changes address it:
+
+- **The host judges what the attacker saw.** A historical claim compares the attacker's **current** cell with the rival's authoritative pose at the reported view tick. This is the pair on the attacker's screen. The previous rule also required the attacker's old pose to cover the rival and refused separating rivals, so it rejected every chase the screen showed as covered. The rival must still physically touch the attacker now, its mass at the view and now must both satisfy the ratio, and shields, defensive forms and phase at the view or raised since still protect it. A view from an earlier life, a rival lineage broken by splitting, merging or removal, and a view outside the window are refused. The default window is 600 ms (18 ticks), configurable from 0 to 1000 ms. [History rules](packages/simulation/src/absorption-history.ts)
+- **Bots see rivals as a connected player does.** They perceive rival cells 0.2 s late and report that tick as their view, so the same compensation applies to AI and human attackers. Before this, a bot read the present and reacted to a pursuer before the pursuer's own screen showed the chase. [Perception](apps/server/src/bots/perception.ts)
+- **The client shows the absorption at once.** When the owner's predicted cell covers a rival's pose at the presented tick, still touches its extrapolated host pose and is inside the window, the replica hides the rival, plays `consume` feedback and adds provisional mass. The host's `consume` receipt confirms it without a second effect. Another owner's receipt, a missed deadline or the 3-second timeout restores the rival. Rivals are drawn on the interpolation clock: the earlier display adjustment that advanced co-moving rivals no longer matches the host reference and was removed. [Replica](apps/client/src/network/replica.ts)
+
+`pnpm profile:absorption` replays the same 64 parallel pursuits (eight separations beyond reach, eight view ages). Every host absorption matched the hunter's screen. No kill occurred without on-screen cover, and every on-screen cover that still touched inside the window was absorbed.
+
+| Maximum rewind | Ticks | Pursuit kills / 64 | Stationary, moving, split, contested | Escape, defense |
+| -------------: | ----: | -----------------: | -----------------------------------: | --------------: |
+|           0 ms |     0 |                  0 |                           24/24 each |       0/24 each |
+|          50 ms |     1 |                  1 |                           24/24 each |       0/24 each |
+|         100 ms |     3 |                  6 |                           24/24 each |       0/24 each |
+|         150 ms |     4 |                 10 |                           24/24 each |       0/24 each |
+|         250 ms |     7 |                 28 |                           24/24 each |       0/24 each |
+|         600 ms |    18 |                 35 |                           24/24 each |       0/24 each |
+
+The replica pursuit sends each command with its presented tick, delays inputs and snapshots independently and skips every third snapshot. At every link it showed the absorption before or on the host tick and was never refused.
+
+| Round trip (ms) | Shown at tick | Host absorbed at tick | Confirmed | Refused |
+| --------------: | ------------: | --------------------: | --------: | ------: |
+|               0 |             3 |                     3 |         1 |       0 |
+|             133 |             4 |                     6 |         1 |       0 |
+|             333 |             4 |                     9 |         1 |       0 |
+|             467 |             4 |                    11 |         1 |       0 |
+|             867 |             4 |                    17 |         1 |       0 |
+
+`pnpm profile:bots --seed=1701 --seconds=900` against the previous commit: bot consumptions rose from 264 to 395 and completed lives from 72 to 123. The median completed life fell from 210 s to 117 s. Mass balance error stayed 0. Tick p99 was 2.94 ms against 2.51 ms, with both runs sharing one Windows workstation. `pnpm load:arena` held 30 Hz with no overruns at 10, 25 and 50 guests (tick p99 2.74 ms at 50). In this worktree Endless rooms admit no AI, so that run exercised the history window only with human guests.
+
+**Remaining limits.** A rival that has broken contact on the host is not absorbed, even if the attacker's screen still shows it covered. It genuinely outran the attacker. A view older than the window is judged by the current pose. The victim is not compensated: a low-latency player can be absorbed up to the window after leaving reach, but only while still touching. The sections below describe the previous rule and its measurements.
+
 ## Findings
 
 The reported visual cover has a reproducible timing cause. Two unprotected cells of mass 160 and 40 traveled in parallel at 173.23 world units/s. Their radii were 60.72 and 30.36. The host measured 62.09 units between centers every tick. The largest legal distance was 50.09. The rival was inside the endpoint spatial query. The repaired trace also finds it in the swept index. With the original client and a simulated 333 ms round trip, their rendered centers came within 0.08 units. All 30 measured frames appeared eligible. The owner had replayed its inputs while the rival was still drawn on the interpolation clock. Cosmetic membrane stretch can affect outlines. The measured disagreement persisted when comparing centers alone. [Reproduction](tests/performance/absorption.ts)
@@ -33,7 +68,7 @@ The previous implementation compared the attacker's **current** pose with a **pa
 
 Each cap also ran 24 headings in each of six scenarios, alternating the seat with an older view in contested attacks. At **every cap**, the expected attacker won 24/24 stationary, moving, split and contested encounters. Escaping opponents suffered 0/24 kills, and opponents under spawn protection, Titan, Spiky or Phantom suffered 0/24. Across the five caps these are 720 encounters, in addition to the 320 parallel pursuits above.
 
-A nonzero window can recover a genuine but unusual contact. Food acquired after a rival's position in the candidate order can make the cells overlap legally at the very end of the tick. All four positive caps recovered the one-tick witness after a subsequent ejection shrank the hunter. The same test gave a competing current contact first priority. The additional window showed no benefit in the six routine encounters. **The checked-in competitive default is 0 ms**, which also gives identical treatment to players with a delayed hint and bots without one. The server-only `LAG_COMPENSATION_MS` accepts 0–250. The experimental ceiling corresponds to seven complete ticks, about 233 ms. Larger existing explicit settings require adjustment before a future deployment.
+A nonzero window can recover a genuine but unusual contact. Food acquired after a rival's position in the candidate order can make the cells overlap legally at the very end of the tick. All four positive caps recovered the one-tick witness after a subsequent ejection shrank the hunter. The same test gave a competing current contact first priority. The additional window showed no benefit in the six routine encounters. **The checked-in competitive default was 0 ms** (superseded by the December 4 update), which also gives identical treatment to players with a delayed hint and bots without one. The server-only `LAG_COMPENSATION_MS` accepts 0–250. The experimental ceiling corresponds to seven complete ticks, about 233 ms. Larger existing explicit settings require adjustment before a future deployment.
 
 For an opt-in experiment, the server admits a fresh, nondecreasing view from the current seat and life no later than its most recently sent tick. It ignores obsolete or future views and never fabricates a new view during held steering. A control batch whose display clock stalled or jumped retains all commands and omits the optional hint. An accepted historical claim requires the same two cells, eligible at the same historical tick, sufficient individual mass, continuous protection and defense eligibility, continued physical contact, and no increasing center separation. All conditions are checked again before transfer. The wire accepts player intentions. Client-supplied victims, positions and successful-absorption claims have no authority. [History rules](packages/simulation/src/absorption-history.ts) · [Wire boundary](packages/shared/src/multiplayer.ts) · [Two-guest regressions](apps/server/test/lag-compensation.test.ts)
 

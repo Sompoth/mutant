@@ -1,8 +1,8 @@
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
 import { createHash } from 'node:crypto'
-import { arenaConfig, botConfig, simulationConfig } from '@mutant-io/game-config'
-import { groupCenter, type PlayerInput } from '@mutant-io/simulation'
+import { arenaConfig, botConfig, networkConfig, simulationConfig } from '@mutant-io/game-config'
+import { groupCenter, rewindTicks, type PlayerInput } from '@mutant-io/simulation'
 import { publicWorld } from '../../apps/server/src/arena-room.js'
 import { BotPopulation } from '../../apps/server/src/bots/population.js'
 
@@ -18,6 +18,8 @@ const seconds = argument('seconds', 900, 10, 3600),
   seed = argument('seed', 1701, 0, 0xffffffff)
 const world = publicWorld(seed),
   population = new BotPopulation(world, botConfig.targetPopulation, 'normal')
+// Rooms apply the configured rewind window to every reported view, including bot views.
+world.lagCompensationTicks = rewindTicks(networkConfig.lagCompensationMs)
 const inputs = new Map<number, PlayerInput>(),
   timings: number[] = [],
   lives: number[] = [],

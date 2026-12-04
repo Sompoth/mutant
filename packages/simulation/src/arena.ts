@@ -864,6 +864,7 @@ export class Arena {
                 cell,
                 target,
                 verdict,
+                player.bornAt,
                 !!this.onRivalDecision,
               )
             : undefined
@@ -958,6 +959,7 @@ export class Arena {
         cell,
         target,
         current,
+        this.players.get(cell.owner)!.bornAt,
         !!this.onRivalDecision,
       )
       if (this.onRivalDecision)

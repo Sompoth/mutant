@@ -6,6 +6,7 @@ import type { ArenaEvent, Entity, Pellet, Point } from '@mutant-io/simulation'
 export type InteractionKind =
   | 'split'
   | 'feed'
+  | 'consume'
   | 'eject'
   | 'fracture'
   | 'ability'
@@ -30,7 +31,7 @@ export interface PendingInteraction {
   readonly cellId: number
   /** Stable provisional descendant of a manually splitting parent. */
   readonly childId?: number
-  /** Food, pellet or hazard claimed by the action. */
+  /** Food, pellet, hazard or rival cell claimed by the action. */
   readonly target?: number
   /** Copy of the claimed body, used to replay a fracture deterministically. */
   readonly body?: Entity
@@ -168,7 +169,7 @@ export class InteractionPredictionManager {
   }
 
   private match(e: ArenaEvent, ack: number, entries = this.items) {
-    if (e.pickup || e.kind === 'feed' || e.kind === 'fracture') {
+    if (e.pickup || e.kind === 'feed' || e.kind === 'fracture' || e.kind === 'consume') {
       if (e.sourceId === undefined) return undefined
       if (entries === this.items) return this.byTarget(e.sourceId)
       for (const p of entries.values()) if (p.target === e.sourceId) return p
@@ -238,7 +239,13 @@ export class InteractionPredictionManager {
           confirmed.push({ prediction: p, event })
           continue
         }
-      } else if (p && (event.pickup || event.kind === 'feed' || event.kind === 'fracture'))
+      } else if (
+        p &&
+        (event.pickup ||
+          event.kind === 'feed' ||
+          event.kind === 'fracture' ||
+          event.kind === 'consume')
+      )
         reject(p)
       dispatchable.push(event)
     }

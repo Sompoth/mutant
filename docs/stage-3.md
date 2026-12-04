@@ -18,7 +18,7 @@ The server sanitizes guest nicknames and binds ownership to a reserved Colyseus 
 
 During a disconnect, steering stops and cells remain in play. A bearer reconnection token held by the running tab can recover the same seat for 12 seconds by default. A reconnect receives a fresh baseline, including any death that happened while away. Deliberate leave or expiry removes the guest’s cells. Refreshing the page creates a fresh session. After room loss, the HUD offers **Join new arena** and **Return to field**. Rooms live in server memory.
 
-Set `ROOM_CAPACITY`, `SNAPSHOT_HZ`, `SPAWN_PROTECTION_SECONDS`, `RECONNECT_SECONDS` or the server-only `LAG_COMPENSATION_MS` (0–250 ms, off by default) to override defaults. Setting the server-only `ABSORPTION_LAG_COMPENSATION_ENABLED=false` disables rival rewind even with a positive cap. Setting it to `true` uses the configured cap. The default cap is zero. The server advertises its reconnect window in each baseline. The Vite and nginx proxies serve both matchmaking HTTP and WebSocket upgrades under `/arena-net/` on the page’s origin.
+Set `ROOM_CAPACITY`, `SNAPSHOT_HZ`, `SPAWN_PROTECTION_SECONDS`, `RECONNECT_SECONDS` or the server-only `LAG_COMPENSATION_MS` (0–1000 ms, default 600) to override defaults. Setting the server-only `ABSORPTION_LAG_COMPENSATION_ENABLED=false` disables rival rewind even with a positive cap. Setting it to `true` uses the configured cap. The server advertises its reconnect window in each baseline. The Vite and nginx proxies serve both matchmaking HTTP and WebSocket upgrades under `/arena-net/` on the page’s origin.
 
 The local host and public rooms use same-tick swept contact for rival cells. [Collision diagnostics, processing order and rewind comparison](../ABSORPTION_AUDIT.md)
 
