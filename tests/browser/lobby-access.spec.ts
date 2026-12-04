@@ -168,8 +168,23 @@ test('two new competitors register through the lobby and finish a rated Duel', a
       await button(page, 'Close dialog').click()
     }
     await button(page, 'My account').click()
+    await expect(button(page, 'Sign out')).toBeVisible()
+    // The logout succeeds before the guest renewal is interrupted. Only the read/session
+    // bootstrap can be retried. Signing out a second time would mask the stale-account bug.
+    await page.route(
+      '**/arena-net/account/session',
+      (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Interrupted guest renewal.' }),
+        }),
+      { times: 1 },
+    )
     await button(page, 'Sign out').click()
-    await expect(page.getByRole('heading', { name: 'Guest account' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Guest account' })).toBeVisible({
+      timeout: 20000,
+    })
     await button(page, 'Close dialog').click()
     await expect(button(page, 'Ranked Duel')).toHaveAccessibleDescription(/Sign in to compete/)
     await button(page, 'Sign in').click()

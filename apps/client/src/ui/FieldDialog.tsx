@@ -23,6 +23,7 @@ export function FieldDialog({
       ref={ref}
       className="settings-dialog lobby-dialog"
       aria-labelledby={id}
+      aria-modal="true"
       onCancel={(event) => {
         event.preventDefault()
         close()

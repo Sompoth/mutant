@@ -16,6 +16,7 @@ import {
   cancelQueue,
 } from '../network/ranked'
 import { openSocial } from '../network/social'
+import { GuestError } from '../network/account'
 import { FieldDialog } from './FieldDialog'
 import { Icon } from './Icons'
 const clock = (s: number) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
@@ -78,11 +79,17 @@ export default function RankedLobby({
     mounted.current = true
     const c = new AbortController()
     let timer: ReturnType<typeof setTimeout>,
-      nextProfile = 0
+      nextProfile = 0,
+      sessionReady = false
     async function refresh() {
       if (!active.current) {
         const v = revision.current
         try {
+          if (!sessionReady) {
+            await openSocial()
+            if (c.signal.aborted) return
+            sessionReady = true
+          }
           if (Date.now() >= nextProfile && !c.signal.aborted) {
             const p = await rankedProfile(c.signal, mode)
             if (!c.signal.aborted) {
@@ -96,18 +103,21 @@ export default function RankedLobby({
             setError('')
           }
         } catch (e) {
-          if (!c.signal.aborted && v === revision.current) setError((e as Error).message)
+          if (!c.signal.aborted && v === revision.current) {
+            if (e instanceof GuestError && e.status === 401) {
+              sessionReady = false
+              nextProfile = 0
+              setProfile(undefined)
+              setQueue(undefined)
+              setBoard(undefined)
+            }
+            setError((e as Error).message)
+          }
         }
       }
       if (!c.signal.aborted) timer = setTimeout(() => void refresh(), 1600)
     }
-    void openSocial()
-      .then(() => {
-        if (!c.signal.aborted) void refresh()
-      })
-      .catch((e: Error) => {
-        if (!c.signal.aborted) setError(e.message)
-      })
+    void refresh()
     return () => {
       mounted.current = false
       c.abort()

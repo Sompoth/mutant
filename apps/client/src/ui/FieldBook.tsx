@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FieldEntry, SocialMe } from '@mutant-io/shared'
 import { field, openSocial, type FieldState } from '../network/social'
+import { GuestError } from '../network/account'
 import { FieldDialog } from './FieldDialog'
 import { Account, type Perform } from './social/Account'
 import { Profile, History } from './social/Profile'
@@ -46,15 +47,30 @@ export default function FieldBook({
     [revision, revise] = useState(0)
   const alive = useRef(true),
     locked = useRef(false),
-    sequence = useRef(0)
+    sequence = useRef(0),
+    needsSession = useRef(true)
+  const [retry, setRetry] = useState(0)
+  const resetSession = useCallback(() => {
+    sequence.current++
+    needsSession.current = true
+    identify(null)
+    update(null)
+  }, [])
   const refresh = useCallback(async (withMe: boolean) => {
     const seq = ++sequence.current
+    const opening = needsSession.current
+    if (opening) await openSocial()
+    if (!alive.current || seq !== sequence.current) return
     const [who, data] = await Promise.all([
-      withMe ? field<SocialMe>('me') : null,
+      withMe || opening ? field<SocialMe>('me') : null,
       field<FieldState>('state'),
     ])
     if (alive.current && seq === sequence.current) {
       if (who) identify(who)
+      if (opening) {
+        needsSession.current = false
+        fail('')
+      }
       update(data)
     }
   }, [])
@@ -62,25 +78,29 @@ export default function FieldBook({
     alive.current = true
     const c = new AbortController()
     let timer: ReturnType<typeof setTimeout>
-    async function poll(first: boolean) {
+    async function poll() {
       try {
-        if (first) await openSocial()
-        if (!c.signal.aborted && !locked.current) await refresh(first)
+        if (!locked.current) await refresh(false)
       } catch (e) {
-        if (!c.signal.aborted) fail((e as Error).message)
+        if (!c.signal.aborted && !locked.current) {
+          if (e instanceof GuestError && e.status === 401) resetSession()
+          fail((e as Error).message)
+        }
       }
-      if (!c.signal.aborted) timer = setTimeout(() => void poll(false), 4000)
+      if (!c.signal.aborted) timer = setTimeout(() => void poll(), 4000)
     }
-    void poll(true)
+    void poll()
     return () => {
       alive.current = false
+      sequence.current++
       c.abort()
       clearTimeout(timer)
     }
-  }, [refresh])
+  }, [refresh, resetSession, retry])
   const perform: Perform = async (work, success = '') => {
     if (locked.current) return
     locked.current = true
+    sequence.current++
     wait(true)
     fail('')
     tell('')
@@ -156,15 +176,7 @@ export default function FieldBook({
             {!error ? (
               <p>Opening field network…</p>
             ) : (
-              <button
-                onClick={() =>
-                  void perform(async () => {
-                    await openSocial()
-                  })
-                }
-              >
-                Retry connection
-              </button>
+              <button onClick={() => setRetry((n) => n + 1)}>Retry connection</button>
             )}
           </>
         ) : (
@@ -211,6 +223,7 @@ export default function FieldBook({
                 link={link}
                 initialMode={initialSection === 'Register' ? 'register' : 'login'}
                 consumed={() => setLink(null)}
+                signedOut={resetSession}
               />
             ) : tab === 'Inbox' ? (
               <Inbox state={state} perform={perform} join={join} />

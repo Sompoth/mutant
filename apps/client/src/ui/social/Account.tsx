@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { SocialMe } from '@mutant-io/shared'
-import { field, openSocial } from '../../network/social'
+import { field } from '../../network/social'
 import { logoutGuest } from '../../network/account'
 export type Perform = (work: () => Promise<void>, success?: string) => Promise<void>
 export function Account({
@@ -9,7 +9,9 @@ export function Account({
   link,
   consumed,
   initialMode,
+  signedOut,
 }: {
+  signedOut: () => void
   initialMode: 'login' | 'register'
   me: SocialMe
   perform: Perform
@@ -139,7 +141,7 @@ export function Account({
           onClick={() =>
             void perform(async () => {
               await logoutGuest()
-              await openSocial()
+              signedOut()
               consumed()
             }, 'Signed out.')
           }
@@ -159,7 +161,7 @@ export function Account({
             const confirmation = new FormData(e.currentTarget).get('confirmation')
             void perform(async () => {
               await field('auth/delete', { confirmation })
-              await openSocial()
+              signedOut()
               close(false)
               consumed()
             }, 'Account deleted. A new guest is available.')

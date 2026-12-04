@@ -99,9 +99,14 @@ export function App() {
     }
   }, [settings, audio])
   const health = useServerHealth()
+  const modalOpen = !!networkOpen || !!rankedOpen || settingsOpen
   return (
     <main className="field-app" data-contrast={prefs.contrast ? 'high' : 'normal'}>
-      <header className="top-bar flex items-center justify-between">
+      <header
+        className="top-bar flex items-center justify-between"
+        inert={modalOpen}
+        aria-hidden={modalOpen || undefined}
+      >
         <div className="brand-group flex items-center">
           <img className="brand-mark" src="/mutant-mark.svg" alt="" width="39" height="39" />
           <div className="wordmark" aria-label="MUTANT.IO">
@@ -185,6 +190,7 @@ export function App() {
         />
       ) : (
         <Observation
+          modalOpen={modalOpen}
           health={health}
           settings={settings}
           account={account}
@@ -263,6 +269,7 @@ export function App() {
 }
 
 function Observation({
+  modalOpen,
   health,
   settings,
   onStart,
@@ -270,6 +277,7 @@ function Observation({
   account,
   fieldSection,
 }: {
+  modalOpen: boolean
   health: ServerHealth
   account: LobbyAccount | null
   fieldSection: (section: FieldSection) => void
@@ -285,11 +293,17 @@ function Observation({
     <>
       <div
         ref={host}
+        inert={modalOpen}
         className="render-surface"
         tabIndex={0}
         aria-label="Observation camera. Use arrow keys to pan, plus and minus to zoom, and Home to reset."
       />
-      <section className="hud lobby-hud" aria-label="Observation field">
+      <section
+        className="hud lobby-hud"
+        aria-label="Observation field"
+        inert={modalOpen}
+        aria-hidden={modalOpen || undefined}
+      >
         <div className="field-title">
           <div className="eyebrow">
             <span className="live-indicator" aria-hidden="true"></span>Multiplayer lobby

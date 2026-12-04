@@ -37,7 +37,8 @@ export async function serviceRequest<T>(
       : {}),
   })
   const result = await r.json().catch(() => null)
-  if (!r.ok || result === null) throw new Error(result?.error ?? 'Field network is unavailable.')
+  if (!r.ok || result === null)
+    throw new GuestError(r.status, result?.error ?? 'Field network is unavailable.')
   return result as T
 }
 export function consumeAccountLink() {
