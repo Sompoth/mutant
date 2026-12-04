@@ -6,6 +6,8 @@ dist/
 .env
 /secret/
 /secrets/
+production.env
+client_secret_*.json
 .env.*
 !.env.example
 .receipts/

@@ -14,6 +14,8 @@ docs
 **/*.log
 **/secret
 **/secrets
+**/production.env
+**/client_secret_*.json
 **/backups
 **/*.dump
 **/*.tar.gz
