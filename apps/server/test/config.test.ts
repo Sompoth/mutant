@@ -23,12 +23,27 @@ describe('server configuration', () => {
         ROOM_CAPACITY: '4',
         SNAPSHOT_HZ: '10',
         RECONNECT_SECONDS: '2',
+        DUEL_RECONNECT_SECONDS: '8',
+        DUEL_ROUND_SECONDS: '120',
+        RANKED_DUEL_ENABLED: 'true',
         SPAWN_PROTECTION_SECONDS: '1',
       }),
     ).toEqual({
       capacity: 4,
       snapshotHz: 10,
       graceSeconds: 2,
+      duelReconnectSeconds: 8,
+      duelRoundSeconds: 120,
+      rankedDuelEnabled: true,
+      unratedDuelEnabled: false,
+      survivalEnabled: false,
+      survivalPlayers: 8,
+      survivalPhases: [45, 45, 45, 55, 50, 60],
+      duoBattleEnabled: false,
+      duoRoundSeconds: 180,
+      teamWarsTeams: 2,
+      teamWarsSize: 3,
+      teamWarsScoreLimit: 60,
       protectionSeconds: 1,
       lagCompensationMs: 0,
       populationTarget: 40,
@@ -36,6 +51,15 @@ describe('server configuration', () => {
       botDiagnostics: false,
       eventTools: false,
     })
+    expect(() => readArenaOptions({ TEAM_WARS_TEAM_COUNT: '5' })).toThrow('TEAM_WARS_TEAM_COUNT')
+    expect(() => readArenaOptions({ DUO_BATTLE_ENABLED: 'on' })).toThrow('DUO_BATTLE_ENABLED')
+    expect(
+      readArenaOptions({
+        NODE_ENV: 'production',
+        DUO_BATTLE_ENABLED: 'true',
+        COMPETITIVE_PREVIEW_MODES: 'team-wars',
+      }),
+    ).not.toHaveProperty('previewModes')
     expect(() => readArenaOptions({ SNAPSHOT_HZ: '31' })).toThrow('SNAPSHOT_HZ')
     expect(() => readArenaOptions({ ROOM_CAPACITY: '0' })).toThrow('ROOM_CAPACITY')
     expect(readArenaOptions({ LAG_COMPENSATION_MS: '0' }).lagCompensationMs).toBe(0)

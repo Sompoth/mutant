@@ -1,9 +1,15 @@
-import { arenaConfig as rules, sandboxConfig as practice } from '@mutant-io/game-config'
+import {
+  arenaConfig as rules,
+  sandboxConfig as practice,
+  gameModes,
+  modeFoodTarget,
+} from '@mutant-io/game-config'
 import { Arena } from './arena.js'
 
 export function createSandbox(seed: number = rules.defaultSeed) {
-  const arena = new Arena(seed)
-  const mid = rules.size / 2
+  const mode = gameModes.practice
+  const arena = new Arena(seed, modeFoodTarget(mode), mode.events, mode)
+  const mid = arena.size / 2
   const player = arena.addPlayer({ x: mid, y: mid })
   arena.addPlayer({ x: mid + practice.preyOffsetX, y: mid }, practice.preyMass)
   arena.addPlayer(
@@ -19,7 +25,7 @@ export function createSandbox(seed: number = rules.defaultSeed) {
   }
   for (let i = 2; i < rules.dummyCount; i++)
     arena.addPlayer(outsideStart(), i % 2 ? practice.preyMass : practice.threatMass)
-  for (let i = 1; i < rules.hazardCount; i++) arena.addHazard(outsideStart())
+  for (let i = 1; i < mode.hazards; i++) arena.addHazard(outsideStart())
   const startRadius = [...player.cells][0]!.radius
   for (let i = 0; i < practice.starterFood; i++) {
     const angle = arena.random() * 2 * Math.PI

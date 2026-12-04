@@ -27,3 +27,6 @@ export function isHealthResponse(value: unknown): value is HealthResponse {
     value.protocolVersion === PROTOCOL_VERSION
   )
 }
+
+export * from './match.js'
+export * from './ranked.js'

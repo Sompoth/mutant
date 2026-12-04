@@ -103,10 +103,16 @@ export function EventBanner({
     </aside>
   )
 }
-export function EventMapRegion({ event }: { event: WorldEventState }) {
+export function EventMapRegion({
+  event,
+  size = arenaConfig.size,
+}: {
+  event: WorldEventState
+  size?: number
+}) {
   const area = eventRegion(event)
   if (!area) return null
-  const scale = 100 / arenaConfig.size,
+  const scale = 100 / size,
     gold = area.kind === 'golden-rain',
     ink = '#' + objectiveColors[area.kind].toString(16).padStart(6, '0')
   return (

@@ -11,6 +11,7 @@ import {
   type Species,
 } from '@mutant-io/game-config'
 import {
+  survivalZone,
   canEvolve,
   purchaseFailure,
   abilityPackFailure,
@@ -37,8 +38,12 @@ import {
 } from '@mutant-io/simulation'
 import type {
   RoomStandings,
+  MatchState,
   BotObservation,
   ArenaSignal,
+  TeamView,
+  TeamCall,
+  TacticalMessage,
   PrivateRoomInfo,
   Signal,
 } from '@mutant-io/shared'
@@ -49,8 +54,12 @@ export type Action = 'split' | 'eject'
 
 export interface ConnectionStatus {
   progress?: import('@mutant-io/shared').SaveStatus
+  match?: MatchState
+  matchDeadline?: number
   privateRoom?: PrivateRoomInfo
   signals?: ArenaSignal[]
+  team?: TeamView
+  calls?: TeamCall[]
   roomId: string
   state: 'joining' | 'live' | 'reconnecting' | 'lost'
   ping: number | null
@@ -70,12 +79,16 @@ export abstract class GameSession {
   protected standings: RoomStandings | null = null
   readonly appearances = new Map<number, Appearance>()
   readonly guards = new Set<number>()
+  confirmMatch?(ready: boolean): void
   moderate?(action: 'kick' | 'ban', id: number): void
   sendSignal?(signal: Signal): void
+  teamCall?(message: TacticalMessage): void
+  muteTeammate?(owner: number, muted: boolean): void
   abstract respawn(): void
   abstract eventControl(command: EventControl): void
   setBotDiagnostics?(open: boolean): void
   constructor(public world: { arena: Arena; player: Player }) {
+    this.camera.x = this.camera.y = world.arena.size / 2
     this.snapshot = this.read()
   }
   clock = new FixedStepClock()
@@ -152,6 +165,11 @@ export abstract class GameSession {
       }))
     }
     return {
+      survivalZone:
+        this.network?.match?.phase === 'active' && this.network.match.survival
+          ? survivalZone(arena.size, arena.tick, this.network.match.survival.schedule)
+          : undefined,
+      arenaSize: arena.size,
       ...survey,
       bounty: this.standings?.bounty
         ? {
@@ -188,7 +206,7 @@ export abstract class GameSession {
       refillFailures: Object.fromEntries(
         speciesChoices.map((id) => [id, abilityPackFailure(player, id, center.mass)]),
       ),
-      evolutionAvailable: !player.species && canEvolve(player),
+      evolutionAvailable: arena.mode.evolution && !player.species && canEvolve(player),
       unlocked: speciesChoices.filter((id) => canEvolve(player, id)),
       worldEvent: arena.worldEvents.state,
       pulseSeconds: Math.max(
@@ -230,6 +248,7 @@ export abstract class GameSession {
       region: regionAt(
         center.mass ? center.x : this.camera.x,
         center.mass ? center.y : this.camera.y,
+        arena.size,
       ),
       fps: this.fps,
       renderFrames: this.renderFrames,
@@ -244,10 +263,10 @@ export abstract class GameSession {
             : '',
       splitCooldown: Math.max(0, player.splitAt - ownerTick) / simulationConfig.ticksPerSecond,
       ejectCooldown: Math.max(0, player.ejectAt - ownerTick) / simulationConfig.ticksPerSecond,
-      viewX: this.camera.x / rules.size,
-      viewY: this.camera.y / rules.size,
-      viewWidth: this.viewport.width / (this.camera.zoom * rules.size),
-      viewHeight: this.viewport.height / (this.camera.zoom * rules.size),
+      viewX: this.camera.x / arena.size,
+      viewY: this.camera.y / arena.size,
+      viewWidth: this.viewport.width / (this.camera.zoom * arena.size),
+      viewHeight: this.viewport.height / (this.camera.zoom * arena.size),
       alive: player.diedAt === null,
       mass: Math.round(center.mass),
       cells: player.cells.size,
@@ -381,6 +400,7 @@ export abstract class GameSession {
     }
   }
   evolve(species: Species) {
+    if (!this.world.arena.mode.evolution) return
     const { player, arena } = this.world
     const failure = purchaseFailure(player, species, groupCenter(player).mass)
     if (failure) return this.actionNotice(failure)
@@ -390,10 +410,12 @@ export abstract class GameSession {
     this.actionQueued()
   }
   cycleAbility() {
+    if (!this.world.arena.mode.abilities) return
     this.nextCycle = true
     this.actionQueued()
   }
   buyAbility(species: Species) {
+    if (!this.world.arena.mode.abilities) return
     const player = this.world.player
     const failure = abilityPackFailure(player, species, groupCenter(player).mass)
     if (failure) return this.actionNotice(failure)
@@ -403,6 +425,7 @@ export abstract class GameSession {
     }
   }
   buyTool(tool: CounterTool) {
+    if (!this.world.arena.mode.abilities) return
     const { player } = this.world
     if (!player.cells.size) return
     const failure = packMassFailure(groupCenter(player).mass, counterTools[tool].pack.cost)
@@ -413,6 +436,7 @@ export abstract class GameSession {
     }
   }
   useTool(tool: CounterTool) {
+    if (!this.world.arena.mode.abilities) return
     const failure = counterToolFailure(this.world.player, tool, this.ownerTick + 1)
     if (failure) return this.actionNotice(failure)
     if (!this.pendingTools.includes(tool)) {
@@ -421,6 +445,7 @@ export abstract class GameSession {
     }
   }
   activateAbility() {
+    if (!this.world.arena.mode.abilities) return
     const reason = abilityFailure(this.world.player, this.ownerTick + 1)
     if (reason) this.actionNotice(reason)
     else {
@@ -469,8 +494,8 @@ export abstract class GameSession {
   }
   private worldTarget(pointer: Point): Point {
     return {
-      x: Math.max(0, Math.min(rules.size, this.camera.x + pointer.x / this.camera.zoom)),
-      y: Math.max(0, Math.min(rules.size, this.camera.y + pointer.y / this.camera.zoom)),
+      x: Math.max(0, Math.min(this.world.arena.size, this.camera.x + pointer.x / this.camera.zoom)),
+      y: Math.max(0, Math.min(this.world.arena.size, this.camera.y + pointer.y / this.camera.zoom)),
     }
   }
   displayCells() {
@@ -632,7 +657,18 @@ export abstract class GameSession {
   }
   nameOf(id: number) {
     const row = this.standings?.rows.find((r) => r.id === id)
-    return row ? (row.bot ? 'AI · ' : '') + row.name : this.network ? 'Specimen' : 'DUMMY'
+    if (
+      row &&
+      this.world.arena.mode.teamSize > 1 &&
+      this.world.arena.teammates(this.world.player.id, id) &&
+      this.world.player.id !== id
+    )
+      return row.name + ' · Ally'
+    return row
+      ? (row.bot ? 'AI · ' : '') + row.name
+      : this.network
+        ? (this.network.match?.seats.find((s) => s.owner === id)?.name ?? 'Specimen')
+        : 'DUMMY'
   }
   authoritativeCell(cell: Cell): Cell | undefined {
     return this.world.arena.entities.get(cell.id) === cell ? cell : undefined

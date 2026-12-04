@@ -1,5 +1,5 @@
 import type { Appearance, Species, FieldReward } from '@mutant-io/game-config'
-import type { GuestProfile } from '@mutant-io/shared'
+import type { GuestProfile, MatchResult } from '@mutant-io/shared'
 
 export class AccountError extends Error {
   constructor(
@@ -37,7 +37,30 @@ export interface LifeReceipt {
   events: number
   species: Species[]
 }
+export interface DuelReceipt {
+  kind: 'duel' | 'duo'
+  teams?: readonly [readonly [string, string], readonly [string, string]]
+  id: string
+  accounts: readonly [string, string]
+  firstScore: 0 | 0.5 | 1
+  /** Absent only on receipts written by the pre-season host. */
+  season?: string
+  endedAtMs?: number
+  resultReason?: MatchResult['reason']
+  departure?: NonNullable<MatchResult['departure']>
+}
+export interface SurvivalReceipt {
+  kind: 'survival'
+  id: string
+  season: string
+  endedAtMs: number
+  resultReason: MatchResult['reason']
+  playedTicks: number
+  placements: readonly { account: string; place: number; forfeited: boolean }[]
+}
+export type CompetitiveReceipt = DuelReceipt | SurvivalReceipt
 export interface Admission {
+  duelRating?: number
   /** Server-only binding used to revoke one browser session while other devices keep playing. */
   expiresAt?: number
   sessionDigest?: string
@@ -56,4 +79,5 @@ export interface ProgressRepository {
   claim(account: string, day: string, mission: string): Promise<void>
   grantCrystals(account: string): Promise<void>
   record(life: LifeReceipt): Promise<void>
+  recordDuel(duel: CompetitiveReceipt): Promise<void>
 }

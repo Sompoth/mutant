@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import postgres, { type Sql } from 'postgres'
 import { cosmeticCatalog } from '@mutant-io/game-config'
 
+import { rankedSchema } from '../ranked/schema.js'
 import { socialMigrations } from '../social/schema.js'
 
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
@@ -69,7 +70,9 @@ create table mission_claims (
 );`
 export async function migrate(sql: Sql) {
   await sql.begin(async (tx) => {
-    await tx`select pg_advisory_xact_lock(64926081)`
+    // Keep the established public lock during rolling upgrades. Independent schemas migrate separately.
+    await tx`select pg_advisory_xact_lock(case when current_schema() = 'public' then 64926081::bigint
+      else hashtextextended('mutant-migration/' || current_schema(), 64926081) end)`
     await tx`create table if not exists schema_versions (version integer primary key, applied_at timestamptz not null default now())`
     const versions = await tx<{ version: number }[]>`select version from schema_versions`
     if (!versions.some((row) => row.version === 1)) {
@@ -106,6 +109,32 @@ export async function migrate(sql: Sql) {
       if (versions.some((entry) => entry.version === version)) continue
       await tx.unsafe(ddl)
       await tx`insert into schema_versions(version) values(${version})`
+    }
+    if (!versions.some((row) => row.version === 8)) {
+      await tx`alter table profiles add column duel_rating integer`
+      await tx`create table duel_results (
+        id uuid primary key, first_account uuid not null references profiles, second_account uuid not null references profiles,
+        first_score numeric not null check(first_score in (0, 0.5, 1)), first_rating integer not null, second_rating integer not null,
+        check(first_account <> second_account))`
+      await tx`insert into schema_versions(version) values (8)`
+    }
+    if (!versions.some((row) => row.version === 9)) {
+      await tx.unsafe(rankedSchema)
+      await tx`insert into schema_versions(version) values (9)`
+    }
+    if (!versions.some((row) => row.version === 10)) {
+      await tx`alter table ranked_queue add column partner uuid references profiles`
+      await tx`create table ranked_team_seats(match_id uuid not null references ranked_matches, account uuid not null references profiles,
+        side smallint not null check(side in (1,2)), hold_until timestamptz, primary key(match_id,account))`
+      await tx`create index ranked_team_opponents on ranked_team_seats(account,match_id)`
+      await tx`insert into schema_versions(version) values (10)`
+    }
+    if (!versions.some((v) => v.version === 11)) {
+      await tx`create table survival_seats(match_id uuid not null references ranked_matches, account uuid not null references profiles, place smallint check(place between 1 and 16), hold_until timestamptz, primary key(match_id,account))`
+      await tx`create index survival_opponents on survival_seats(account,match_id)`
+      await tx`create table survival_awards(match_id uuid not null, account uuid not null, day date not null, xp integer not null check(xp>0), reversed boolean not null default false, primary key(match_id,account),foreign key(match_id,account) references survival_seats)`
+      await tx`create unique index survival_daily_xp on survival_awards(account,day) where not reversed`
+      await tx`insert into schema_versions(version) values(11)`
     }
   })
 }

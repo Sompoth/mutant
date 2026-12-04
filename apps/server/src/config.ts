@@ -1,5 +1,11 @@
 import {
   botConfig,
+  duelConfig,
+  isCompetitiveMode,
+  teamRules,
+  survivalRules,
+  survivalSchedule,
+  gameModes,
   networkConfig,
   simulationConfig,
   type BotDifficulty,
@@ -28,7 +34,56 @@ export function readArenaOptions(
     networkConfig.maxLagCompensationMs,
     0,
   )
+  const duelEnabled = env.RANKED_DUEL_ENABLED
+  if (duelEnabled !== undefined && duelEnabled !== 'true' && duelEnabled !== 'false')
+    throw Error('RANKED_DUEL_ENABLED must be true or false.')
+  const unratedDuel = env.UNRATED_DUEL_ENABLED
+  if (unratedDuel !== undefined && unratedDuel !== 'true' && unratedDuel !== 'false')
+    throw Error('UNRATED_DUEL_ENABLED must be true or false.')
+  const duoEnabled = env.DUO_BATTLE_ENABLED
+  if (duoEnabled !== undefined && duoEnabled !== 'true' && duoEnabled !== 'false')
+    throw Error('DUO_BATTLE_ENABLED must be true or false.')
+  const survivalEnabled = env.RANKED_SURVIVAL_ENABLED
+  if (survivalEnabled !== undefined && survivalEnabled !== 'true' && survivalEnabled !== 'false')
+    throw Error('RANKED_SURVIVAL_ENABLED must be true or false.')
+  const previews = (env.COMPETITIVE_PREVIEW_MODES ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!previews.every(isCompetitiveMode))
+    throw new Error('Unknown mode in COMPETITIVE_PREVIEW_MODES.')
   return {
+    ...(previews.length && env.NODE_ENV !== 'production'
+      ? { previewModes: [...new Set(previews)] }
+      : {}),
+    survivalEnabled: survivalEnabled === 'true',
+    survivalPlayers: setting(
+      'SURVIVAL_PLAYERS',
+      survivalRules.defaultPlayers,
+      survivalRules.maximumPlayers,
+      survivalRules.minimumPlayers,
+    ),
+    survivalPhases:
+      env.SURVIVAL_PHASE_SECONDS === undefined
+        ? survivalRules.phaseSeconds
+        : survivalSchedule(env.SURVIVAL_PHASE_SECONDS.split(',').map(Number)),
+    duoBattleEnabled: duoEnabled === 'true',
+    duoRoundSeconds: setting(
+      'DUO_ROUND_SECONDS',
+      gameModes['duo-battle'].durationSeconds!,
+      gameModes['duo-battle'].durationSeconds!,
+    ),
+    teamWarsScoreLimit: setting('TEAM_WARS_SCORE_LIMIT', teamRules.scoreLimit, 1000),
+    teamWarsTeams: setting('TEAM_WARS_TEAM_COUNT', teamRules.warsTeamCount, teamRules.maxTeams, 2),
+    teamWarsSize: setting('TEAM_WARS_TEAM_SIZE', teamRules.warsTeamSize, teamRules.maxTeamSize, 2),
+    rankedDuelEnabled: duelEnabled === 'true',
+    unratedDuelEnabled: unratedDuel === 'true',
+    duelRoundSeconds: setting(
+      'DUEL_ROUND_SECONDS',
+      duelConfig.roundSeconds,
+      duelConfig.roundSeconds,
+    ),
+    duelReconnectSeconds: setting('DUEL_RECONNECT_SECONDS', duelConfig.reconnectSeconds, 60),
     capacity: setting('ROOM_CAPACITY', networkConfig.capacity, 100),
     ...(env.MAX_ACTIVE_ROOMS !== undefined
       ? { maxRooms: setting('MAX_ACTIVE_ROOMS', 2, 128) }

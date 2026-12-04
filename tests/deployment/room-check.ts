@@ -80,7 +80,17 @@ try {
   const joined = Date.now() + 12000
   while (peers.some((p) => !p.frame || p.standings.connected !== guests) && Date.now() < joined)
     await delay(50)
-  assert.ok(peers.every((p) => p.frame && p.standings.connected === guests))
+  assert.ok(
+    peers.every((p) => p.frame && p.standings.connected === guests),
+    'Full room baseline missing: ' +
+      JSON.stringify(
+        peers.map((p) => ({
+          open: p.room.connection.isOpen,
+          frames: p.frames,
+          connected: p.standings.connected,
+        })),
+      ),
+  )
   const closeReasons = new Map<string, number>()
   for (const peer of peers)
     peer.room.onLeave((code, reason) => {

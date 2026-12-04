@@ -1,5 +1,10 @@
+import { survivalZone, survivalDrain, survivalFoodRing, SurvivalSupplies } from './survival.js'
 import {
   arenaConfig as rules,
+  duelConfig,
+  gameModes,
+  modeFoodTarget,
+  type GameModeRules,
   simulationConfig,
   networkConfig,
   worldEventRules,
@@ -21,7 +26,7 @@ import {
   rankingMass,
   idleInput,
   neutralEvolution,
-  largestFittingMass,
+  fittingMass,
   radiusForMass,
   setMass,
   type Cell,
@@ -61,6 +66,8 @@ import { SpatialHash } from './spatial-hash.js'
 import { launchPellet, pelletImpact, pushHazard, stepHazard, stepPellet } from './ejection.js'
 import type { ArenaEvent, ArenaEventKind } from './events.js'
 
+import { duelFood, duelPickup, duelSpawn, seedDuelField } from './duel-field.js'
+
 interface DeferredContact {
   cell: Cell
   target: Cell
@@ -84,13 +91,15 @@ export interface RivalDecision {
 }
 /** One host owns this world. Only step advances time; rendering reads it between steps. */
 export class Arena {
+  private readonly survivalSupplies: SurvivalSupplies | undefined
   private readonly combat = new CombatRecords()
   readonly worldEvents: WorldEvents
   tick = 0
   foodCount = 0
   readonly entities = new Map<number, Entity>()
   readonly players = new Map<number, Player>()
-  readonly index = new SpatialHash<Entity>()
+  readonly index: SpatialHash<Entity>
+  readonly foodTarget: number
   readonly pellets = new Set<Pellet>()
   readonly hazards = new Set<Hazard>()
   private readonly pelletTurns: Point[] = []
@@ -98,6 +107,7 @@ export class Arena {
   private deathPoints = new Map<number, Point>()
   /** Receipts for the most recent step. Hosts read them before advancing again. */
   readonly events: ArenaEvent[] = []
+  readonly survivalDeaths = new Set<number>()
   readonly actionFailures = new Map<number, string>()
   readonly massFlow = {
     abilitySpent: 0,
@@ -121,7 +131,7 @@ export class Arena {
   }
   /** Optional host-local collision trace. Never sent to a player or stored by the simulation. */
   onRivalDecision?: (decision: RivalDecision) => void
-  private readonly rivalMotion = new RivalMotion()
+  private readonly rivalMotion: RivalMotion
   private readonly rewindHistory = new AbsorptionHistory()
   private readonly cellTurns: Point[] = []
   lagCompensatedAbsorptions = 0
@@ -131,27 +141,41 @@ export class Arena {
 
   constructor(
     readonly seed: number,
-    readonly foodTarget: number = rules.foodTarget,
-    eventFrequency: 'standard' | 'frequent' | 'off' = 'standard',
+    foodTarget?: number,
+    eventFrequency?: 'standard' | 'frequent' | 'off',
+    readonly mode: GameModeRules = gameModes.endless,
   ) {
     if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
       throw new RangeError('Seed must be an unsigned 32-bit integer')
-    if (!Number.isSafeInteger(foodTarget) || foodTarget < 0)
+    this.foodTarget = foodTarget ?? modeFoodTarget(mode)
+    if (!Number.isSafeInteger(this.foodTarget) || this.foodTarget < 0)
       throw new RangeError('Invalid food population')
+    this.index = new SpatialHash<Entity>(this.size)
+    this.rivalMotion = new RivalMotion(this.size)
+    this.maxCellMass = fittingMass(this.size)
     this.randomState = seed
-    this.worldEvents = new WorldEvents(seed, eventFrequency)
+    this.survivalSupplies = mode.survival ? new SurvivalSupplies() : undefined
+    this.worldEvents = new WorldEvents(seed, eventFrequency ?? mode.events, this.size)
+  }
+  readonly maxCellMass: number
+  get size() {
+    return this.mode.arenaSize
+  }
+  readonly teams = new Map<number, number>()
+  teammates(a: number, b: number) {
+    return this.teams.size > 0 && this.teams.has(a) && this.teams.get(a) === this.teams.get(b)
   }
   random() {
     this.randomState = (Math.imul(1664525, this.randomState) + 1013904223) >>> 0
     return this.randomState / 4294967296
   }
   randomPoint(): Point {
-    return { x: this.random() * rules.size, y: this.random() * rules.size }
+    return { x: this.random() * this.size, y: this.random() * this.size }
   }
   private add<T extends Entity>(body: T): T {
     if (!Number.isFinite(body.x) || !Number.isFinite(body.y))
       throw new RangeError('Invalid spawn position')
-    confine(body)
+    confine(body, this.size)
     this.entities.set(body.id, body)
     this.index.update(body)
     return body
@@ -173,6 +197,7 @@ export class Arena {
     return food
   }
   addPickup(point: Point, pickup: ArenaPickup) {
+    if (!this.mode.abilities) return this.addFood(point)
     const food = this.add<Food>({
       id: this.nextId++,
       kind: 'food',
@@ -187,7 +212,13 @@ export class Arena {
     return food
   }
   private replenishPickups() {
+    if (!this.mode.abilities || this.mode.survival) return
     for (const group of ['abilities', 'counters'] as const) {
+      if (this.mode.symmetricField) {
+        const pairs = group === 'counters' ? duelConfig.counterPairs : duelConfig.abilityPairs
+        if (pairs * 2 - this.pickupCounts[group] >= 2) duelPickup(this, group === 'counters')
+        continue
+      }
       const target = Math.floor((this.foodTarget * arenaPickupConfig[group]) / rules.foodTarget)
       if (this.pickupCounts[group] >= target) continue
       const pool = group === 'counters' ? counterToolIds : speciesChoices
@@ -215,7 +246,7 @@ export class Arena {
       const x = cell.x + dx,
         y = cell.y + dy,
         r = cell.radius
-      if (x < r || y < r || x > rules.size - r || y > rules.size - r) return false
+      if (x < r || y < r || x > this.size - r || y > this.size - r) return false
       if (
         this.index
           .query(
@@ -286,10 +317,10 @@ export class Arena {
     owner.cells.add(cell)
     return cell
   }
-  addPlayer(position: Point, mass: number = rules.startMass): Player {
-    if (radiusForMass(mass) > rules.size / 2) throw new RangeError('Spawn mass exceeds arena size')
+  addPlayer(position: Point, mass: number = this.mode.startingMass): Player {
+    if (radiusForMass(mass) > this.size / 2) throw new RangeError('Spawn mass exceeds arena size')
     const player: Player = {
-      ...neutralEvolution(counterToolStartingUses),
+      ...neutralEvolution(this.mode.abilities ? counterToolStartingUses : 0),
       id: this.nextId++,
       cells: new Set(),
       aim: { x: 1, y: 0 },
@@ -316,9 +347,9 @@ export class Arena {
     const reach = radius + rules.spawnClearance
     if (
       point.x < radius ||
-      point.x > rules.size - radius ||
+      point.x > this.size - radius ||
       point.y < radius ||
-      point.y > rules.size - radius
+      point.y > this.size - radius
     )
       return false
     return this.index
@@ -329,11 +360,11 @@ export class Arena {
           Math.hypot(body.x - point.x, body.y - point.y) > reach + body.radius,
       )
   }
-  findSpawn(preferred?: Point, range = 0, awayFrom?: Point) {
-    const radius = radiusForMass(rules.startMass)
+  findSpawn(preferred?: Point, range = 0, awayFrom?: Point, stayNear = false) {
+    const radius = radiusForMass(this.mode.startingMass)
     for (let i = 0; i < rules.spawnAttempts; i++) {
       let point: Point
-      if (preferred && i < rules.spawnAttempts / 2) {
+      if (preferred && (stayNear || i < rules.spawnAttempts / 2)) {
         const angle = this.random() * Math.PI * 2,
           distance = i === 0 ? 0 : range * (0.45 + 0.55 * this.random())
         point = {
@@ -360,38 +391,78 @@ export class Arena {
     }
     this.worldEvents.forgetOwner(id)
     this.combat.forget(id)
+    this.teams.delete(id)
     this.players.delete(id)
     this.deathPoints.delete(id)
   }
-  respawn(id: number): boolean {
+  dispose() {
+    this.worldEvents.cancel(this)
+    this.survivalSupplies?.clear(this)
+    for (const id of this.players.keys()) this.removePlayer(id)
+    for (const body of this.entities.values()) {
+      this.massFlow.departed += body.mass
+      this.remove(body)
+    }
+    this.events.length = 0
+    this.actionFailures.clear()
+    this.rivalMotion.clear()
+    this.rewindHistory.clear()
+    this.relocated.length = this.pelletTurns.length = this.cellTurns.length = 0
+  }
+  respawn(id: number, base?: Point): boolean {
+    if (this.mode.respawn === 'eliminated') return false
     const player = this.players.get(id)
     if (!player || player.diedAt === null) return false
-    const point = this.findSpawn(undefined, 0, this.deathPoints.get(id))
+    const point = this.findSpawn(
+      base,
+      networkConfig.nearSpawnRange,
+      base ? undefined : this.deathPoints.get(id),
+      !!base,
+    )
     if (point) {
       this.deathPoints.delete(id)
       this.worldEvents.respawn(id)
-      this.newCell(player, point, rules.startMass)
-      Object.assign(player, {
-        ...neutralEvolution(counterToolStartingUses),
-        bornAt: this.tick,
-        diedAt: null,
-        protectedUntil: 0,
-        peakMass: rules.startMass,
-        foodEaten: 0,
-        cellsEaten: 0,
-        opponentsDefeated: 0,
-        combat: null,
-        partialLosses: 0,
-        bestRank: null,
-        lastSpecies: null,
-        splitAt: this.tick,
-        ejectAt: this.tick,
-        aim: { x: 1, y: 0 },
-      })
-      this.massFlow.spawned += rules.startMass
+      this.startLife(player, point)
       return true
     }
     return false
+  }
+  private startLife(player: Player, point: Point) {
+    this.newCell(player, point, this.mode.startingMass)
+    Object.assign(player, {
+      ...neutralEvolution(this.mode.abilities ? counterToolStartingUses : 0),
+      bornAt: this.tick,
+      diedAt: null,
+      protectedUntil: 0,
+      peakMass: this.mode.startingMass,
+      foodEaten: 0,
+      cellsEaten: 0,
+      opponentsDefeated: 0,
+      combat: null,
+      partialLosses: 0,
+      bestRank: null,
+      lastSpecies: null,
+      splitAt: this.tick,
+      ejectAt: this.tick,
+      aim: { x: 1, y: 0 },
+    })
+    this.massFlow.spawned += this.mode.startingMass
+  }
+  startDuelRound(owners: readonly [number, number], round: number, shieldSeconds: number) {
+    const first = this.players.get(owners[0]),
+      second = this.players.get(owners[1])
+    if (!this.mode.duel || !first || !second || first === second)
+      throw Error('Duel requires two admitted owners')
+    this.dispose()
+    seedDuelField(this)
+    for (const [index, player] of [first, second].entries()) {
+      const right = (index + round) % 2 === 0
+      this.players.set(player.id, player)
+      this.startLife(player, duelSpawn(this.size, right))
+      player.aim = { x: right ? -1 : 1, y: 0 }
+      player.abilityAim = { ...player.aim }
+      player.protectedUntil = this.tick + ticksFor(shieldSeconds)
+    }
   }
   /** Explicit sandbox adjustment. Normal transfers never pass through this method. */
   setPlayerMass(id: number, total: number) {
@@ -400,12 +471,12 @@ export class Arena {
       !player?.cells.size ||
       !Number.isFinite(total) ||
       total < 1 ||
-      radiusForMass(total) > rules.size / 2
+      radiusForMass(total) > this.size / 2
     )
       return false
     const previous = groupCenter(player).mass
     for (const cell of player.cells) {
-      setMass(cell, (cell.mass / previous) * total)
+      setMass(cell, (cell.mass / previous) * total, this.size)
       this.index.update(cell)
     }
     this.massFlow.adjusted += total - previous
@@ -472,7 +543,7 @@ export class Arena {
   private spendPackMass(player: Player, totalMass: number, cost: number) {
     const fraction = 1 - cost / totalMass
     for (const cell of player.cells) {
-      setMass(cell, cell.mass * fraction)
+      setMass(cell, cell.mass * fraction, this.size)
       this.index.update(cell)
     }
   }
@@ -505,7 +576,9 @@ export class Arena {
     const aggressive = input.split || input.eject
     if (aggressive && activeAbility(player, this.tick)?.cancelsOnAggression)
       this.cancelAbility(player, 'aggression')
-    const equip = input.evolve ?? (input.cycle ? nextPurchased(player) : undefined)
+    const equip = this.mode.evolution
+      ? (input.evolve ?? (input.cycle ? nextPurchased(player) : undefined))
+      : undefined
     if (input.cycle && !equip)
       this.actionFailures.set(player.id, 'Buy a pack with available charges.')
     if (equip !== undefined) {
@@ -523,7 +596,7 @@ export class Arena {
         this.record('evolve', first)
       }
     }
-    if (!input.ability) return
+    if (!this.mode.abilities || !input.ability) return
     const failure = abilityFailure(player, this.tick)
     if (failure) {
       this.actionFailures.set(player.id, failure)
@@ -567,7 +640,7 @@ export class Arena {
     this.breakCellHistory(cell.id)
     const mass = cell.mass / count
     cell.mergeAt = mergeReadyAt(cell.mass, player, this.tick)
-    setMass(cell, mass)
+    setMass(cell, mass, this.size)
     this.index.update(cell)
     for (let i = 0; i < count - 1; i++) {
       const child = this.launchPiece(
@@ -594,10 +667,19 @@ export class Arena {
     if (this.tick < player.ejectAt) return
     for (const cell of player.cells) {
       if (cell.mass < rules.ejectMass + rules.ejectMinRemaining) continue
-      setMass(cell, cell.mass - rules.ejectMass)
+      setMass(cell, cell.mass - rules.ejectMass, this.size)
       this.index.update(cell)
       const pellet = this.add(
-        launchPellet(this.nextId++, player.id, this.tick, cell, cell.radius, player.aim, input),
+        launchPellet(
+          this.nextId++,
+          player.id,
+          this.tick,
+          cell,
+          cell.radius,
+          player.aim,
+          input,
+          this.size,
+        ),
       )
       this.pellets.add(pellet)
       this.record('eject', cell, pellet)
@@ -607,14 +689,14 @@ export class Arena {
   private moveHazards() {
     for (const h of this.hazards) {
       const moving = h.vx || h.vy
-      stepHazard(h)
+      stepHazard(h, this.size)
       if (moving) this.index.update(h)
     }
   }
   private replaceHazards() {
     for (const old of this.relocated) {
       const r = rules.hazardRadius,
-        span = rules.size - 2 * r
+        span = this.size - 2 * r
       // The opposite half of the arena is a bounded fallback even in a packed world.
       let destination = {
         x: r + ((old.x - r + span / 2) % span),
@@ -660,7 +742,7 @@ export class Arena {
         const mass = a.mass + b.mass,
           fraction = b.mass / mass
         if (ready) {
-          if (distance > radii * rules.mergeOverlap || mass > largestFittingMass) continue
+          if (distance > radii * rules.mergeOverlap || mass > this.maxCellMass) continue
           this.breakCellHistory(a.id)
           a.x += dx * fraction
           a.y += dy * fraction
@@ -669,10 +751,10 @@ export class Arena {
           a.impulseX += (b.impulseX - a.impulseX) * fraction
           a.impulseY += (b.impulseY - a.impulseY) * fraction
           this.remove(b)
-          setMass(a, mass)
+          setMass(a, mass, this.size)
           this.record('merge', a, b)
         } else {
-          separateSiblings(a, b, dx, dy, distance)
+          separateSiblings(a, b, dx, dy, distance, this.size)
           this.index.update(b)
         }
         this.index.update(a)
@@ -686,6 +768,7 @@ export class Arena {
           if (
             target.kind !== 'cell' ||
             target.owner === owner ||
+            this.teammates(owner, target.owner) ||
             hit.has(target.owner) ||
             target.mass < rules.minSplitMass ||
             Math.hypot(cell.x - target.x, cell.y - target.y) > r + target.radius
@@ -746,23 +829,27 @@ export class Arena {
     for (const target of candidates) {
       if (phased && target.kind !== 'cell') continue
       if (target.kind === 'hazard') {
-        const pieces = hazardPieces(player, cell, target, this.tick)
+        const pieces = hazardPieces(player, cell, target, this.tick, this.maxCellMass)
         if (!pieces) continue
         this.remove(target)
         this.relocated.push({ x: target.x, y: target.y })
         const angle = hazardAngle(cell, target)
-        setMass(cell, cell.mass + target.mass)
+        setMass(cell, cell.mass + target.mass, this.size)
         if (pieces > 1) this.divide(player, cell, pieces, angle)
         this.index.update(cell)
         this.record(pieces > 1 ? 'fracture' : 'feed', cell, target)
         continue
       }
-      if (target.kind === 'cell' && target.owner === cell.owner) continue
+      if (
+        target.kind === 'cell' &&
+        (target.owner === cell.owner || this.teammates(cell.owner, target.owner))
+      )
+        continue
       const verdict = absorptionVerdict(this, cell, target)
       if (target.kind === 'cell') {
         const sweep =
           verdict.reason === 'distance'
-            ? this.rivalMotion.contact(cell, target, verdict.requiredRatio)
+            ? this.rivalMotion.contact(cell, target, verdict.requiredRatio, this.maxCellMass)
             : undefined
         const swept = !!sweep && !sweep.reason
         const rewind =
@@ -810,13 +897,13 @@ export class Arena {
   private absorb(player: Player, cell: Cell, target: Exclude<Entity, { kind: 'hazard' }>) {
     if (target.kind === 'food') this.worldEvents.collect(player.id, target)
     this.remove(target)
-    setMass(cell, cell.mass + target.mass)
+    setMass(cell, cell.mass + target.mass, this.size)
     const pickup = target.kind === 'food' ? target.pickup : undefined
-    if (target.kind === 'food' && pickup && isSpecies(pickup))
+    if (target.kind === 'food' && this.mode.abilities && pickup && isSpecies(pickup))
       this.startAbility(player, pickup, cell, target)
     else {
       this.record(target.kind === 'cell' ? 'consume' : 'feed', cell, target)
-      if (pickup && isCounterTool(pickup)) {
+      if (this.mode.abilities && pickup && isCounterTool(pickup)) {
         player.toolCharges[pickup]++
         this.events[this.events.length - 1]!.pickup = pickup
       }
@@ -890,6 +977,7 @@ export class Arena {
     }
   }
   step(inputs?: ReadonlyMap<number, PlayerInput>) {
+    this.survivalDeaths.clear()
     this.actionFailures.clear()
     this.events.length = 0
     this.rivalMotion.clear()
@@ -903,10 +991,16 @@ export class Arena {
       const center = groupCenter(player)
       updateAim(player, input.steering, center)
       this.evolutionInput(player, input, center.mass)
-      if (input.buyAbility && isSpecies(input.buyAbility))
+      if (
+        this.mode.abilities &&
+        this.mode.evolution &&
+        input.buyAbility &&
+        isSpecies(input.buyAbility)
+      )
         this.buyAbility(player, input.buyAbility, groupCenter(player).mass)
-      if (input.buyTool && isCounterTool(input.buyTool)) this.buyTool(player, input.buyTool)
-      if (input.tool && isCounterTool(input.tool))
+      if (this.mode.abilities && input.buyTool && isCounterTool(input.buyTool))
+        this.buyTool(player, input.buyTool)
+      if (this.mode.abilities && input.tool && isCounterTool(input.tool))
         casts.push({
           player,
           tool: input.tool,
@@ -924,7 +1018,7 @@ export class Arena {
         cell.previousY = cell.y
         this.cellTurns.length = 0
         const startMass = cell.mass
-        moveCell(cell, input.steering, center, player, this.tick, this.cellTurns)
+        moveCell(cell, input.steering, center, player, this.tick, this.cellTurns, this.size)
         const endX = cell.x,
           endY = cell.y
         this.worldEvents.pullCell(this, cell, player)
@@ -934,7 +1028,7 @@ export class Arena {
             rules.decayPerSecond *
             dt *
             (activeForm(player, this.tick)?.excessDecay ?? 1)
-          setMass(cell, cell.mass - loss)
+          setMass(cell, cell.mass - loss, this.size)
           this.massFlow.decayed += loss
         }
         if (player.protectedUntil <= this.tick && !activeAbility(player, this.tick)?.blocksDueling)
@@ -956,6 +1050,29 @@ export class Arena {
       if (this.entities.has(cell.id)) this.interact(cell, inputs?.get(cell.owner)?.view, deferred)
     this.resolveHistoricalContacts(deferred)
     this.worldEvents.resolveObjectives(this)
+    const zone = this.mode.survival && survivalZone(this.size, this.tick, this.mode.survival)
+    if (zone) {
+      this.survivalSupplies!.step(this, zone)
+      for (const player of this.players.values())
+        for (const cell of player.cells) {
+          const loss = survivalDrain(cell, zone)
+          if (!loss) continue
+          // The final fraction of mass leaves the world together with the exhausted cell.
+          if (cell.mass - loss < 1) {
+            this.massFlow.decayed += cell.mass
+            this.remove(cell)
+            if (player.cells.size) player.partialLosses++
+            else {
+              this.survivalDeaths.add(player.id)
+              this.record('death', cell)
+            }
+          } else {
+            this.massFlow.decayed += loss
+            setMass(cell, cell.mass - loss, this.size)
+            this.index.update(cell)
+          }
+        }
+    }
     const ranked: { player: Player; mass: number }[] = []
     for (const player of this.players.values()) {
       if (!player.cells.size) continue
@@ -976,7 +1093,7 @@ export class Arena {
             Math.max(0, mass - rules.apexMassThreshold) * rules.apexSurplusDecayPerSecond,
         )
         for (const cell of player.cells) {
-          setMass(cell, cell.mass * (1 - loss / mass))
+          setMass(cell, cell.mass * (1 - loss / mass), this.size)
           this.index.update(cell)
         }
         this.massFlow.decayed += loss
@@ -988,10 +1105,14 @@ export class Arena {
     ranked.forEach(({ player }, i) => {
       player.bestRank = Math.min(player.bestRank ?? Infinity, i + 1)
     })
-    this.replaceHazards()
+    if (!zone) this.replaceHazards()
     const replenish = Math.min(rules.foodPerTick, this.foodTarget - this.foodCount)
-    for (let i = 0; i < replenish; i++) this.addFood()
+    if (zone) {
+      if (this.foodTarget - this.foodCount >= this.mode.maxPlayers && zone.phase < 5)
+        survivalFoodRing(this, zone.radius / this.size)
+    } else if (this.mode.symmetricField) duelFood(this, replenish)
+    else for (let i = 0; i < replenish; i++) this.addFood()
     this.replenishPickups()
-    this.rewindHistory.record(this.tick, this.rewindWindow, this.players)
+    this.rewindHistory.record(this.tick, this.rewindWindow, this.players, this.maxCellMass)
   }
 }

@@ -1,10 +1,12 @@
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { LifeReceipt, ProgressRepository } from './contracts.js'
+import type { CompetitiveReceipt, LifeReceipt, ProgressRepository } from './contracts.js'
 
-/** One durable file per completed life, removed only after a committed idempotent write. */
+type Receipt = LifeReceipt | CompetitiveReceipt
+const forDuel = (r: Receipt): r is CompetitiveReceipt =>
+  'kind' in r && (r.kind === 'duel' || r.kind === 'duo' || r.kind === 'survival')
 export class ReceiptOutbox {
-  private pending = new Map<string, { life: LifeReceipt; saved?: () => void; persisted: boolean }>()
+  private pending = new Map<string, { receipt: Receipt; saved?: () => void; persisted: boolean }>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private running: Promise<void> | undefined
   private stopped = false
@@ -18,10 +20,12 @@ export class ReceiptOutbox {
     this.schedule(0)
   }
   count(account: string) {
-    return [...this.pending.values()].filter((p) => p.life.account === account).length
+    return [...this.pending.values()].filter(
+      (p) => !forDuel(p.receipt) && p.receipt.account === account,
+    ).length
   }
-  enqueue(life: LifeReceipt, saved?: () => void) {
-    this.pending.set(life.id, { life, ...(saved ? { saved } : {}), persisted: false })
+  enqueue(receipt: Receipt, saved?: () => void) {
+    this.pending.set(receipt.id, { receipt, ...(saved ? { saved } : {}), persisted: false })
     this.schedule(0)
   }
   private schedule(delay: number) {
@@ -40,7 +44,9 @@ export class ReceiptOutbox {
         failed = true
         if (this.onRetry) this.onRetry()
         else
-          console.warn('Progression storage unavailable. Completed lives remain queued for retry.')
+          console.warn(
+            'Progression storage unavailable. Completed results remain queued for retry.',
+          )
       })
       .finally(() => {
         this.running = undefined
@@ -52,23 +58,25 @@ export class ReceiptOutbox {
     if (!this.recovered) {
       for (const name of await readdir(this.directory)) {
         if (!/^[a-f0-9-]{36}\.json$/.test(name)) continue
-        const data = JSON.parse(await readFile(join(this.directory, name), 'utf8')) as LifeReceipt
-        data.endedAt = new Date(data.endedAt)
-        if (!this.pending.has(data.id)) this.pending.set(data.id, { life: data, persisted: true })
+        const data = JSON.parse(await readFile(join(this.directory, name), 'utf8')) as Receipt
+        if (!forDuel(data)) data.endedAt = new Date(data.endedAt)
+        if (!this.pending.has(data.id))
+          this.pending.set(data.id, { receipt: data, persisted: true })
       }
       this.recovered = true
     }
     // Persist the entire batch before touching a potentially unavailable database.
     for (const item of this.pending.values()) {
       if (item.persisted) continue
-      const path = join(this.directory, item.life.id + '.json')
-      await writeFile(path + '.tmp', JSON.stringify(item.life), { mode: 0o600, flush: true })
+      const path = join(this.directory, item.receipt.id + '.json')
+      await writeFile(path + '.tmp', JSON.stringify(item.receipt), { mode: 0o600, flush: true })
       await rename(path + '.tmp', path)
       item.persisted = true
     }
     for (const [id, item] of this.pending) {
       if (!item.persisted) continue
-      await this.repo.record(item.life)
+      if (forDuel(item.receipt)) await this.repo.recordDuel(item.receipt)
+      else await this.repo.record(item.receipt)
       await unlink(join(this.directory, id + '.json'))
       this.pending.delete(id)
       item.saved?.()

@@ -1,6 +1,8 @@
-import type { DirectoryView, Launch } from '@mutant-io/shared'
+import type { DirectoryView, Launch, RankedEntry } from '@mutant-io/shared'
 import { trackPlaytest } from './playtest'
 export type ArenaEntry =
+  | RankedEntry
+  | Extract<Launch, { kind: 'competitive' }>
   | { kind: 'quick' }
   | { kind: 'public'; id: string }
   | { kind: 'create'; ticket: string }

@@ -29,7 +29,11 @@ export class CollisionOverlay {
     this.node.visible = session.showCollisions
     if (!session.showCollisions) return
     const { arena, player } = session.world
-    const world = { tick: arena.tick, players: { get: (id: number) => session.duelOwner(id) } }
+    const world = {
+      tick: arena.tick,
+      maxCellMass: arena.maxCellMass,
+      players: { get: (id: number) => session.duelOwner(id) },
+    }
     const px = 1 / zoom
     const rows: { d: number; own: Cell; host: Cell; rival: Cell; indexed: boolean }[] = []
     let provisional = 0
@@ -56,7 +60,8 @@ export class CollisionOverlay {
         host.x + range,
         host.y + range,
       )) {
-        if (e.kind !== 'cell' || e.owner === player.id) continue
+        if (e.kind !== 'cell' || e.owner === player.id || arena.teammates(player.id, e.owner))
+          continue
         rows.push({
           d: Math.hypot(e.x - host.x, e.y - host.y),
           own,

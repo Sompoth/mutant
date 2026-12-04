@@ -5,9 +5,9 @@ export function usesLabel(charges: number) {
   return charges + (charges === 1 ? ' use' : ' uses')
 }
 
-export function regionAt(x: number, y: number) {
-  if (y < arenaConfig.size / 3) return 'Glass Shoals'
-  if (x > (arenaConfig.size * 2) / 3) return 'Violet Shelf'
+export function regionAt(x: number, y: number, size: number = arenaConfig.size) {
+  if (y < size / 3) return 'Glass Shoals'
+  if (x > (size * 2) / 3) return 'Violet Shelf'
   return 'Primordial Basin'
 }
 
@@ -30,8 +30,8 @@ export function surveyArena(arena: Arena, local: Player) {
         local: p.id === local.id,
         name: p.id === local.id ? 'You' : 'Dummy ' + p.id.toString().padStart(2, '0'),
         mass: rankingMass(center.mass),
-        x: center.x / arenaConfig.size,
-        y: center.y / arenaConfig.size,
+        x: center.x / arena.size,
+        y: center.y / arena.size,
       }
     })
   entries.sort((a, b) => b.mass - a.mass || a.id - b.id)

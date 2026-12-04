@@ -1,4 +1,4 @@
-import { networkConfig } from '@mutant-io/game-config'
+import { networkConfig, type CompetitiveMode } from '@mutant-io/game-config'
 
 import { restrictedName } from './names.js'
 export const PRIVATE_ARENA = 'private_arena'
@@ -39,6 +39,12 @@ export interface LobbyRoom {
   full: boolean
 }
 export interface DirectoryView {
+  rankedQueue?: true
+  survivalQueue?: true
+  survivalPlayers?: number
+  duoQueue?: true
+  teamWarsPlayers?: number
+  competitiveModes?: readonly CompetitiveMode[]
   rooms: LobbyRoom[]
   humans: number
   bots: number
@@ -51,6 +57,7 @@ export interface PrivateRoomInfo {
 }
 export type Launch =
   | { kind: 'quick' }
+  | { kind: 'competitive'; mode: CompetitiveMode }
   | { kind: 'public'; id: string }
   | { kind: 'create'; settings: PrivateSettings }
   | { kind: 'invite'; code: string; password: string }

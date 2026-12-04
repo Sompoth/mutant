@@ -3,12 +3,26 @@ import type { ProgressionService } from './progression/service.js'
 import type { Admission } from './progression/contracts.js'
 import type { Appearance } from '@mutant-io/game-config'
 import type { SaveStatus } from '@mutant-io/shared'
-import { randomInt } from 'node:crypto'
+import type { RankedQueue, RankedAllocation } from './ranked/queue.js'
+import { MatchLifecycle } from './match-lifecycle.js'
+import { randomInt, randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { Room, ServerError, type Client } from '@colyseus/core'
 import type { Operations } from './operations.js'
 import {
-  arenaConfig,
+  gameModes,
+  survivalMode,
+  survivalRules,
+  type SurvivalSchedule,
+  teamRules,
+  teamWarsRules,
+  duelConfig,
+  matchTiming,
+  modeFoodTarget,
+  type GameModeRules,
+  type GameMode,
+  isCompetitiveMode,
+  type CompetitiveMode,
   botConfig,
   cosmeticSlots,
   networkConfig as net,
@@ -18,6 +32,14 @@ import {
 } from '@mutant-io/game-config'
 import {
   Arena,
+  duelSpawn,
+  teamSpawn,
+  TeamTerritory,
+  survivalSpawn,
+  survivalSeatSector,
+  seedSurvivalField,
+  nextTeamWave,
+  seedDuelField,
   FixedStepClock,
   controlWorldEvent,
   groupCenter,
@@ -32,6 +54,14 @@ import {
 } from '@mutant-io/simulation'
 import {
   ARENA_PROTOCOL,
+  MATCH_PROTOCOL,
+  isMatchReady,
+  isTacticalMessage,
+  type TeamView,
+  type TeamUpdate,
+  type TeamCall,
+  type MatchState,
+  type MatchResult,
   guestName,
   isInputFrame,
   unpackControls,
@@ -54,6 +84,7 @@ import { InterestView } from './room-snapshot.js'
 import { BotPopulation, shieldSpawn } from './bots/population.js'
 
 export interface ArenaRoomOptions {
+  rankedQueue?: RankedQueue
   bounty?: BountySettings
   capacity?: number
   maxRooms?: number
@@ -63,21 +94,48 @@ export interface ArenaRoomOptions {
   botDiagnostics?: boolean
   eventTools?: boolean
   graceSeconds?: number
+  duelRoundSeconds?: number
+  duelReconnectSeconds?: number
   protectionSeconds?: number
   /** Longest rival rewind for a lagging human attacker, in ms. 0 disables compensation. */
   lagCompensationMs?: number
   snapshotHz?: number
-  createWorld?: () => Arena
+  duoBattleEnabled?: boolean
+  duoRoundSeconds?: number
+  survivalEnabled?: boolean
+  survivalPlayers?: number
+  survivalPhases?: SurvivalSchedule
+  teamWarsScoreLimit?: number
+  teamWarsTeams?: number
+  teamWarsSize?: number
+  rankedDuelEnabled?: boolean
+  unratedDuelEnabled?: boolean
+  previewModes?: readonly CompetitiveMode[]
+  createWorld?: (mode: GameModeRules) => Arena
+  onMatchResult?: (result: Readonly<MatchResult>) => void | Promise<void>
   onSnapshotBatch?: (durationMs: number) => void
   onTick?: (durationMs: number, world: Arena) => void
 }
-export function publicWorld(seed = randomInt(0x100000000), frequency: EventFrequency = 'standard') {
-  const arena = new Arena(seed, arenaConfig.foodTarget, frequency)
+export function publicWorld(
+  seed = randomInt(0x100000000),
+  frequency?: EventFrequency,
+  mode: GameModeRules = gameModes.endless,
+) {
+  const arena = new Arena(seed, modeFoodTarget(mode), frequency ?? mode.events, mode)
+  if (mode.survival) {
+    seedSurvivalField(arena)
+    return arena
+  }
+  if (mode.symmetricField) {
+    seedDuelField(arena)
+    return arena
+  }
   while (arena.foodCount < arena.foodTarget) arena.addFood()
-  for (let i = 0; i < arenaConfig.hazardCount; i++) arena.addHazard(arena.randomPoint())
+  for (let i = 0; i < mode.hazards; i++) arena.addHazard(arena.randomPoint())
   return arena
 }
 interface Seat {
+  spawnSector?: number
   admission?: Admission
   expelled?: boolean
   life?: ArenaLife
@@ -88,6 +146,8 @@ interface Seat {
   name: string
   link: Client | null
   signalAt: number
+  muted: Set<number>
+  sentTeam?: { privateState: string; territory: string }
   ready: boolean
   debug: boolean
   botCellsEaten: number
@@ -102,6 +162,8 @@ interface Seat {
   skipped: number
   blockedSince: number | undefined
   lastReportedSkipped: number
+  matchRevision?: number
+  reconnectMs: number
   standingsRevision: number
   lastSentTick: number
   steering: PlayerInput['steering']
@@ -113,18 +175,58 @@ interface Seat {
 export function arenaRoom(
   options: ArenaRoomOptions,
   lobby = new LobbyDirectory(),
-  privateArena = false,
+  modeId: Exclude<GameMode, 'practice'> = 'endless',
   progression?: ProgressionService,
 ): new () => Room {
-  const eventTools = options.eventTools === true && process.env.NODE_ENV !== 'production'
-  const botDiagnostics = options.botDiagnostics === true && process.env.NODE_ENV !== 'production'
+  const preset =
+    modeId === 'ranked-survival'
+      ? survivalMode(options.survivalPlayers, options.survivalPhases)
+      : modeId === 'team-wars'
+        ? {
+            ...teamWarsRules(options.teamWarsTeams, options.teamWarsSize),
+            territoryTarget: options.teamWarsScoreLimit ?? teamRules.scoreLimit,
+          }
+        : modeId === 'duo-battle' && options.duoRoundSeconds
+          ? { ...gameModes[modeId], durationSeconds: options.duoRoundSeconds }
+          : gameModes[modeId]
+  const mode =
+    preset.duel && options.duelRoundSeconds !== undefined
+      ? {
+          ...preset,
+          durationSeconds: Math.min(duelConfig.roundSeconds, Math.max(1, options.duelRoundSeconds)),
+        }
+      : preset
+  const grace = mode.duel
+    ? (options.duelReconnectSeconds ?? duelConfig.reconnectSeconds)
+    : (options.graceSeconds ?? net.graceSeconds)
+  const privateArena = modeId === 'private'
+  const finiteMode = isCompetitiveMode(modeId) ? modeId : undefined
+  const eventTools =
+    !finiteMode && options.eventTools === true && process.env.NODE_ENV !== 'production'
+  const botDiagnostics =
+    !finiteMode && options.botDiagnostics === true && process.env.NODE_ENV !== 'production'
+  const optionsRanked = options.rankedQueue
   const ops = options.operations
   function refused(reason: string) {
     if (ops) ops.rejected(reason)
     return false
   }
-  return class PublicArena extends Room {
+  return class ArenaRoom extends Room {
+    private allocation?: RankedAllocation
+    private prestartWithdrawal: string | undefined
+    private match = finiteMode ? new MatchLifecycle(randomUUID(), finiteMode, mode) : undefined
+    private closing = false
+    private preparedRound = 0
+    private duelRoundEnds = Infinity
+    private duelMatchEnds = Infinity
+    private rosterLocked = false
+    private reportedResult = false
     private arena!: Arena
+    private readonly connectedTerritoryOwners = new Set<number>()
+    private territory =
+      mode.victory === 'territory-score'
+        ? new TeamTerritory(mode.arenaSize, mode.maxPlayers / mode.teamSize)
+        : undefined
     private bots!: BotPopulation
     private hunts = new Bounties(options.bounty)
     private eventCredits = new EventCredits()
@@ -144,13 +246,49 @@ export function arenaRoom(
     private banned = new Set<string>()
     private hostId: string | undefined
     static override async onAuth(_token: string, options: unknown) {
+      if (finiteMode) {
+        if (
+          !options ||
+          typeof options !== 'object' ||
+          !('mode' in options) ||
+          !('matchVersion' in options)
+        )
+          return refused('match_options')
+        const { mode: requested, matchVersion, ...data } = options
+        const { grant, ...join } = data as Record<string, unknown>
+        if (
+          optionsRanked ? !optionsRanked.validGrant(grant) || !join.credential : grant !== undefined
+        )
+          return refused('ranked_grant')
+        return (
+          (requested === finiteMode && matchVersion === MATCH_PROTOCOL && validJoin(join)) ||
+          refused('match_options')
+        )
+      }
       if (!privateArena) return validJoin(options) || refused('join_options')
       if (!options || typeof options !== 'object' || !('ticket' in options))
         return refused('invite')
       const { ticket, ...join } = options
       return (validJoin(join) && lobby.hasTicket(ticket)) || refused('invite')
     }
-    override async onCreate(join: { ticket?: string }) {
+    override async onCreate(join: { ticket?: string; creation?: string }) {
+      if (optionsRanked) {
+        const allocation = optionsRanked.claimCreation(join.creation)
+        if (!allocation || (allocation.mode ?? 'ranked-duel') !== finiteMode)
+          throw new ServerError(403, 'Ranked matchmaking requires a reservation.')
+        this.allocation = allocation
+        this.match = new MatchLifecycle(allocation.id, finiteMode!, mode)
+        this.setSeatReservationTime(optionsRanked.rules.arrivalSeconds)
+        this.resetAutoDisposeTimeout(optionsRanked.rules.arrivalSeconds)
+        const arrival = setTimeout(() => {
+          if (this.match?.accepting) {
+            this.match.cancelBeforeStart()
+            this.syncMatch()
+          }
+        }, optionsRanked.rules.arrivalSeconds * 1000)
+        arrival.unref()
+        this.timers.push(() => clearTimeout(arrival))
+      }
       if (options.maxRooms !== undefined && lobby.roomCount >= options.maxRooms) {
         refused('room_limit')
         throw new ServerError(503, 'All arenas are busy. Try again shortly.')
@@ -163,14 +301,20 @@ export function arenaRoom(
           this.resetAutoDisposeTimeout(grantLifetimeMs / 1000)
         }
       }
-      this.arena = options.createWorld?.() ?? publicWorld(undefined, this.privateRules?.frequency)
+      this.arena =
+        options.createWorld?.(mode) ?? publicWorld(undefined, this.privateRules?.frequency, mode)
       this.arena.lagCompensationTicks = rewindTicks(
         options.lagCompensationMs ?? net.lagCompensationMs,
       )
-      this.maxClients = this.privateRules?.capacity ?? options.capacity ?? net.capacity
+      this.maxClients =
+        mode.duel === 'ai'
+          ? 1
+          : finiteMode
+            ? Math.min(mode.maxPlayers, options.capacity ?? mode.maxPlayers)
+            : (this.privateRules?.capacity ?? options.capacity ?? mode.maxPlayers)
       this.bots = new BotPopulation(
         this.arena,
-        this.privateRules?.bots === false
+        finiteMode || this.privateRules?.bots === false
           ? 0
           : Math.min(this.maxClients, options.populationTarget ?? botConfig.targetPopulation),
         options.botDifficulty ?? botConfig.defaultDifficulty,
@@ -196,11 +340,14 @@ export function arenaRoom(
             return undefined
           },
           banned: (account) => this.banned.has(account),
-          observe: (x, y, follow) => this.observe(x, y, follow),
+          ...(mode.spectators === 'private-opt-in'
+            ? { observe: (x: number, y: number, follow: number) => this.observe(x, y, follow) }
+            : {}),
         },
+        !!finiteMode,
       )
       // Register the allocation before the first await so concurrent creations share one room limit.
-      if (privateArena) await this.setPrivate(true)
+      if (privateArena || optionsRanked) await this.setPrivate(true)
       this.unsubscribe = progression?.subscribe((change) => {
         for (const s of this.seats.values())
           if (s.admission?.account === change.account) {
@@ -232,11 +379,67 @@ export function arenaRoom(
           }
       })
       this.setPatchRate(null)
+      if (mode.teamSize > 1) {
+        this.onMessage('team-call', (client, value: unknown) => {
+          const s = this.seat(client),
+            side = s && this.arena.teams.get(s.player.id)
+          if (
+            !s?.ready ||
+            !side ||
+            !s.player.cells.size ||
+            this.match?.phase !== 'active' ||
+            !isTacticalMessage(value) ||
+            s.signalAt > this.arena.tick
+          )
+            return
+          s.signalAt = this.arena.tick + ticksFor(teamRules.signalSeconds)
+          const call: TeamCall = {
+            matchId: this.match.id,
+            side,
+            owner: s.player.id,
+            message: value,
+            until: this.arena.tick + ticksFor(net.signalDisplaySeconds),
+          }
+          for (const peer of this.seats.values())
+            if (
+              peer.ready &&
+              this.arena.teams.get(peer.player.id) === side &&
+              !peer.muted.has(s.player.id) &&
+              this.writable(peer)
+            )
+              peer.link?.send('team-call', call)
+        })
+        this.onMessage('team-mute', (client, value: unknown) => {
+          const s = this.seat(client)
+          if (
+            !s?.ready ||
+            !Array.isArray(value) ||
+            value.length !== 2 ||
+            !Number.isSafeInteger(value[0]) ||
+            typeof value[1] !== 'boolean' ||
+            value[0] === s.player.id ||
+            !this.arena.teammates(s.player.id, value[0])
+          )
+            return
+          if (value[1]) s.muted.add(value[0])
+          else s.muted.delete(value[0])
+        })
+        this.timers.push(
+          every(1000 / teamRules.intelHz, () => {
+            if (this.match?.phase === 'active') {
+              const stamp = this.territoryStamp()
+              for (const s of this.seats.values()) this.sendTeamView(s, stamp)
+            }
+          }),
+        )
+      }
       this.onMessage('signal', (client, value: unknown) => {
         const s = this.seat(client)
         if (
           !s?.ready ||
+          (this.match && this.match.phase !== 'active') ||
           !s.player.cells.size ||
+          mode.teamSize > 1 ||
           !isSignal(value) ||
           s.signalAt > this.arena.tick ||
           isPhased(s.player, this.arena.tick)
@@ -252,6 +455,7 @@ export function arenaRoom(
         for (const peer of this.seats.values())
           if (
             peer.ready &&
+            (!this.match || peer.player.cells.size > 0) &&
             (peer === s || peer.view.visibleOwners.has(s.player.id)) &&
             this.writable(peer)
           )
@@ -283,11 +487,27 @@ export function arenaRoom(
         const s = this.seat(client)
         if (!s || s.ready || value !== ARENA_PROTOCOL) return
         s.ready = true
+        if (this.territory) this.connectedTerritoryOwners.add(s.player.id)
+        this.match?.connected(s.player.id, true)
+        if (this.allocation && this.match)
+          for (const seat of this.seats.values())
+            if (seat.ready) this.match.confirm(seat.player.id, true)
+        if (this.match && mode.duel === 'ai')
+          for (const id of this.bots.members.keys()) this.match.confirm(id, true)
+        this.syncMatch()
         s.standingsRevision = -1
         s.blockedSince = undefined
         this.sendFrame(s)
         this.publishStandings()
       })
+      if (this.match)
+        this.onMessage('match-ready', (client, value: unknown) => {
+          const s = this.seat(client),
+            match = this.match!
+          if (this.allocation || !s?.ready || !isMatchReady(value, match.id)) return
+          match.confirm(s.player.id, value.ready)
+          this.syncMatch()
+        })
       if (eventTools && this.privateRules?.frequency !== 'off')
         this.onMessage('event-control', (client, command: unknown) => {
           const seat = this.seat(client)
@@ -304,16 +524,35 @@ export function arenaRoom(
         })
       this.onMessage('input', (client, value: unknown) => {
         const seat = this.seat(client)
-        if (seat?.ready && isInputFrame(value)) this.enqueue(seat, [value])
+        if (
+          !mode.duel &&
+          mode.respawn !== 'team-wave' &&
+          seat?.ready &&
+          isInputFrame(value, this.arena.size)
+        )
+          this.enqueue(seat, [value])
       })
-      this.onMessage('controls', (client, value: unknown) => {
-        const seat = this.seat(client)
-        if (!seat?.ready) return
-        const inputs = unpackControls(value)
-        if (!inputs || seat.tokens < inputs.length - 1) return
-        seat.tokens -= inputs.length - 1
-        this.enqueue(seat, inputs)
-      })
+      this.onMessage(
+        mode.duel ? 'duel-controls' : mode.respawn === 'team-wave' ? 'wave-controls' : 'controls',
+        (client, value: unknown) => {
+          const seat = this.seat(client)
+          if (!seat?.ready) return
+          const generation = mode.duel
+            ? this.match!.round
+            : mode.respawn === 'team-wave'
+              ? seat.player.bornAt
+              : undefined
+          let controls = value
+          if (generation !== undefined) {
+            if (!Array.isArray(value) || value.length !== 2 || value[0] !== generation) return
+            controls = value[1]
+          }
+          const inputs = unpackControls(controls, this.arena.size)
+          if (!inputs || seat.tokens < inputs.length - 1) return
+          seat.tokens -= inputs.length - 1
+          this.enqueue(seat, inputs)
+        },
+      )
       this.onMessage('ping', (client, nonce: unknown) => {
         const seat = this.seat(client)
         if (
@@ -327,7 +566,13 @@ export function arenaRoom(
       })
       this.onMessage('respawn', (client, v: unknown) => {
         const s = this.seat(client)
-        if (!s?.ready || v !== ARENA_PROTOCOL || s.player.diedAt === null) return
+        if (
+          !s?.ready ||
+          mode.respawn !== 'per-life' ||
+          v !== ARENA_PROTOCOL ||
+          s.player.diedAt === null
+        )
+          return
         if (this.arena.respawn(s.player.id)) {
           this.protect(s)
           this.beginLife(s)
@@ -350,6 +595,7 @@ export function arenaRoom(
       this.timers.push(
         every(period, () => {
           const start = options.onSnapshotBatch || ops ? performance.now() : 0
+          this.syncMatch()
           const bodyRows: BodyRowCache = new WeakMap()
           for (const s of this.seats.values()) if (s.ready && s.link) this.sendFrame(s, bodyRows)
           if (ops || options.onSnapshotBatch) {
@@ -369,7 +615,154 @@ export function arenaRoom(
         }),
       )
     }
+    private syncMatch() {
+      const match = this.match
+      if (!match) return
+      const lockRoster = !match.accepting || this.seats.size >= this.maxClients
+      if (this.rosterLocked !== lockRoster) {
+        this.rosterLocked = lockRoster
+        if (this.rosterLocked) void this.lock()
+        else void this.unlock()
+      }
+      if (mode.duel && match.phase === 'countdown' && this.preparedRound !== match.round) {
+        const roster = match.state().seats.sort((a, b) => a.side - b.side)
+        const owners = roster.map((s) => s.owner)
+        if (owners.length === 2) {
+          this.preparedRound = match.round
+          this.arena.startDuelRound(
+            [owners[0]!, owners[1]!],
+            match.round,
+            duelConfig.protectionSeconds,
+          )
+          this.bots.resetDuelOpponent()
+          this.lastStandings = undefined
+          for (const s of this.seats.values()) {
+            s.inputs.length = 0
+            s.held = s.signalAt = s.botCellsEaten = 0
+            s.ack = s.received
+            s.steering = idleInput.steering
+            s.lastTick = s.earliestView = this.arena.tick
+            s.view = new InterestView(s.reconnectMs / 1000)
+            s.standingsRevision = -1
+            s.lastSentTick = -1
+            if (s.ready) this.sendFrame(s)
+          }
+          this.publishStandings()
+        }
+      }
+      this.reportResult()
+      let state: MatchState | undefined
+      for (const seat of this.seats.values()) {
+        if (!seat.ready || seat.matchRevision === match.revision || !this.writable(seat)) continue
+        if (mode.duel && match.phase === 'active' && seat.view.baseline) this.sendFrame(seat)
+        if (!state) {
+          state = match.state()
+          if (this.allocation) state.queueConfirmed = true
+          if (state.phase === 'active' && !mode.survival) {
+            const untilDeadline = Math.max(0, this.duelRoundEnds - performance.now())
+            state.remainingTicks = Math.min(
+              state.remainingTicks,
+              Math.ceil((untilDeadline * simulationConfig.ticksPerSecond) / 1000),
+            )
+          }
+        }
+        seat.link?.send(
+          'match-state',
+          mode.survival && !seat.player.cells.size && state.phase === 'active'
+            ? { ...state, spectatorRecap: match.spectatorRecap() }
+            : state,
+        )
+        seat.matchRevision = match.revision
+      }
+    }
+    private territoryStamp() {
+      return this.territory ? JSON.stringify([this.territory.scores, this.territory.zones]) : ''
+    }
+    private sendTeamView(s: Seat, territory: string) {
+      const side = this.arena.teams.get(s.player.id)
+      if (!side || !s.ready || !this.match || !this.writable(s)) return
+      const view: TeamView = {
+        matchId: this.match.id,
+        side,
+        tick: this.arena.tick,
+        allies: [],
+        scores: this.territory?.scores ?? [],
+        zones: this.territory?.zones ?? [],
+        respawnTick:
+          this.territory && s.player.diedAt !== null
+            ? Math.max(
+                nextTeamWave(s.player.diedAt),
+                (Math.floor(this.arena.tick / ticksFor(teamRules.waveSeconds)) + 1) *
+                  ticksFor(teamRules.waveSeconds),
+              )
+            : null,
+        muted: [...s.muted],
+        nextCallTick: s.signalAt,
+      }
+      for (const peer of this.seats.values()) {
+        if (s === peer || !peer.player.cells.size || this.arena.teams.get(peer.player.id) !== side)
+          continue
+        const p = groupCenter(peer.player)
+        view.allies.push({ owner: peer.player.id, x: Math.round(p.x), y: Math.round(p.y) })
+      }
+      const privateState = JSON.stringify([
+        view.allies,
+        view.muted,
+        view.respawnTick,
+        view.side,
+        view.nextCallTick,
+      ])
+      if (s.sentTeam?.privateState === privateState && s.sentTeam.territory === territory) return
+      const { zones, scores, ...own } = view
+      const update: TeamUpdate =
+        s.sentTeam?.territory === territory ? own : { ...own, zones, scores }
+      s.link?.send('team-view', update)
+      s.sentTeam = { privateState, territory }
+    }
+    private reportResult() {
+      const result = this.match?.outcome
+      if (result && !this.reportedResult) {
+        this.reportedResult = true
+        for (const seat of this.seats.values()) seat.view.baseline = true
+        const teams = this.match?.ratingTeams()
+        const accounts = teams ? ([teams[0][0], teams[1][0]] as const) : this.match?.ratingSeats()
+        const placements = this.match?.survivalPlacements()
+        if (placements && progression && this.allocation)
+          progression.outbox.enqueue({
+            kind: 'survival',
+            id: result.matchId,
+            season: this.allocation.season,
+            endedAtMs: Date.now(),
+            placements,
+            playedTicks: result.playedTicks,
+            resultReason: result.reason,
+          })
+        else if (accounts && progression && this.allocation)
+          progression.outbox.enqueue({
+            season: this.allocation.season,
+            endedAtMs: Date.now(),
+            resultReason: result.reason,
+            ...(result.departure ? { departure: result.departure } : {}),
+            kind: teams ? 'duo' : 'duel',
+            ...(teams ? { teams } : {}),
+            id: result.matchId,
+            accounts,
+            firstScore: result.winner === null ? 0.5 : result.winner === 1 ? 1 : 0,
+          })
+        else if (this.allocation && optionsRanked) {
+          optionsRanked.deferVoid(this.allocation.id, result.reason, this.prestartWithdrawal)
+        }
+        const observe = options.onMatchResult
+        if (observe)
+          void Promise.resolve()
+            .then(() => observe(result))
+            .catch(() => {
+              console.error('Match result observer failed for ' + result.matchId)
+            })
+      }
+    }
     private enqueue(seat: Seat, inputs: InputFrame[]) {
+      if (this.match && (this.match.phase !== 'active' || !seat.player.cells.size)) return
       for (const input of inputs) {
         if (input.seq <= seat.received) continue
         if (seat.inputs.length >= net.maxInputQueue) {
@@ -466,7 +859,7 @@ export function arenaRoom(
     }
     private observe(cameraX: number, cameraY: number, follow: number) {
       const arena = this.arena,
-        size = arenaConfig.size
+        size = arena.size
       const player = arena.players.get(follow)
       const center =
         player?.cells.size && !isHidden(player, arena.tick) ? groupCenter(player) : null
@@ -499,10 +892,31 @@ export function arenaRoom(
       const host = this.hostId && this.seats.get(this.hostId)
       if (host && host.ready) this.sendRoomInfo(host)
     }
+    override onBeforeShutdown() {
+      if (this.match) {
+        this.closing = true
+        this.match.interrupt()
+        this.syncMatch()
+      }
+      super.onBeforeShutdown()
+    }
     override onDispose() {
-      for (const cancel of this.timers) cancel()
+      for (const cancel of this.timers.splice(0)) cancel()
       this.unsubscribe?.()
       lobby.remove(this.roomId)
+      if (this.match) {
+        this.closing = true
+        this.match.dispose()
+        this.reportResult()
+        if (this.allocation && optionsRanked && !this.reportedResult)
+          optionsRanked.deferVoid(this.allocation.id, 'empty-room')
+        this.arena?.dispose()
+        this.commands.clear()
+        this.looks.clear()
+        this.seats.clear()
+        this.connectedTerritoryOwners.clear()
+        this.territory = undefined
+      }
     }
     private seat(client: Client) {
       const s = this.seats.get(client.sessionId)
@@ -514,10 +928,65 @@ export function arenaRoom(
       s.tokens--
       return s
     }
+    private score = (owner: number) => {
+      const player = this.arena.players.get(owner)
+      if (player)
+        return {
+          alive: player.cells.size > 0,
+          mass: groupCenter(player).mass,
+          defeated: player.opponentsDefeated,
+        }
+    }
     private step() {
       const start = performance.now()
+      if (this.match) {
+        if (this.match.underway && start >= this.duelMatchEnds) {
+          this.match.interrupt()
+          this.syncMatch()
+        }
+        const previous = this.match.phase
+        this.match.advance()
+        if (this.match.phase !== previous) {
+          if (this.match.phase === 'active') {
+            this.timingStart = start
+            this.duelRoundEnds = start + mode.durationSeconds! * 1000
+            if (mode.survival)
+              this.duelMatchEnds =
+                start + (mode.durationSeconds! + survivalRules.hostOverrunSeconds) * 1000
+            if (mode.duel) {
+              const regulation = mode.durationSeconds!
+              if (this.match.round === 1) {
+                const breaks =
+                  (duelConfig.maxRounds - 1) *
+                  (duelConfig.intermissionSeconds + matchTiming.countdownSeconds)
+                this.duelMatchEnds =
+                  start +
+                  1000 *
+                    (duelConfig.maxRounds * regulation + breaks + duelConfig.hostOverrunSeconds)
+              }
+            }
+            if (mode.teamSize > 1)
+              for (const m of this.match.state().seats) this.arena.teams.set(m.owner, m.side)
+          }
+          this.syncMatch()
+        }
+        if (this.match.phase === 'cleanup' && !this.closing) {
+          this.closing = true
+          void this.disconnect()
+        }
+        if (this.match.phase !== 'active') return
+      }
       this.commands.clear()
+      const matchTime = this.match ? Date.now() : 0
       for (const s of this.seats.values()) {
+        if (
+          this.match &&
+          s.admission?.expiresAt !== undefined &&
+          s.admission.expiresAt <= matchTime
+        ) {
+          this.releaseAdmission(s)
+          if (this.match.finished) return
+        }
         // Retire movement already simulated while waiting for the next ordered batch.
         let heldSteering = s.steering
         let head = s.inputs[0]
@@ -546,16 +1015,55 @@ export function arenaRoom(
           if (s.ack) s.held++
         }
       }
-      if (this.seats.size) {
+      if ((!this.match || mode.duel === 'ai') && this.seats.size) {
         const born = this.bots.control(
           [...this.seats.values()].map((s) => s.player),
           this.commands,
+          !this.match,
         )
         if (born) this.spawnCue(born)
       }
       this.arena.step(this.commands)
-      this.hunts.advance(this.arena, this.seats.values())
-      this.hunts.revenge(this.arena, this.seats.values())
+      if (this.territory) {
+        this.territory.step(this.arena, this.connectedTerritoryOwners)
+        if (this.arena.tick % ticksFor(teamRules.waveSeconds) === 0) {
+          for (const s of this.seats.values()) {
+            const side = this.arena.teams.get(s.player.id)
+            if (
+              !side ||
+              !s.ready ||
+              s.player.diedAt === null ||
+              nextTeamWave(s.player.diedAt) > this.arena.tick
+            )
+              continue
+            const base = teamSpawn(this.arena.size, side, mode.maxPlayers / mode.teamSize, 0, 1)
+            if (this.arena.respawn(s.player.id, base)) {
+              this.protect(s)
+              s.lastTick = this.arena.tick
+              s.view.baseline = true
+              this.spawnCue(s.player)
+            }
+          }
+        }
+      }
+      if (this.match) {
+        const revision = this.match.revision
+        this.match.evaluate(
+          this.score,
+          !mode.survival && start >= this.duelRoundEnds,
+          this.territory?.scores,
+          this.arena.survivalDeaths,
+        )
+        if (mode.survival && this.match.phase === 'active' && revision !== this.match.revision)
+          this.syncMatch()
+        if (this.match.phase === 'round-complete') {
+          for (const seat of this.seats.values()) seat.view.baseline = true
+          this.syncMatch()
+        }
+      } else {
+        this.hunts.advance(this.arena, this.seats.values())
+        this.hunts.revenge(this.arena, this.seats.values())
+      }
       for (const e of this.arena.events)
         if (
           e.kind === 'consume' &&
@@ -601,7 +1109,8 @@ export function arenaRoom(
       options.onTick?.(duration, this.arena)
     }
     private beginLife(s: Seat) {
-      if (!s.admission) return
+      if (!s.admission || (mode.rewards !== 'public-life' && mode.rewards !== 'private-history'))
+        return
       s.life = new ArenaLife(
         s.admission.account,
         this.eventCredits,
@@ -616,39 +1125,50 @@ export function arenaRoom(
                   : 'Bounty target defeated',
             )
         },
-        privateArena ? 'private' : 'public',
+        mode.rewards === 'private-history' ? 'private' : 'public',
       )
-      s.progress = privateArena ? 'practice' : 'tracking'
+      s.progress = mode.rewards === 'private-history' ? 'practice' : 'tracking'
     }
     private finishLife(s: Seat) {
       const life = s.life,
         receipt = life?.finish(s.player)
       if (!receipt || !progression) return
-      if (!privateArena) s.progress = 'pending'
+      if (mode.rewards === 'public-life') s.progress = 'pending'
       progression.outbox.enqueue(receipt, () => {
-        if (s.life === life && !privateArena) s.progress = 'saved'
+        if (s.life === life && mode.rewards === 'public-life') s.progress = 'saved'
       })
     }
     private releaseAdmission(s: Seat) {
       this.finishLife(s)
+      if (this.allocation && this.match?.underway) {
+        this.match.leave(s.player.id)
+        this.syncMatch()
+      } else {
+        if (this.allocation && !this.match?.finished) this.prestartWithdrawal = s.admission?.account
+        this.match?.revokeIdentity(s.player.id)
+      }
       delete s.admission
       delete s.life
-      s.progress = privateArena ? 'practice' : 'unavailable'
+      s.progress = mode.rewards !== 'public-life' ? 'practice' : 'unavailable'
       this.looks.set(s.player.id, {})
-      if (this.privateRules?.group || this.banned.size) {
+      if (this.allocation || this.privateRules?.group || this.banned.size) {
         s.expelled = true
         s.link?.leave(4003)
       }
     }
     private spawnCenter() {
       for (const s of this.seats.values()) if (s.player.cells.size) return groupCenter(s.player)
-      return { x: arenaConfig.size / 2, y: arenaConfig.size / 2 }
+      return { x: this.arena.size / 2, y: this.arena.size / 2 }
     }
     private protect(s: Seat) {
       shieldSpawn(
         this.arena,
         s.player,
-        this.privateRules?.protectionSeconds ?? options.protectionSeconds ?? net.protectionSeconds,
+        mode.duel
+          ? duelConfig.protectionSeconds
+          : (this.privateRules?.protectionSeconds ??
+              options.protectionSeconds ??
+              net.protectionSeconds),
       )
       s.inputs.length = 0
       s.steering = idleInput.steering
@@ -673,7 +1193,7 @@ export function arenaRoom(
     }
     override async onJoin(
       client: Client,
-      join: { nickname?: string; ticket?: string; credential?: string },
+      join: { nickname?: string; ticket?: string; credential?: string; grant?: string },
     ) {
       const admission = join.credential ? await progression?.repo.admit(join.credential) : undefined
       if (join.credential && !admission) {
@@ -691,21 +1211,58 @@ export function arenaRoom(
       if (privateArena && this.banned.size && (!admission || this.banned.has(admission.account)))
         throw new Error('Room admission unavailable.')
       if (privateArena && !grant) throw new Error('Invalid or expired room admission.')
-      const point = this.arena.findSpawn(this.spawnCenter(), net.nearSpawnRange)
+      if (this.closing || (this.match && !this.match.accepting))
+        throw new Error('Match entry has closed.')
+      const rank =
+        this.allocation && optionsRanked
+          ? await optionsRanked.enter(this.allocation, this.roomId, join.grant, admission)
+          : undefined
+      const side = mode.teamSize > 1 ? (rank?.side ?? this.match!.nextSide()) : undefined
+      const spawnSector = mode.survival
+        ? survivalSeatSector(
+            this.arena,
+            new Set([...this.seats.values()].map((seat) => seat.spawnSector)),
+          )
+        : undefined
+      if (mode.survival && spawnSector === undefined)
+        throw new Error('Survival has no free sector.')
+      const point =
+        spawnSector !== undefined
+          ? survivalSpawn(this.arena.size, spawnSector, mode.maxPlayers)
+          : side
+            ? this.arena.findSpawn(
+                teamSpawn(
+                  this.arena.size,
+                  side,
+                  mode.maxPlayers / mode.teamSize,
+                  this.match!.sideSize(side),
+                  mode.teamSize,
+                ),
+                net.nearSpawnRange,
+              )
+            : mode.duel
+              ? duelSpawn(this.arena.size, this.seats.size > 0)
+              : this.arena.findSpawn(
+                  this.match ? undefined : this.spawnCenter(),
+                  net.nearSpawnRange,
+                )
       if (!point) throw new Error('Arena has no clear spawn location.')
       const player = this.arena.addPlayer(point)
       const s: Seat = {
+        ...(spawnSector !== undefined ? { spawnSector } : {}),
         ...(admission ? { admission } : {}),
         sentLooks: new Map(),
-        progress: privateArena ? 'practice' : 'unavailable',
+        progress: mode.rewards !== 'public-life' ? 'practice' : 'unavailable',
         player,
-        name: guestName(join.nickname, player.id),
+        name: rank ? (rank.name ?? 'Duelist ' + player.id) : guestName(join.nickname, player.id),
         link: client,
         signalAt: 0,
+        muted: new Set(),
         ready: false,
         debug: false,
         botCellsEaten: 0,
-        view: new InterestView(options.graceSeconds),
+        reconnectMs: grace * 1000,
+        view: new InterestView(grace),
         inputs: [],
         received: 0,
         ack: 0,
@@ -723,8 +1280,30 @@ export function arenaRoom(
         tokens: net.maxInputRate,
         refill: performance.now(),
       }
+      if (
+        this.match &&
+        !this.match.admit(
+          player.id,
+          s.name,
+          admission?.account,
+          !!rank,
+          rank?.rating ?? null,
+          false,
+          rank?.tier,
+          side,
+        )
+      ) {
+        this.arena.removePlayer(player.id)
+        throw new Error('Match seat unavailable.')
+      }
+      if (side) this.arena.teams.set(player.id, side)
       if (grant?.host) this.hostId = client.sessionId
       this.seats.set(client.sessionId, s)
+      if (mode.duel === 'ai' && this.match && !this.bots.members.size) {
+        const opponent = this.bots.addDuelOpponent()
+        this.match.admit(opponent.id, 'Practice AI', undefined, false, null, true)
+        this.match.connected(opponent.id, true)
+      }
       if (privateArena) this.refreshHost()
       if (ops) ops.counts.joins++
       if (admission) this.looks.set(player.id, admission.appearance)
@@ -768,9 +1347,21 @@ export function arenaRoom(
         this.standingsRevision++
       }
       for (const seat of seats)
-        if (seat.ready && this.writable(seat)) {
+        if (seat.ready && (!this.match || seat.player.cells.size > 0) && this.writable(seat)) {
           if (seat.standingsRevision !== this.standingsRevision) {
-            seat.link?.send('standings', standings)
+            seat.link?.send(
+              'standings',
+              mode.survival
+                ? { ...standings, rows: standings.rows.filter((row) => row.id === seat.player.id) }
+                : mode.teamSize > 1
+                  ? {
+                      ...standings,
+                      rows: standings.rows.filter((row) =>
+                        this.arena.teammates(seat.player.id, row.id),
+                      ),
+                    }
+                  : standings,
+            )
             seat.standingsRevision = this.standingsRevision
           }
           if (seat.debug)
@@ -781,32 +1372,45 @@ export function arenaRoom(
       const s = this.seats.get(client.sessionId)
       if (!s || s.link !== client) return
       const firstEvent = this.arena.events.length
-      this.arena.cancelAbility(s.player)
+      if ((!mode.duel && !mode.survival && mode.teamSize === 1) || consented)
+        this.arena.cancelAbility(s.player)
       const effects = this.arena.events.slice(firstEvent)
       for (const peer of this.seats.values())
         if (peer !== s && peer.ready) peer.view.collect(this.arena, peer.player, effects)
       this.hunts.depart(s.player.id, this.arena.tick)
       s.held = 0
       s.link = null
+      if (this.territory) this.connectedTerritoryOwners.delete(s.player.id)
       s.ready = false
       s.debug = false
       s.steering = idleInput.steering
       s.inputs.length = 0
-      if (!consented && !s.expelled) {
+      this.match?.connected(s.player.id, false)
+      this.syncMatch()
+      if (!consented && !s.expelled && !this.closing && s.reconnectMs > 0) {
+        const budgeted =
+          (!!mode.duel || !!mode.survival || mode.teamSize > 1) && this.match?.underway
+        const interrupted = performance.now()
         if (ops) ops.counts.reconnectWindows++
         try {
-          const next = await this.allowReconnection(
-            client,
-            options.graceSeconds ?? net.graceSeconds,
-          )
-          if (s.expelled || (s.admission && this.banned.has(s.admission.account))) {
+          const next = await this.allowReconnection(client, s.reconnectMs / 1000)
+          if (budgeted)
+            s.reconnectMs = Math.max(0, s.reconnectMs - (performance.now() - interrupted))
+          if (
+            !s.reconnectMs ||
+            this.closing ||
+            s.expelled ||
+            (s.admission && this.banned.has(s.admission.account))
+          ) {
             next.leave(4003)
             throw new Error('Room admission unavailable.')
           }
           if (ops) ops.counts.reconnected++
           s.link = next
+          delete s.matchRevision
+          delete s.sentTeam
           s.earliestView = this.arena.tick
-          s.view = new InterestView(options.graceSeconds)
+          s.view = new InterestView(s.reconnectMs / 1000)
           s.ack = s.received
           s.tokens = net.maxInputRate
           return
@@ -814,10 +1418,26 @@ export function arenaRoom(
           if (ops) ops.counts.expired++
         }
       }
+      if (this.match && !this.closing) {
+        for (const member of this.seats.values()) {
+          if (
+            !this.allocation &&
+            member.admission?.expiresAt !== undefined &&
+            member.admission.expiresAt <= Date.now()
+          )
+            this.match.revokeIdentity(member.player.id)
+        }
+        if (!this.match.underway) this.preparedRound = 0
+        if (this.allocation && !this.match.underway && !this.match.finished) {
+          this.prestartWithdrawal ??= s.admission?.account
+          this.match.cancelBeforeStart()
+        } else this.match.leave(s.player.id, consented ? 'left' : 'grace-expired')
+      }
       this.finishLife(s)
       this.looks.delete(s.player.id)
       this.arena.removePlayer(s.player.id)
       this.seats.delete(client.sessionId)
+      this.syncMatch()
       if (privateArena) this.refreshHost()
       if (this.hostId === client.sessionId) {
         this.hostId = this.seats.keys().next().value

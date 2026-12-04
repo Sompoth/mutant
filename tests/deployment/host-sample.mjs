@@ -23,6 +23,7 @@ async function metrics() {
     simulation,
     snapshot,
     uptimeSeconds,
+    eventLoop,
   } = await response.json()
   return {
     rooms,
@@ -33,6 +34,7 @@ async function metrics() {
     simulation,
     snapshot,
     uptimeSeconds,
+    eventLoop: eventLoop ?? null,
   }
 }
 if (!seconds) {
@@ -85,7 +87,8 @@ if (!seconds) {
     min = initial.connectedHumans,
     max = initial.connectedHumans,
     peakRss = initial.rssMiB
-  const times = []
+  const times = [],
+    loopWindows = []
   while (performance.now() < start + seconds * 1000) {
     await wait(Math.min(1000, Math.max(0, start + seconds * 1000 - performance.now())))
     const began = performance.now()
@@ -96,6 +99,7 @@ if (!seconds) {
     await health.arrayBuffer()
     times.push(performance.now() - began)
     last = await metrics()
+    if (last.eventLoop?.samples) loopWindows.push(last.eventLoop.p95Ms)
     min = Math.min(min, last.connectedHumans)
     max = Math.max(max, last.connectedHumans)
     peakRss = Math.max(peakRss, last.rssMiB)
@@ -119,6 +123,7 @@ if (!seconds) {
       aggregateSnapshotHz: round((last.snapshot.count - initial.snapshot.count) / duration),
       rollingTickP95Ms: last.simulation.p95Ms,
       rollingBatchP95Ms: last.snapshot.p95Ms,
+      maxObservedServerLoopP95Ms: loopWindows.length ? Math.max(...loopWindows) : null,
       loopbackHealthP95Ms: round(times[Math.ceil(times.length * 0.95) - 1]),
       rejectedJoins: last.counts.rejectedJoins - initial.counts.rejectedJoins,
       httpErrors: last.counts.httpErrors - initial.counts.httpErrors,

@@ -4,10 +4,16 @@ import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
   decodeArenaFrame,
+  packControls,
   type ArenaWireFrame,
   ARENA_ROOM,
   type ArenaSnapshot,
   type RoomStandings,
+  type MatchState,
+  type TeamView,
+  type TeamUpdate,
+  mergeTeamView,
+  type TeamCall,
   type PrivateRoomInfo,
 } from '@mutant-io/shared'
 import { type ArenaEvent, type Entity, type PlayerInput } from '@mutant-io/simulation'
@@ -17,6 +23,9 @@ export class ArenaPeer {
   readonly bodies = new Map<number, Entity>()
   readonly events: ArenaEvent[] = []
   readonly looks = new Map<number, Appearance>()
+  team: TeamView | undefined
+  readonly calls: TeamCall[] = []
+  match: MatchState | undefined
   progress: SaveStatus | undefined
   readonly notices: string[] = []
   frame: ArenaSnapshot | undefined
@@ -26,6 +35,15 @@ export class ArenaPeer {
   private seq = 0
   privateInfo: PrivateRoomInfo | undefined
   constructor(readonly room: Room) {
+    room.onMessage('team-view', (state: TeamUpdate) => {
+      this.team = mergeTeamView(this.team, state)
+    })
+    room.onMessage('team-call', (call: TeamCall) => {
+      this.calls.push(call)
+    })
+    room.onMessage('match-state', (state: MatchState) => {
+      this.match = state
+    })
     room.onMessage('room-info', (value: PrivateRoomInfo) => {
       this.privateInfo = value
     })
@@ -77,7 +95,12 @@ export class ArenaPeer {
     return new ArenaPeer(await new Client(endpoint).reconnect(token))
   }
   input(input: PlayerInput) {
-    this.room.send('input', { v: ARENA_PROTOCOL, seq: ++this.seq, ...input })
+    const frame = { v: ARENA_PROTOCOL, seq: ++this.seq, ...input }
+    if (this.match?.maxRounds && this.match.maxRounds > 1)
+      this.room.send('duel-controls', [this.match.round, packControls([frame])])
+    else if (this.match?.mode === 'team-wars')
+      this.room.send('wave-controls', [this.frame!.self.bornAt, packControls([frame])])
+    else this.room.send('input', frame)
     return this.seq
   }
   respawn() {

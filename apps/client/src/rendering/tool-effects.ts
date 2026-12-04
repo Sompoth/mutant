@@ -219,12 +219,14 @@ export class ToolEffects {
   readonly node = new Container()
   private ink = new Graphics()
   private readonly bounds = new Graphics()
-    .rect(0, 0, arenaConfig.size, arenaConfig.size)
-    .fill(0xffffff)
   private casts: Cast[] = []
   private readonly grains = new Float32Array(12 * 5 * 4)
   private redrawIn = 0
-  constructor(private readonly haze: Texture) {
+  constructor(
+    private readonly haze: Texture,
+    size: number = arenaConfig.size,
+  ) {
+    this.bounds.rect(0, 0, size, size).fill(0xffffff)
     this.node.addChild(this.ink)
     this.node.visible = false
   }

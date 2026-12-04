@@ -15,8 +15,16 @@ export async function field<T>(
   data?: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<T> {
+  return serviceRequest<T>('social', path, data, signal)
+}
+export async function serviceRequest<T>(
+  area: 'social' | 'ranked',
+  path: string,
+  data?: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<T> {
   const timeout = AbortSignal.timeout(10000)
-  const r = await fetch('/arena-net/social/' + path, {
+  const r = await fetch('/arena-net/' + area + '/' + path, {
     credentials: 'same-origin',
     cache: 'no-store',
     signal: signal ? AbortSignal.any([timeout, signal]) : timeout,

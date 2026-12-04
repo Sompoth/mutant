@@ -84,6 +84,7 @@ export class WorldEvents {
   constructor(
     seed: number,
     private frequency: 'standard' | 'frequent' | 'off' = 'standard',
+    readonly size: number = arenaConfig.size,
   ) {
     this.rng = (seed ^ 0x4b56f19d) >>> 0
     this.nextKind = this.random() < 0.5 ? 'golden-rain' : 'black-hole'
@@ -127,7 +128,7 @@ export class WorldEvents {
     if (this.frequency === 'off') return false
     if (old.phase !== 'scheduled' && old.phase !== 'cooldown') return false
     const inset = rules[kind].radius + timing.edgeMargin,
-      span = arenaConfig.size - 2 * inset
+      span = this.size - 2 * inset
     let center: Point | undefined
     for (let i = 0; i < timing.positionAttempts; i++) {
       const p =
@@ -174,8 +175,8 @@ export class WorldEvents {
       ...(kind === 'portals'
         ? {
             exit: {
-              x: center.x + (center.x < arenaConfig.size / 2 ? 1 : -1) * rules.portals.span,
-              y: center.y + (center.y < arenaConfig.size / 2 ? 1 : -1) * rules.portals.span,
+              x: center.x + (center.x < this.size / 2 ? 1 : -1) * rules.portals.span,
+              y: center.y + (center.y < this.size / 2 ? 1 : -1) * rules.portals.span,
             },
           }
         : {}),
@@ -457,7 +458,7 @@ export class WorldEvents {
       previousSpeed + hole.acceleration * (1 - distance / hole.radius) * dt,
     )
     const fraction = Math.min(1, (speed * dt) / distance)
-    moveWithinWalls(body, dx * fraction, dy * fraction)
+    moveWithinWalls(body, dx * fraction, dy * fraction, undefined, this.size)
     this.speeds.set(body.id, speed)
     return Math.hypot(center.x - body.x, center.y - body.y)
   }
@@ -485,7 +486,7 @@ export class WorldEvents {
     const surplus = Math.max(0, groupCenter(owner).mass - arenaConfig.metabolicFloor)
     const loss = Math.min(surplus, cell.mass * hole.coreDrainPerSecond * dt)
     if (loss > 0) {
-      setMass(cell, cell.mass - loss)
+      setMass(cell, cell.mass - loss, this.size)
       entry.massDrained += loss
       arena.massFlow.decayed += loss
     }

@@ -23,7 +23,10 @@ export function FieldDialog({
       ref={ref}
       className="settings-dialog lobby-dialog"
       aria-labelledby={id}
-      onCancel={close}
+      onCancel={(event) => {
+        event.preventDefault()
+        close()
+      }}
       onClick={(event) => {
         if (!dismissOnBackdrop || event.target !== event.currentTarget) return
         const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()

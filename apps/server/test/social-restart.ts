@@ -107,7 +107,8 @@ try {
       assert.equal(v!.v, 5)
       owner = await repo.authenticate(guest)
       assert.deepEqual(await repo.profile(owner), before.profile)
-      console.log('Verified migration of populated release schema 5 to schema 7.')
+      const [current] = await sql`select max(version)::int as v from schema_versions`
+      console.log('Verified migration of populated release schema 5 to schema ' + current!.v + '.')
     } else {
       guest = await repo.session()
       owner = await repo.authenticate(guest)

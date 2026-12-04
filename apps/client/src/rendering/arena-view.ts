@@ -1,4 +1,5 @@
-import { arenaConfig } from '@mutant-io/game-config'
+import { teamColor } from '../game/team-colors'
+import { arenaConfig, teamRules } from '@mutant-io/game-config'
 import {
   activeAbility,
   dashHeading,
@@ -50,7 +51,8 @@ export async function mountArena(
     labels = new Container(),
     overlay = new Graphics()
   const fx = new FieldFeedback(lights, settings)
-  const tools = new ToolEffects(lights.haze)
+  const size = session.world.arena.size
+  const tools = new ToolEffects(lights.haze, size)
   world.addChild(
     boundary,
     eventField.node,
@@ -64,12 +66,8 @@ export async function mountArena(
   const collisions = import.meta.env.DEV ? new CollisionOverlay() : undefined
   if (collisions) world.addChild(collisions.node)
   app.stage.addChild(world)
-  boundary
-    .rect(1, 1, arenaConfig.size - 2, arenaConfig.size - 2)
-    .stroke({ width: 5, color: 0x7de4de, alpha: 0.95 })
-  boundary
-    .rect(10, 10, arenaConfig.size - 20, arenaConfig.size - 20)
-    .stroke({ width: 2, color: 0x8d9fe9, alpha: 0.65 })
+  boundary.rect(1, 1, size - 2, size - 2).stroke({ width: 5, color: 0x7de4de, alpha: 0.95 })
+  boundary.rect(10, 10, size - 20, size - 20).stroke({ width: 2, color: 0x8d9fe9, alpha: 0.65 })
   const views = new Map<number, SpecimenView>(),
     foodSprites: Sprite[] = []
   const candidates = new Map<number, Entity>()
@@ -215,10 +213,7 @@ export async function mountArena(
       zoom,
       settings.get().quality,
       settings.reduced,
-      left <= edgeX ||
-        top <= edgeY ||
-        right >= arenaConfig.size - edgeX ||
-        bottom >= arenaConfig.size - edgeY,
+      left <= edgeX || top <= edgeY || right >= size - edgeX || bottom >= size - edgeY,
       session.camera,
       width / (2 * zoom),
       height / (2 * zoom),
@@ -234,20 +229,51 @@ export async function mountArena(
       arena.tick,
     )
     overlay.clear()
+    const safe = session.getSnapshot().survivalZone
+    if (safe) {
+      if (safe.nextRadius > 0 && (safe.warning || safe.shrinking))
+        overlay
+          .circle(safe.nextX, safe.nextY, safe.nextRadius)
+          .stroke({ color: 0xe9b064, width: 1.5 / zoom, alpha: 0.6 })
+      if (safe.radius > 0)
+        overlay
+          .circle(safe.x, safe.y, safe.radius)
+          .stroke({ color: 0x79e9d5, width: 3 / zoom, alpha: 0.92 })
+    }
+    for (const zone of session.network?.team?.zones ?? []) {
+      const r = teamRules.zoneRadius
+      if (zone.x + r < left || zone.x - r > right || zone.y + r < top || zone.y - r > bottom)
+        continue
+      const tint = teamColor(zone.owner)
+      overlay
+        .circle(zone.x, zone.y, r)
+        .fill({ color: tint, alpha: 0.07 })
+        .stroke({ color: zone.contested ? '#ffffff' : tint, width: 2 / zoom, alpha: 0.8 })
+      if (zone.progress)
+        overlay
+          .arc(
+            zone.x,
+            zone.y,
+            r + 4 / zoom,
+            -Math.PI / 2,
+            -Math.PI / 2 + (2 * Math.PI * zone.progress) / ticksFor(teamRules.captureSeconds),
+          )
+          .stroke({ color: teamColor(zone.challenger), width: 4 / zoom })
+    }
     if (session.showBuckets) {
       const step = arenaConfig.bucketSize
       for (
         let gx = Math.max(0, Math.ceil(left / step) * step);
-        gx <= Math.min(arenaConfig.size, right);
+        gx <= Math.min(size, right);
         gx += step
       )
-        overlay.moveTo(gx, Math.max(0, top)).lineTo(gx, Math.min(bottom, arenaConfig.size))
+        overlay.moveTo(gx, Math.max(0, top)).lineTo(gx, Math.min(bottom, size))
       for (
         let gy = Math.max(0, Math.ceil(top / step) * step);
-        gy <= Math.min(arenaConfig.size, bottom);
+        gy <= Math.min(size, bottom);
         gy += step
       )
-        overlay.moveTo(Math.max(0, left), gy).lineTo(Math.min(right, arenaConfig.size), gy)
+        overlay.moveTo(Math.max(0, left), gy).lineTo(Math.min(right, size), gy)
       overlay.stroke({ color: 0xad8cfa, alpha: 0.72, width: 1 / zoom })
     }
     const margin = Math.max(arenaConfig.bucketSize, 100 / zoom),
@@ -330,6 +356,20 @@ export async function mountArena(
         // Their membranes, trails and event particles carry the split animation.
         view.body.node.position.set(px, py)
         drawMutationMarks(overlay, kind, px, py, e.radius, zoom)
+        const side = e.kind === 'cell' ? arena.teams.get(e.owner) : undefined
+        if (side) {
+          const color = teamColor(side)
+          overlay.circle(px, py, e.radius + 3 / zoom).stroke({ color, width: 2 / zoom, alpha: 0.9 })
+          if (!own && side === arena.teams.get(session.world.player.id)) {
+            const top = py - e.radius - 8 / zoom
+            overlay
+              .moveTo(px, top)
+              .lineTo(px - 4 / zoom, top - 5 / zoom)
+              .lineTo(px + 4 / zoom, top - 5 / zoom)
+              .closePath()
+              .fill(color)
+          }
+        }
         const ability = activeAbility(player, abilityTick)
         const effect = ability?.effect
         const revealed = effect === 'phase' && (player?.revealedUntil ?? 0) > arena.tick

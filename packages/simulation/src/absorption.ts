@@ -37,6 +37,7 @@ export type DuelCell = Pick<
 >
 
 export interface AbsorptionWorld {
+  readonly maxCellMass?: number
   readonly tick: number
   readonly players: Pick<ReadonlyMap<number, DuelOwner>, 'get'>
 }
@@ -77,7 +78,8 @@ export function absorptionVerdict(
     if (activeAbility(rival, world.tick)?.blocksDueling)
       return verdict('target-defending', required)
     if (cell.mass < targetMass * required) return verdict('mass-ratio', required)
-    if (cell.mass + targetMass > largestFittingMass) return verdict('world-fit', required)
+    if (cell.mass + targetMass > (world.maxCellMass ?? largestFittingMass))
+      return verdict('world-fit', required)
     if (distance > reach) return verdict('distance', required)
     return verdict(undefined, required)
   }
@@ -89,18 +91,25 @@ export function absorptionVerdict(
   )
     return verdict('owner-grace')
   if (distance > reach) return verdict('distance')
-  if (cell.mass + targetMass > largestFittingMass) return verdict('world-fit')
+  if (cell.mass + targetMass > (world.maxCellMass ?? largestFittingMass))
+    return verdict('world-fit')
   return verdict(undefined)
 }
 
 /** Whether a cell touching a hazard fractures on it, and how many equal pieces result. */
-export function hazardPieces(player: Player, cell: Cell, hazard: Entity, tick: number) {
+export function hazardPieces(
+  player: Player,
+  cell: Cell,
+  hazard: Entity,
+  tick: number,
+  maxCellMass = largestFittingMass,
+) {
   if (Math.hypot(cell.x - hazard.x, cell.y - hazard.y) > cell.radius + hazard.radius) return 0
   if (
     isPhased(player, tick) ||
     player.protectedUntil > tick ||
     cell.mass < rules.hazardMinMass ||
-    cell.mass + hazard.mass > largestFittingMass
+    cell.mass + hazard.mass > maxCellMass
   )
     return 0
   return Math.min(rules.hazardPieces, 1 + rules.maxCells - player.cells.size)

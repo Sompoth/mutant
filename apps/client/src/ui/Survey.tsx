@@ -1,5 +1,6 @@
+import { teamColor } from '../game/team-colors'
 import { useState } from 'react'
-import { arenaConfig, simulationConfig, fieldRewards } from '@mutant-io/game-config'
+import { simulationConfig, fieldRewards } from '@mutant-io/game-config'
 import type { LocalSession } from '../game/local-session'
 import { EventMapRegion } from './WorldEvents'
 import { Icon } from './Icons'
@@ -19,7 +20,7 @@ export function Leaderboard({ state }: { state: View }) {
         onClick={() => setOpen(!open)}
       >
         <Icon name="rank" size={14} />
-        <span>Leaderboard</span>
+        <span>{state.network?.team ? 'Team standings' : 'Leaderboard'}</span>
         <Icon name="chevron" size={12} />
       </button>
       {open && (
@@ -85,8 +86,8 @@ export function Leaderboard({ state }: { state: View }) {
 }
 
 export function Minimap({ state }: { state: View }) {
-  const x = (state.x * 100) / arenaConfig.size,
-    y = (state.y * 100) / arenaConfig.size,
+  const x = (state.x * 100) / state.arenaSize,
+    y = (state.y * 100) / state.arenaSize,
     w = state.viewWidth * 100,
     h = state.viewHeight * 100
   return (
@@ -112,7 +113,26 @@ export function Minimap({ state }: { state: View }) {
           strokeOpacity=".23"
           strokeWidth=".6"
         />
-        <EventMapRegion event={state.worldEvent} />
+        {state.survivalZone && (
+          <g fill="none" strokeWidth="1.2">
+            <circle
+              aria-label="Upcoming safe zone"
+              stroke="#e9b064"
+              strokeDasharray="2 2"
+              cx={(100 * state.survivalZone.nextX) / state.arenaSize}
+              cy={(100 * state.survivalZone.nextY) / state.arenaSize}
+              r={(100 * state.survivalZone.nextRadius) / state.arenaSize}
+            />
+            <circle
+              aria-label="Current safe zone"
+              stroke="#79e9d5"
+              cx={(100 * state.survivalZone.x) / state.arenaSize}
+              cy={(100 * state.survivalZone.y) / state.arenaSize}
+              r={(100 * state.survivalZone.radius) / state.arenaSize}
+            />
+          </g>
+        )}
+        <EventMapRegion event={state.worldEvent} size={state.arenaSize} />
         {state.bounty && (
           <g
             transform={`translate(${state.bounty.x * 100} ${state.bounty.y * 100})`}
@@ -129,8 +149,38 @@ export function Minimap({ state }: { state: View }) {
             <path d="M0 -3.2 3.2 0 0 3.2 -3.2 0Z" fill="none" stroke="#ffc66b" strokeWidth="1.2" />
           </g>
         )}
+        {state.network?.team?.zones.map((z) => (
+          <circle
+            key={'z' + z.id}
+            aria-label={'Resource zone ' + (z.id + 1) + (z.contested ? ' contested' : '')}
+            cx={(z.x * 100) / state.arenaSize}
+            cy={(z.y * 100) / state.arenaSize}
+            r={3.4}
+            fill={teamColor(z.owner)}
+            fillOpacity={0.42}
+            stroke={z.contested ? 'white' : teamColor(z.owner)}
+          />
+        ))}
+        {state.network?.team?.allies.map((a) => (
+          <path
+            key={a.owner}
+            aria-label={
+              'Teammate ' +
+              (state.network?.match?.seats.find((s) => s.owner === a.owner)?.name ?? '')
+            }
+            transform={
+              'translate(' +
+              (a.x * 100) / state.arenaSize +
+              ' ' +
+              (a.y * 100) / state.arenaSize +
+              ')'
+            }
+            d="M0 -2.3 2.3 1.8 -2.3 1.8Z"
+            fill={teamColor(state.network!.team!.side)}
+          />
+        ))}
         {state.contacts
-          .filter((c) => !c.local)
+          .filter((c) => !c.local && !state.network?.team?.allies.some((a) => a.owner === c.id))
           .map((c) => (
             <circle
               key={c.id}
@@ -138,7 +188,11 @@ export function Minimap({ state }: { state: View }) {
               cx={c.x * 100}
               cy={c.y * 100}
               r=".85"
-              fill="#bc9fe6"
+              fill={
+                state.network?.team
+                  ? teamColor(state.network.match?.seats.find((s) => s.owner === c.id)?.side ?? 0)
+                  : '#bc9fe6'
+              }
             >
               <title>
                 {c.name} · {c.cells} {c.cells === 1 ? 'cell' : 'cells'} · {Math.round(c.mass)} mass

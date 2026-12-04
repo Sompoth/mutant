@@ -1,4 +1,5 @@
 import { test, expect as browserExpect, type Page } from '@playwright/test'
+import type { ObserverView } from '@mutant-io/shared'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { testDatabase } from '../../apps/server/test/database.js'
 import { orderedLink } from '../performance/ordered-link.js'
@@ -252,9 +253,22 @@ test('private spectators can follow, switch and pan without taking a player seat
     await expect(follow.locator('option')).toHaveCount(3, { timeout: 15000 })
     await expect(camera).toBeVisible()
     for (const index of [1, 2]) {
-      const before = await camera.getAttribute('viewBox')
+      // The first player can spawn at the free camera's exact center.
+      const owner = await follow.locator('option').nth(index).getAttribute('value')
+      const response = viewer.waitForResponse((r) => {
+        const url = new URL(r.url())
+        return url.pathname.endsWith('/social/spectate') && url.searchParams.get('follow') === owner
+      })
       await follow.selectOption({ index })
-      await expect.poll(() => camera.getAttribute('viewBox')).not.toBe(before)
+      const frame = (await (await response).json()) as ObserverView
+      const cell = frame.cells.find((c) => c.owner === Number(owner))
+      expect(cell).toBeDefined()
+      expect(frame.x).toBeCloseTo(cell!.x, 5)
+      expect(frame.y).toBeCloseTo(cell!.y, 5)
+      await expect(camera).toHaveAttribute(
+        'viewBox',
+        [frame.x - 850, frame.y - 550, 1700, 1100].join(' '),
+      )
     }
     await follow.selectOption({ index: 0 })
     const old = await camera.getAttribute('viewBox')

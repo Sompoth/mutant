@@ -114,7 +114,7 @@ function record(value: unknown): value is Record<string, unknown> {
 function keys(value: Record<string, unknown>, allowed: readonly string[]) {
   return Object.keys(value).every((key) => allowed.includes(key))
 }
-function steering(value: unknown): value is Steering {
+function steering(value: unknown, size: number): value is Steering {
   if (!record(value)) return false
   if (value.mode === 'idle') return keys(value, ['mode'])
   if (
@@ -127,14 +127,10 @@ function steering(value: unknown): value is Steering {
     return false
   if (value.mode === 'direction') return Math.hypot(value.x, value.y) <= 1.000001
   return (
-    value.mode === 'target' &&
-    value.x >= 0 &&
-    value.y >= 0 &&
-    value.x <= arenaConfig.size &&
-    value.y <= arenaConfig.size
+    value.mode === 'target' && value.x >= 0 && value.y >= 0 && value.x <= size && value.y <= size
   )
 }
-export function isInputFrame(value: unknown): value is InputFrame {
+export function isInputFrame(value: unknown, size: number = arenaConfig.size): value is InputFrame {
   return (
     record(value) &&
     keys(value, [
@@ -157,7 +153,7 @@ export function isInputFrame(value: unknown): value is InputFrame {
     typeof value.seq === 'number' &&
     Number.isSafeInteger(value.seq) &&
     value.seq > 0 &&
-    steering(value.steering) &&
+    steering(value.steering, size) &&
     (value.tool === undefined || isCounterTool(value.tool)) &&
     (value.buyTool === undefined || isCounterTool(value.buyTool)) &&
     (value.buyAbility === undefined || isSpecies(value.buyAbility)) &&
@@ -170,12 +166,12 @@ export function isInputFrame(value: unknown): value is InputFrame {
       (value.tool === 'disruptor' &&
         record(value.toolTarget) &&
         keys(value.toolTarget, ['x', 'y']) &&
-        steering({ ...value.toolTarget, mode: 'target' }))) &&
+        steering({ ...value.toolTarget, mode: 'target' }, size))) &&
     (value.ejectTarget === undefined ||
       (value.eject === true &&
         record(value.ejectTarget) &&
         keys(value.ejectTarget, ['x', 'y']) &&
-        steering({ ...value.ejectTarget, mode: 'target' }))) &&
+        steering({ ...value.ejectTarget, mode: 'target' }, size))) &&
     (value.view === undefined || viewTick(value.view))
   )
 }
@@ -251,7 +247,10 @@ export function packControls(frames: readonly InputFrame[]): ControlBatch {
     }),
   }
 }
-export function unpackControls(value: unknown): InputFrame[] | undefined {
+export function unpackControls(
+  value: unknown,
+  size: number = arenaConfig.size,
+): InputFrame[] | undefined {
   if (
     !record(value) ||
     !keys(value, ['first', 'steps', 'view']) ||
@@ -276,7 +275,7 @@ export function unpackControls(value: unknown): InputFrame[] | undefined {
       seq: value.first + out.length,
       v: ARENA_PROTOCOL,
     }
-    if (!isInputFrame(cmd)) return
+    if (!isInputFrame(cmd, size)) return
     out.push(cmd)
   }
   return out

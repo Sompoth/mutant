@@ -69,3 +69,19 @@ it('caps concurrent room allocations and releases capacity on disposal', async (
   const next = await ArenaPeer.join(url, 'Next')
   await next.leave()
 })
+
+it('publishes measured event-loop delay only after a sampling window', async () => {
+  await expect
+    .poll(
+      async () => {
+        const values = await (await fetch(url + '/ops/metrics')).json()
+        return values.eventLoop
+      },
+      { timeout: 9000 },
+    )
+    .toMatchObject({
+      samples: expect.any(Number),
+      p95Ms: expect.any(Number),
+      maxMs: expect.any(Number),
+    })
+}, 10000)

@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { teamColor } from '../game/team-colors'
+import { MatchPanel } from './MatchPanel'
 import { RoomTools } from './RoomTools'
 import { NetworkDiagnostics } from './NetworkDiagnostics'
 import { signalLabels } from '@mutant-io/shared'
 import { LocalSession, trainingSteps } from '../game/local-session'
 import type { GameSession } from '../game/session'
 import { attachArenaInput } from '../input/arena-input'
-import { speciesRules } from '@mutant-io/game-config'
+import {
+  survivalPhaseNames,
+  survivalRules,
+  gameModes,
+  speciesRules,
+  simulationConfig,
+} from '@mutant-io/game-config'
 import { glyphFor } from '../rendering/cosmetic-marks'
 import { ArenaActionButton } from './ArenaActionButton'
 import { AbilityControl, EvolutionChoice } from './Evolution'
@@ -23,6 +31,7 @@ export function Sandbox({
   settings,
   audio,
   supplied,
+  playAgain,
   retry,
   tutorial = false,
 }: {
@@ -30,6 +39,7 @@ export function Sandbox({
   settings: PresentationSettings
   audio: ArenaAudio
   supplied?: GameSession
+  playAgain?: (() => void) | undefined
   retry?: (() => void) | undefined
   tutorial?: boolean
 }) {
@@ -50,6 +60,17 @@ export function Sandbox({
     (switching || (state.evolutionAvailable && !dismissed)) && (training === null || training === 4)
   const online = state.network
   const live = !online || online.state === 'live'
+  const match = online?.match
+  const playing = live && (!match || match.phase === 'active')
+  const showMatch = match && (match.phase !== 'active' || !state.alive) && (live || match.result)
+  const matchSeconds = match
+    ? Math.max(0, Math.ceil(((online?.matchDeadline ?? 0) - performance.now()) / 1000))
+    : 0
+  useEffect(() => {
+    setSwitching(false)
+    setDismissed(false)
+  }, [match?.round, match?.matchId])
+  const mode = session.world.arena.mode
   const surface = useRef<HTMLDivElement>(null)
   const respawnButton = useRef<HTMLButtonElement>(null)
   const [engine, setEngine] = useState<'loading' | 'ready' | 'failed'>('loading')
@@ -102,15 +123,107 @@ export function Sandbox({
         <div className="field-title arena-title">
           <div className="eyebrow">
             <span className="live-indicator" />
-            {online
-              ? online.privateRoom
-                ? 'Private arena'
-                : 'Public arena'
-              : tutorial
-                ? 'Training basin'
-                : 'Local sandbox'}
+            {match
+              ? match.mode === 'ranked-duel' && !match.queueConfirmed
+                ? 'Unrated Duel'
+                : gameModes[match.mode].name
+              : online
+                ? online.privateRoom
+                  ? 'Private arena'
+                  : 'Public arena'
+                : tutorial
+                  ? 'Training basin'
+                  : 'Local sandbox'}
           </div>
           <h1>{state.region}</h1>
+          {match?.phase === 'active' && (
+            <p className="arena-objective">
+              {mode.duel && (
+                <>
+                  <span aria-label="Round number">
+                    Round {match.round} of {match.maxRounds}
+                  </span>
+                  {' · '}
+                </>
+              )}
+              <span aria-label="Round timer">
+                {Math.floor(matchSeconds / 60)}:{String(matchSeconds % 60).padStart(2, '0')}{' '}
+                remaining
+              </span>
+              {mode.teamSize > 1 &&
+                ' · Team ' + match.seats.find((s) => s.owner === session.world.player.id)?.side}
+            </p>
+          )}
+          {match?.survival && state.survivalZone && (
+            <div className="survival-status hud-panel" aria-label="Survival status">
+              <strong>{survivalPhaseNames[state.survivalZone.phase]}</strong>
+              <span>{match.survival.remaining} remaining</span>
+              <span>
+                {state.survivalZone.stormTicksLeft
+                  ? 'Final storm'
+                  : state.survivalZone.shrinking
+                    ? 'Zone contracting'
+                    : 'Next contraction'}{' '}
+                · {Math.ceil(state.survivalZone.secondsToChange)}s
+              </span>
+              {state.survivalZone.phase === 4 &&
+                state.survivalZone.phaseSecondsLeft <= survivalRules.warningSeconds && (
+                  <b>Final collapse approaching</b>
+                )}
+              {state.survivalZone.phase === 5 &&
+                !state.survivalZone.stormTicksLeft &&
+                state.survivalZone.secondsToChange <= survivalRules.warningSeconds && (
+                  <b role="status">Final storm approaching · the entire arena will drain</b>
+                )}
+              {state.survivalZone.warning && <b role="status">Move toward the marked circle</b>}
+              {state.alive &&
+                [...session.world.player.cells].some(
+                  (c) =>
+                    Math.hypot(c.x - state.survivalZone!.x, c.y - state.survivalZone!.y) >
+                    state.survivalZone!.radius,
+                ) && <b>Outside safe zone · losing mass</b>}
+              {(state.survivalZone.phase === 1 || state.survivalZone.phase === 3) &&
+                match.survival.schedule[state.survivalZone.phase] -
+                  state.survivalZone.phaseSecondsLeft <
+                  survivalRules.supplyLifetimeSeconds && (
+                  <b>Supply bloom · food on every approach</b>
+                )}
+            </div>
+          )}
+          {online?.team && match?.phase === 'active' && (
+            <div className="duel-live team-status" aria-label="Team status">
+              <b style={{ color: teamColor(online.team.side) }}>Team {online.team.side}</b>
+              {match.seats
+                .filter((s) => s.side === online.team!.side && s.owner !== session.world.player.id)
+                .map((s) => (
+                  <span key={s.owner}>
+                    {s.name}
+                    {!s.connected
+                      ? ' · Offline'
+                      : online.team!.allies.some((a) => a.owner === s.owner)
+                        ? ' · Ally'
+                        : ' · Down'}
+                  </span>
+                ))}
+              {match.territoryTarget && <span>First to {match.territoryTarget}</span>}
+              {online.team.scores.map((s) => (
+                <span key={s.side} style={{ color: teamColor(s.side) }}>
+                  Team {s.side} · {s.points} pts
+                </span>
+              ))}
+              {online.team.zones.some((z) => z.contested) && <span>Territory contested</span>}
+            </div>
+          )}
+          {mode.duel && match?.phase === 'active' && (
+            <div className="duel-live" aria-label="Round score">
+              {match.seats.map((s) => (
+                <span key={s.owner}>
+                  {s.name} <b>{s.wins}</b>
+                  {!s.connected && ' · Reconnecting'}
+                </span>
+              ))}
+            </div>
+          )}
           <dl className="arena-vitals" aria-label="Player statistics">
             <div>
               <dt>Mass</dt>
@@ -119,10 +232,10 @@ export function Sandbox({
               </dd>
             </div>
             <div>
-              <dt>Rank</dt>
+              <dt>{match?.survival ? 'Field' : 'Rank'}</dt>
               <dd>
                 <output aria-label={online ? 'Room rank' : 'Local rank'}>
-                  {state.rank ? '#' + state.rank : '—'}
+                  {match?.survival ? match.seats.length : state.rank ? '#' + state.rank : '—'}
                 </output>
               </dd>
             </div>
@@ -139,7 +252,7 @@ export function Sandbox({
               </dd>
             </div>
           </dl>
-          {online?.progress === 'unavailable' && (
+          {!match && online?.progress === 'unavailable' && (
             <small className="progress-note">Guest progress unavailable this life</small>
           )}
           <p className="arena-objective">
@@ -151,7 +264,7 @@ export function Sandbox({
                   (state.cells > 1 ? 'Divided' : 'Single cell')
                 : 'Life ended'}
           </p>
-          {live && state.alive && (training === null || training === 4) && (
+          {playing && mode.abilities && state.alive && (training === null || training === 4) && (
             <button
               className="switch-ability hud-panel"
               aria-expanded={shopVisible}
@@ -187,7 +300,7 @@ export function Sandbox({
               <SandboxTools session={session} />
             )}
           </div>
-          {live && online && (
+          {playing && !showMatch && online && (
             <RoomTools
               network={online}
               session={session}
@@ -195,8 +308,10 @@ export function Sandbox({
               mute={() => settings.set({ muteSignals: !prefs.muteSignals })}
             />
           )}
-          {!tutorial && <Leaderboard state={state} />}
-          {import.meta.env.DEV && !tutorial && (
+          {!tutorial && !match?.survival && (!match || (playing && state.alive)) && (
+            <Leaderboard state={state} />
+          )}
+          {import.meta.env.DEV && !tutorial && !showMatch && (
             <div className="collision-toggle hud-panel">
               <label>
                 <input
@@ -243,9 +358,14 @@ export function Sandbox({
             </details>
           )}
         </div>
-        <Minimap state={state} />
-        {live && online && !prefs.muteSignals && (
+        {(!match || (playing && (state.alive || match.survival))) && <Minimap state={state} />}
+        {playing && !showMatch && online && !prefs.muteSignals && (
           <ul className="arena-signals" aria-live="polite">
+            {online.calls?.map((c) => (
+              <li key={'call' + c.owner}>
+                <strong>{match?.seats.find((s) => s.owner === c.owner)?.name}</strong> · {c.message}
+              </li>
+            ))}
             {online.signals?.map((s) => (
               <li key={s.owner}>
                 <strong>{s.name}</strong> · {glyphFor(session.appearances.get(s.owner)?.emote)}{' '}
@@ -262,7 +382,27 @@ export function Sandbox({
             {engine === 'loading' ? 'Opening arena…' : 'The arena renderer could not start.'}
           </div>
         )}
-        {!live && online && (
+        {showMatch && (
+          <MatchPanel
+            match={match}
+            owner={session.world.player.id}
+            seconds={matchSeconds}
+            waveSeconds={
+              online?.team?.respawnTick != null
+                ? Math.max(
+                    0,
+                    Math.ceil(
+                      (online.team.respawnTick - state.tick) / simulationConfig.ticksPerSecond,
+                    ),
+                  )
+                : undefined
+            }
+            confirm={(ready) => session.confirmMatch?.(ready)}
+            exit={onExit}
+            playAgain={playAgain}
+          />
+        )}
+        {!live && online && !showMatch && (
           <div className="death-panel hud-panel connection-panel" role="status">
             <h2>
               {online.state === 'lost'
@@ -282,7 +422,8 @@ export function Sandbox({
             </button>
           </div>
         )}
-        {live &&
+        {playing &&
+          !showMatch &&
           (state.alive ? (
             <>
               <div className="steering-card hud-panel">
@@ -307,7 +448,7 @@ export function Sandbox({
                 </p>
               </div>
               <Joystick session={session} />
-              {shopVisible && (
+              {mode.evolution && shopVisible && (
                 <EvolutionChoice
                   state={state}
                   close={closeShop}
@@ -319,14 +460,16 @@ export function Sandbox({
                   }}
                 />
               )}
-              <CounterTools
-                state={state}
-                buy={(id) => session.buyTool(id)}
-                cast={(id) => {
-                  session.useTool(id)
-                  surface.current?.focus({ preventScroll: true })
-                }}
-              />
+              {mode.abilities && (
+                <CounterTools
+                  state={state}
+                  buy={(id) => session.buyTool(id)}
+                  cast={(id) => {
+                    session.useTool(id)
+                    surface.current?.focus({ preventScroll: true })
+                  }}
+                />
+              )}
               {state.revealed && (
                 <div className="reveal-status" role="status">
                   Stealth revealed
@@ -385,13 +528,15 @@ export function Sandbox({
                     Cycle <kbd>E</kbd>
                   </button>
                 )}
-                <AbilityControl
-                  state={state}
-                  activate={() => {
-                    session.activateAbility()
-                    surface.current?.focus({ preventScroll: true })
-                  }}
-                />
+                {mode.abilities && (
+                  <AbilityControl
+                    state={state}
+                    activate={() => {
+                      session.activateAbility()
+                      surface.current?.focus({ preventScroll: true })
+                    }}
+                  />
+                )}
               </div>
             </>
           ) : (

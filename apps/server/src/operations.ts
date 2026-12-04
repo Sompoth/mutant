@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import type { Sql } from 'postgres'
 import { playtestEvents, validPlaytestVisit } from '@mutant-io/shared'
 import type { LobbyDirectory } from './lobby.js'
@@ -33,6 +34,9 @@ export class Operations {
     economyFailures: 0,
     receiptRetries: 0,
   }
+  private readonly loop = monitorEventLoopDelay({ resolution: 10 })
+  private readonly loopTimer: ReturnType<typeof setInterval>
+  private lastLoop: { samples: number; p95Ms: number; maxMs: number } | null = null
   private probe: Promise<boolean> | undefined
   private probeAt = 0
   private pruneAt = 0
@@ -41,7 +45,23 @@ export class Operations {
   constructor(
     private sql: Sql,
     private migrate: () => Promise<void>,
-  ) {}
+  ) {
+    this.loop.enable()
+    this.loopTimer = setInterval(() => {
+      if (this.loop.count)
+        this.lastLoop = {
+          samples: this.loop.count,
+          p95Ms: Number((this.loop.percentile(95) / 1e6).toFixed(3)),
+          maxMs: Number((this.loop.max / 1e6).toFixed(3)),
+        }
+      this.loop.reset()
+    }, 5000)
+    this.loopTimer.unref()
+  }
+  close() {
+    clearInterval(this.loopTimer)
+    this.loop.disable()
+  }
 
   log(event: string, fields: Record<string, number | string> = {}) {
     console.info(JSON.stringify({ time: new Date().toISOString(), event, ...fields }))
@@ -103,6 +123,7 @@ export class Operations {
           counts: this.counts,
           simulation: this.ticks.summary(),
           snapshot: this.snapshots.summary(),
+          eventLoop: this.lastLoop,
           playtest30Days: aggregates
             ? { public: funnel('public'), internal: funnel('internal') }
             : null,

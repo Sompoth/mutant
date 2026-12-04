@@ -1,6 +1,9 @@
 import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
+  MATCH_PROTOCOL,
+  matchRoomName,
+  type MatchState,
   decodeArenaFrame,
   hasInputAction,
   sameSteering,
@@ -10,6 +13,10 @@ import {
   ARENA_ROOM,
   PRIVATE_ARENA,
   type ArenaSignal,
+  type TeamUpdate,
+  mergeTeamView,
+  type TeamCall,
+  type TacticalMessage,
   type PrivateRoomInfo,
   type Signal,
   type RoomStandings,
@@ -17,6 +24,7 @@ import {
 } from '@mutant-io/shared'
 import {
   arenaConfig,
+  gameModes,
   networkConfig as net,
   simulationConfig,
   speciesRules,
@@ -32,6 +40,8 @@ import { trackPlaytest } from './playtest'
 
 export class OnlineSession extends GameSession {
   private room: Room | undefined
+  private hostMutes = new Set<number>()
+  private readonly teamMutes = new Map<number, { muted: boolean; sent: number }>()
   private meter = new ConnectionMeter()
   private detachMeter: (() => void) | undefined
   private outbox = new ControlOutbox()
@@ -59,7 +69,16 @@ export class OnlineSession extends GameSession {
   constructor(
     private nickname: string,
     private entry: ArenaEntry = { kind: 'quick' },
-    private replica = new ArenaReplica(),
+    private replica = new ArenaReplica(
+      undefined,
+      gameModes[
+        entry.kind === 'competitive'
+          ? entry.mode
+          : entry.kind === 'create' || entry.kind === 'invite'
+            ? 'private'
+            : 'endless'
+      ],
+    ),
   ) {
     super(replica.world)
     const url = new URL('/arena-net', location.href)
@@ -91,7 +110,9 @@ export class OnlineSession extends GameSession {
     this.publish()
     try {
       const e = this.entry
-      const credential = await arenaCredential(e.kind === 'invite' && e.accountRequired)
+      const credential = await arenaCredential(
+        (e.kind === 'invite' && e.accountRequired) || (e.kind === 'competitive' && 'grant' in e),
+      )
       if (generation !== this.generation) return
       const join = {
         v: ARENA_PROTOCOL,
@@ -101,12 +122,25 @@ export class OnlineSession extends GameSession {
       const room =
         e.kind === 'quick'
           ? await this.sdk.joinOrCreate(ARENA_ROOM, join)
-          : e.kind === 'create'
-            ? await this.sdk.create(PRIVATE_ARENA, { ...join, ticket: e.ticket })
-            : await this.sdk.joinById(
-                e.id,
-                e.kind === 'invite' ? { ...join, ticket: e.ticket } : join,
-              )
+          : e.kind === 'competitive'
+            ? 'grant' in e
+              ? await this.sdk.joinById(e.id, {
+                  ...join,
+                  mode: e.mode,
+                  matchVersion: MATCH_PROTOCOL,
+                  grant: e.grant,
+                })
+              : await this.sdk.joinOrCreate(matchRoomName(e.mode), {
+                  ...join,
+                  mode: e.mode,
+                  matchVersion: MATCH_PROTOCOL,
+                })
+            : e.kind === 'create'
+              ? await this.sdk.create(PRIVATE_ARENA, { ...join, ticket: e.ticket })
+              : await this.sdk.joinById(
+                  e.id,
+                  e.kind === 'invite' ? { ...join, ticket: e.ticket } : join,
+                )
       this.attach(room, generation)
     } catch (error) {
       if (this.generation === generation) {
@@ -142,6 +176,73 @@ export class OnlineSession extends GameSession {
     this.pingNonce = 0
     this.pings.clear()
     this.network!.ping = null
+    if (this.entry.kind === 'competitive')
+      room.onMessage('match-state', (state: MatchState) => {
+        const netState = this.network!,
+          last = netState.match
+        if (
+          this.room !== room ||
+          this.entry.kind !== 'competitive' ||
+          state.v !== MATCH_PROTOCOL ||
+          state.mode !== this.entry.mode ||
+          (last &&
+            (state.matchId !== last.matchId ||
+              state.revision < last.revision ||
+              (state.revision === last.revision && this.network?.state === 'live')))
+        )
+          return
+        if (last?.phase !== state.phase || last?.round !== state.round) {
+          this.stop()
+          this.reserved = []
+          this.outbox = new ControlOutbox()
+          this.lastIntent = undefined
+        }
+        this.replica.survivalSchedule =
+          state.phase === 'active' ? state.survival?.schedule : undefined
+        netState.match = state
+        netState.matchDeadline =
+          performance.now() + (state.remainingTicks * 1000) / simulationConfig.ticksPerSecond
+        if (this.world.arena.mode.teamSize > 1) {
+          this.world.arena.teams.clear()
+          for (const seat of state.seats)
+            if (seat.side) this.world.arena.teams.set(seat.owner, seat.side)
+        }
+        this.publish()
+      })
+    if (this.world.arena.mode.teamSize > 1) {
+      const authorized = (v: TeamUpdate | TeamCall) =>
+        this.room === room &&
+        this.network?.match?.matchId === v.matchId &&
+        this.world.arena.teams.get(this.world.player.id) === v.side
+      room.onMessage('team-view', (update: TeamUpdate) => {
+        if (!authorized(update) || (this.network!.team?.tick ?? -1) > update.tick) return
+        const view = mergeTeamView(this.network!.team, update)
+        this.hostMutes = new Set(view.muted)
+        const muted = new Set(view.muted)
+        for (const [owner, preference] of this.teamMutes) {
+          if (preference.muted) muted.add(owner)
+          else muted.delete(owner)
+        }
+        view.muted = [...muted]
+        this.network!.team = view
+        this.network!.calls =
+          this.network!.calls?.filter((c) => !view.muted.includes(c.owner)) ?? []
+        this.publish()
+      })
+      room.onMessage('team-call', (call: TeamCall) => {
+        if (
+          !authorized(call) ||
+          this.network!.team?.muted.includes(call.owner) ||
+          !this.world.arena.teammates(this.world.player.id, call.owner)
+        )
+          return
+        this.network!.calls = [
+          ...(this.network!.calls ?? []).filter((c) => c.owner !== call.owner),
+          call,
+        ]
+        this.publish()
+      })
+    }
     room.onMessage('room-info', (info: PrivateRoomInfo) => {
       if (this.room === room) {
         this.network!.privateRoom = info
@@ -160,9 +261,27 @@ export class OnlineSession extends GameSession {
       if (this.room !== room || wire.v !== ARENA_PROTOCOL || (!previous && !wire.baseline)) return
       const frame = decodeArenaFrame(wire, previous)
       const now = performance.now()
+      if (
+        this.world.arena.mode.respawn === 'team-wave' &&
+        previous &&
+        previous.self.bornAt !== frame.self.bornAt
+      ) {
+        this.stop()
+        this.reserved = []
+        this.outbox = new ControlOutbox()
+        this.lastIntent = undefined
+        this.predictionClock.prepaid = false
+      }
       if (!this.replica.apply(frame, now, this.reserved)) return
       previous = frame
       this.meter.snapshot(now, frame.timing)
+      if (this.teamMutes.size)
+        for (const [owner, pref] of this.teamMutes) {
+          if (this.hostMutes.has(owner) !== pref.muted && now - pref.sent >= 1000) {
+            this.sendOptional('team-mute', [owner, pref.muted])
+            pref.sent = now
+          }
+        }
       this.snapshotBytes = this.meter.lastBytes
       if (frame.baseline) trackPlaytest('join')
       if (frame.self.foodEaten) trackPlaytest('first_food')
@@ -179,6 +298,8 @@ export class OnlineSession extends GameSession {
           s.until > frame.tick &&
           (s.owner === frame.self.id || this.world.arena.players.has(s.owner)),
       )
+      if (this.network!.calls?.length)
+        this.network!.calls = this.network!.calls.filter((c) => c.until > frame.tick)
       if (frame.baseline) this.appearances.clear()
       for (const { id, equipped } of frame.appearances ?? []) this.appearances.set(id, equipped)
       for (const id of this.appearances.keys())
@@ -211,7 +332,10 @@ export class OnlineSession extends GameSession {
         this.predictionClock.prepaid = false
       }
       this.network!.state = 'live'
-      if (frame.baseline) this.startLoops()
+      if (frame.baseline) {
+        if (this.network!.match?.result) this.stopLoops()
+        else this.startLoops()
+      }
       this.network!.detail = ''
       for (const e of frame.events) {
         if (e.owner !== frame.self.id) continue
@@ -274,6 +398,11 @@ export class OnlineSession extends GameSession {
       this.detachMeter = undefined
       this.stop()
       this.network!.distortion = false
+      if (this.network!.match?.result) {
+        this.network!.ping = null
+        this.publish()
+        return
+      }
       this.network!.state = 'reconnecting'
       this.debugOpen = false
       this.network!.decisions = []
@@ -283,7 +412,11 @@ export class OnlineSession extends GameSession {
       this.expiryTimer = setTimeout(() => {
         if (generation !== this.generation) return
         this.dispose()
-        this.lost('Your room or reconnection window has ended. Join a new arena.')
+        this.lost(
+          this.world.arena.mode.duel
+            ? 'The host could not confirm a result. Reconnect time has ended.'
+            : 'Your room or reconnection window has ended. Join a new arena.',
+        )
       }, this.graceSeconds * 1000)
       void this.reconnect(room.reconnectionToken, generation)
     })
@@ -334,7 +467,8 @@ export class OnlineSession extends GameSession {
           if (reserved.seq > this.replica.acknowledged) this.predict(reserved)
         } else if (this.canIssue()) this.advance(this.sampleInput())
       }
-      this.replica.stepPredictionTime()
+      if (this.entry.kind !== 'competitive' || this.network?.match?.phase === 'active')
+        this.replica.stepPredictionTime()
     })
     this.transmitTimer = setInterval(
       () => this.transmit(true),
@@ -363,6 +497,7 @@ export class OnlineSession extends GameSession {
     return (
       this.room &&
       this.network?.state === 'live' &&
+      (this.entry.kind !== 'competitive' || this.network.match?.phase === 'active') &&
       this.world.player.diedAt === null &&
       this.replica.pending + this.reserved.length < net.maxPredictionHistory &&
       this.outbox.size < net.maxPredictionHistory
@@ -437,7 +572,13 @@ export class OnlineSession extends GameSession {
     const status = this.outbox.flush(
       now,
       () => this.meter.queued ?? 0,
-      (batch) => room.send('controls', batch),
+      (batch) => {
+        if (this.world.arena.mode.duel)
+          room.send('duel-controls', [this.network!.match!.round, batch])
+        else if (this.world.arena.mode.respawn === 'team-wave')
+          room.send('wave-controls', [this.world.player.bornAt, batch])
+        else room.send('controls', batch)
+      },
     )
     this.congested = status !== 'ready'
     if (status === 'reconnect') {
@@ -466,7 +607,11 @@ export class OnlineSession extends GameSession {
   }
   protected override present(ms: number) {
     this.replica.clock.advanceTo(performance.now())
-    this.replica.present(ms, this.currentSteering(), this.predictionClock.phase)
+    const steering =
+      this.entry.kind !== 'competitive' || this.network?.match?.phase === 'active'
+        ? this.currentSteering()
+        : undefined
+    this.replica.present(ms, steering, this.predictionClock.phase)
     this.frameMs = this.frameMs === null ? ms : this.frameMs + (ms - this.frameMs) * 0.12
   }
   protected override publish() {
@@ -567,10 +712,36 @@ export class OnlineSession extends GameSession {
   override moderate(action: 'kick' | 'ban', id: number) {
     this.sendOptional('room-control', { action, id })
   }
+  override teamCall(message: TacticalMessage) {
+    this.sendOptional('team-call', message)
+  }
+  override muteTeammate(owner: number, muted: boolean) {
+    const team = this.network?.team
+    if (
+      !team ||
+      !this.world.arena.teammates(this.world.player.id, owner) ||
+      owner === this.world.player.id
+    )
+      return
+    this.teamMutes.set(owner, { muted, sent: performance.now() })
+    team.muted = team.muted.filter((id) => id !== owner)
+    if (muted) {
+      team.muted.push(owner)
+      this.network!.calls = (this.network!.calls ?? []).filter((c) => c.owner !== owner)
+    }
+    this.publish()
+    this.sendOptional('team-mute', [owner, muted])
+  }
   override sendSignal(signal: Signal) {
     this.sendOptional('signal', signal)
   }
+  override confirmMatch(ready: boolean) {
+    const match = this.network?.match
+    if (match && (match.phase === 'ready' || match.phase === 'countdown'))
+      this.sendOptional('match-ready', { v: MATCH_PROTOCOL, matchId: match.matchId, ready })
+  }
   override respawn() {
+    if (this.world.arena.mode.respawn !== 'per-life') return
     if (this.network?.state !== 'live' || this.world.player.diedAt === null) return
     this.respawnRequested = true
     this.transmit()

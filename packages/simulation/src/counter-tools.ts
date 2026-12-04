@@ -8,6 +8,8 @@ import type { ArenaEvent, ToolPulse } from './events.js'
 import { ticksFor } from './fixed-step.js'
 
 export interface ToolWorld {
+  readonly size?: number
+  teammates?(a: number, b: number): boolean
   readonly index: SpatialHash<Entity>
   readonly players: ReadonlyMap<number, Player>
 }
@@ -27,12 +29,17 @@ export function traceDisruptor(
     dy = target ? target.y - origin.y : 0
   const length = Math.hypot(dx, dy)
   const aim = length ? { x: dx / length, y: dy / length } : caster.aim
-  moveWithinWalls(end, aim.x * reach, aim.y * reach, turns)
+  moveWithinWalls(end, aim.x * reach, aim.y * reach, turns, world.size)
   const ricochets: Point[] = []
   let from: Point = origin
   for (const to of [...turns, end]) {
     const hit = world.index.firstHit(from, to, rule.beamRadius, (body): body is Cell => {
-      if (body.kind !== 'cell' || body.owner === caster.id) return false
+      if (
+        body.kind !== 'cell' ||
+        body.owner === caster.id ||
+        world.teammates?.(caster.id, body.owner)
+      )
+        return false
       const target = world.players.get(body.owner)
       return !!target && !isPhased(target, tick) && target.protectedUntil <= tick
     })
@@ -103,7 +110,12 @@ function pulse(arena: Arena, caster: Player, event: ArenaEvent, tool: 'dust' | '
       origin.x + reach,
       origin.y + reach,
     )) {
-      if (cell.kind !== 'cell' || cell.owner === caster.id) continue
+      if (
+        cell.kind !== 'cell' ||
+        cell.owner === caster.id ||
+        arena.teammates(caster.id, cell.owner)
+      )
+        continue
       const rival = arena.players.get(cell.owner)!
       if (rival.protectedUntil > arena.tick) continue
       const distance = Math.hypot(cell.x - origin.x, cell.y - origin.y)

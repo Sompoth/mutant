@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { lockCompetitiveQueue } from '../ranked/duo.js'
 import type { Sql, TransactionSql } from 'postgres'
 import type { GroupKind, GroupView } from '@mutant-io/shared'
 import { AccountError } from '../progression/contracts.js'
@@ -73,6 +74,17 @@ export class Groups {
     where kind='clan' and (starts_with(lower(name),lower(${q})) or starts_with(tag,upper(${q}))) and not exists(select 1 from group_members m join blocks b on (b.actor=${owner} and b.target=m.account) or (b.target=${owner} and b.actor=m.account) where m.group_id=g.id) order by g.name limit 20`
   }
   private async admit(tx: TransactionSql, group: string, kind: GroupKind, owner: string) {
+    if (kind === 'party') {
+      const assigned =
+        await tx`select 1 from ranked_queue q join ranked_matches m on m.id=q.match_id
+        where (q.account=${owner} or q.account in (select account from group_members where group_id=${group}))
+        and m.phase in ('ready','creating','reserved','playing') and m.deadline>now() limit 1`
+      if (assigned.length)
+        throw new AccountError(
+          409,
+          'Finish or decline the competitive match before changing the party roster.',
+        )
+    }
     const [size] = await tx`select count(*)::int as n from group_members where group_id=${group}`
     if (size!.n >= (kind === 'party' ? 4 : 40)) throw new AccountError(409, 'This group is full.')
     if (
@@ -88,6 +100,8 @@ export class Groups {
     const kind = this.check(rawKind)
     try {
       return await this.sql.begin(async (tx) => {
+        if (kind === 'party' && ['create', 'accept', 'leave', 'disband', 'remove'].includes(action))
+          await lockCompetitiveQueue(tx)
         const [self] =
           await tx`select username from social_players where account=${owner} for update`
         if (!self?.username) throw bad('Choose a username in your profile first.')

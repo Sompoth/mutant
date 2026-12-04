@@ -6,7 +6,7 @@ import {
   type DuelCell,
   type DuelOwner,
 } from './absorption.js'
-import type { Cell, Player } from './entities.js'
+import { largestFittingMass, type Cell, type Player } from './entities.js'
 
 export function rewindTicks(ms: number) {
   if (!Number.isFinite(ms) || ms <= 0) return 0
@@ -16,6 +16,7 @@ export function rewindTicks(ms: number) {
 }
 
 interface Frame {
+  maxCellMass: number
   tick: number
   players: Map<number, DuelOwner>
   cells: Map<number, DuelCell>
@@ -43,10 +44,18 @@ export interface RewindDecision {
 /** Authoritative end-of-tick samples. Losing a cell, splitting or merging breaks its lineage. */
 export class AbsorptionHistory {
   private frames = new Map<number, Frame>()
+  clear() {
+    this.frames.clear()
+  }
   forget(id: number) {
     for (const frame of this.frames.values()) frame.cells.delete(id)
   }
-  record(tick: number, cap: number, owners: ReadonlyMap<number, Player>) {
+  record(
+    tick: number,
+    cap: number,
+    owners: ReadonlyMap<number, Player>,
+    maxCellMass = largestFittingMass,
+  ) {
     for (const old of this.frames.keys()) if (old <= tick - cap) this.frames.delete(old)
     if (!cap) return
     const players = new Map<number, DuelOwner>(),
@@ -62,7 +71,7 @@ export class AbsorptionHistory {
       for (const { id, kind, owner, bornAt, x, y, radius, mass } of p.cells)
         cells.set(id, { id, kind, owner, bornAt, x, y, radius, mass })
     }
-    this.frames.set(tick, { tick, players, cells })
+    this.frames.set(tick, { tick, players, cells, maxCellMass })
   }
 
   check(

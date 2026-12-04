@@ -118,24 +118,25 @@ export interface Player extends ReturnType<typeof neutralEvolution> {
   lastSpecies: Species | null
 }
 
-export const largestFittingMass = (rules.size / (2 * rules.radiusPerSqrtMass)) ** 2
+export const fittingMass = (size: number) => (size / (2 * rules.radiusPerSqrtMass)) ** 2
+export const largestFittingMass = fittingMass(rules.size)
 
 export function radiusForMass(mass: number) {
   if (!Number.isFinite(mass) || mass <= 0) throw new RangeError('Mass must be positive and finite')
   return Math.sqrt(mass) * rules.radiusPerSqrtMass
 }
 
-export function setMass(cell: Cell, mass: number) {
+export function setMass(cell: Cell, mass: number, size: number = rules.size) {
   const radius = radiusForMass(mass)
   cell.radius = radius
   cell.mass = mass
-  confine(cell)
+  confine(cell, size)
 }
 
-export function confine(body: Disc) {
-  const inset = Math.min(body.radius, rules.size / 2)
-  body.x = Math.max(inset, Math.min(rules.size - inset, body.x))
-  body.y = Math.max(inset, Math.min(rules.size - inset, body.y))
+export function confine(body: Disc, size: number = rules.size) {
+  const inset = Math.min(body.radius, size / 2)
+  body.x = Math.max(inset, Math.min(size - inset, body.x))
+  body.y = Math.max(inset, Math.min(size - inset, body.y))
 }
 
 export function rankingMass(mass: number) {

@@ -6,7 +6,7 @@ import {
   type DirectoryView,
   type Launch,
 } from '@mutant-io/shared'
-import { speciesChoices, speciesRules } from '@mutant-io/game-config'
+import { gameModes, speciesChoices, speciesRules } from '@mutant-io/game-config'
 import { usesLabel } from '../game/arena-hud'
 import type { PresentationSettings } from '../game/preferences'
 import { loadDirectory, prepareEntry, type ArenaEntry } from '../network/lobby'
@@ -26,11 +26,13 @@ export function Lobby({
   online,
   practice,
   tutorial,
+  ranked,
 }: {
   settings: PresentationSettings
   online: (entry: ArenaEntry) => void
   practice: () => void
   tutorial: () => void
+  ranked: (mode: import('@mutant-io/shared').QueueMode) => void
 }) {
   const { nickname } = useSyncExternalStore(settings.subscribe, settings.get)
   const [code, setCode] = useState(
@@ -127,6 +129,13 @@ export function Lobby({
               : 'Checking population…'}
         </p>
         <nav className="lobby-links" aria-label="Arena lobby">
+          {directory?.rankedQueue && (
+            <button onClick={() => ranked('ranked-duel')}>Ranked Duel</button>
+          )}
+          {directory?.survivalQueue && (
+            <button onClick={() => ranked('ranked-survival')}>Ranked Survival</button>
+          )}
+          {directory?.duoQueue && <button onClick={() => ranked('duo-battle')}>Duo Battle</button>}
           {panels.slice(0, 3).map((p) => (
             <button
               key={p}
@@ -153,6 +162,90 @@ export function Lobby({
         <FieldDialog title={panel} close={close}>
           {panel === 'Public rooms' && (
             <>
+              {directory?.rankedQueue && (
+                <div className="room-row">
+                  <div>
+                    <strong>Ranked Duel</strong>
+                    <small>Seasonal rating · Solo matchmaking</small>
+                  </div>
+                  <button
+                    className="practice-entry"
+                    onClick={() => {
+                      close()
+                      ranked('ranked-duel')
+                    }}
+                  >
+                    Join Ranked Duel
+                  </button>
+                </div>
+              )}
+              {directory?.duoQueue && (
+                <div className="room-row">
+                  <div>
+                    <strong>Duo Battle</strong>
+                    <small>Ranked 2v2 · Solo or two-player party</small>
+                  </div>
+                  <button
+                    onClick={() => {
+                      close()
+                      ranked('duo-battle')
+                    }}
+                  >
+                    Find Duo Battle
+                  </button>
+                </div>
+              )}
+              {directory?.survivalQueue && (
+                <div className="room-row">
+                  <div>
+                    <strong>Ranked Survival</strong>
+                    <small>{directory.survivalPlayers} players · Solo placement ladder</small>
+                  </div>
+                  <button
+                    onClick={() => {
+                      close()
+                      ranked('ranked-survival')
+                    }}
+                  >
+                    Find Ranked Survival
+                  </button>
+                </div>
+              )}
+              {directory?.competitiveModes?.map((mode) => (
+                <div className="room-row" key={mode}>
+                  <div>
+                    <strong>
+                      {mode === 'ranked-duel' ? 'Unrated Duel' : gameModes[mode].name}
+                    </strong>
+                    <small>
+                      {gameModes[mode].duel
+                        ? (gameModes[mode].duel === 'ai'
+                            ? '1 player vs AI · Unrated'
+                            : '2 human players · Unrated') + ' · Best of three'
+                        : (gameModes[mode].minPlayers === gameModes[mode].maxPlayers
+                            ? mode === 'team-wars'
+                              ? (directory.teamWarsPlayers ?? gameModes[mode].minPlayers)
+                              : mode === 'ranked-survival'
+                                ? directory.survivalPlayers
+                                : gameModes[mode].minPlayers
+                            : gameModes[mode].minPlayers + '–' + gameModes[mode].maxPlayers) +
+                          ' players · ' +
+                          gameModes[mode].durationSeconds! / 60 +
+                          ' min' +
+                          (gameModes[mode].teamSize > 1 || mode === 'ranked-survival'
+                            ? ' · Unrated preview'
+                            : '')}
+                    </small>
+                  </div>
+                  <button
+                    disabled={busy}
+                    className="practice-entry"
+                    onClick={() => void enter({ kind: 'competitive', mode })}
+                  >
+                    Join {mode === 'ranked-duel' ? 'Unrated Duel' : gameModes[mode].name}
+                  </button>
+                </div>
+              ))}
               {directory?.rooms.map((room) => (
                 <div key={room.id} className="room-row">
                   <div>

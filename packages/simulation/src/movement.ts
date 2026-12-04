@@ -68,6 +68,7 @@ export function moveCell(
   player?: Player,
   tick = 0,
   turns?: Point[],
+  size: number = rules.size,
 ) {
   const ability = activeAbility(player, tick)
   const speed = movementSpeed(cell.mass, player, tick)
@@ -82,7 +83,7 @@ export function moveCell(
       cell.radius * evolutionConfig.dashStepRadiusFraction,
     )
     const aim = dashHeading(cell, player, tick - 1)
-    const bounce = moveWithinWalls(cell, aim.x * stride, aim.y * stride, turns)
+    const bounce = moveWithinWalls(cell, aim.x * stride, aim.y * stride, turns, size)
     cell.vx = aim.x * speed * bounce.x
     cell.vy = aim.y * speed * bounce.y
     cell.impulseX = cell.impulseY = 0
@@ -116,6 +117,7 @@ export function moveCell(
     (cell.vx + cell.impulseX) * dt,
     (cell.vy + cell.impulseY) * dt,
     turns,
+    size,
   )
   const drag = Math.exp(-rules.impulseDrag * dt)
   cell.vx *= bounce.x
@@ -126,7 +128,14 @@ export function moveCell(
 }
 
 /** Soft separation for a pair that is still on its merge cooldown. */
-export function separateSiblings(a: Cell, b: Cell, dx: number, dy: number, distance: number) {
+export function separateSiblings(
+  a: Cell,
+  b: Cell,
+  dx: number,
+  dy: number,
+  distance: number,
+  size: number = rules.size,
+) {
   const fraction = b.mass / (a.mass + b.mass)
   const separation = (a.radius + b.radius - distance) * Math.min(1, rules.separationPerSecond * dt)
   const sx = distance ? dx / distance : 1,
@@ -135,8 +144,8 @@ export function separateSiblings(a: Cell, b: Cell, dx: number, dy: number, dista
   a.y -= sy * separation * fraction
   b.x += sx * separation * (1 - fraction)
   b.y += sy * separation * (1 - fraction)
-  confine(a)
-  confine(b)
+  confine(a, size)
+  confine(b, size)
 }
 export function updateAim(player: Player, steering: Steering, center: Point) {
   const aim = aimVector(steering, center)

@@ -155,6 +155,12 @@ export function Profile({
               {skin && <CosmeticPreview item={skin} />}
             </div>
           </div>
+          {data.competitive && (
+            <p className="ranked-profile-summary">
+              Ranked Duel · {data.competitive.rank} · {data.competitive.rating} rating ·{' '}
+              {data.competitive.season}
+            </p>
+          )}
           <div className="xp-line">
             <span>Level {data.level}</span>
             <span>{data.xp} lifetime XP</span>

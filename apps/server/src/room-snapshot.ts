@@ -86,6 +86,12 @@ export class InterestView {
       let event = source
       const own = event.owner === player.id
       if (!own) {
+        if (
+          arena.mode.respawn !== 'per-life' &&
+          !player.cells.size &&
+          (arena.mode.survival || event.victimOwner !== player.id)
+        )
+          continue
         if (isHidden(arena.players.get(event.owner), arena.tick)) continue
         if (event.pulses) {
           const pulses = event.pulses.filter((p) => pulseInView(p, center, extent, extent))
@@ -139,13 +145,14 @@ export class InterestView {
     const nearby = this.next
     nearby.clear()
     let distortion = false
-    arena.index.queryInto(
-      nearby,
-      center.x - extent,
-      center.y - extent,
-      center.x + extent,
-      center.y + extent,
-    )
+    if (player.cells.size || arena.mode.respawn === 'per-life')
+      arena.index.queryInto(
+        nearby,
+        center.x - extent,
+        center.y - extent,
+        center.x + extent,
+        center.y + extent,
+      )
     for (const c of player.cells) nearby.set(c.id, c)
     const bodies: Entity[] = [],
       movedFood: FoodMove[] = [],
@@ -255,6 +262,7 @@ export class InterestView {
     this.known = nearby
     const { cells: _cells, ...self } = player
     void _cells
+    if (arena.mode.teamSize > 1) self.bestRank = null
     const forms: ArenaSnapshot['forms'] = []
     for (const id of this.visibleOwners) {
       const p = arena.players.get(id)
@@ -272,6 +280,12 @@ export class InterestView {
     const events: ArenaEvent[] = []
     for (const event of this.events.splice(0)) {
       if (event.owner !== player.id) {
+        if (
+          arena.mode.respawn !== 'per-life' &&
+          !player.cells.size &&
+          (arena.mode.survival || event.victimOwner !== player.id)
+        )
+          continue
         if (isHidden(arena.players.get(event.owner), arena.tick)) continue
         if (event.kind === 'ability-end' && phaseForm(event.species)) {
           const body = nearby.get(event.cellId)

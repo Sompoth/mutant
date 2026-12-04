@@ -49,7 +49,13 @@ export class CombatRecords {
     let nearest = Infinity,
       attacker: Player | undefined
     for (const c of arena.index.query(center.x - r, center.y - r, center.x + r, center.y + r)) {
-      if (c.kind !== 'cell' || c.owner === p.id || c.mass < center.mass * ratio) continue
+      if (
+        c.kind !== 'cell' ||
+        c.owner === p.id ||
+        arena.teammates(c.owner, p.id) ||
+        c.mass < center.mass * ratio
+      )
+        continue
       const d = Math.hypot(center.x - c.x, center.y - c.y)
       if (
         !d ||

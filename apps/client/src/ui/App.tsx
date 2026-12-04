@@ -9,14 +9,18 @@ import { FullscreenButton } from './FullscreenButton'
 import { Icon } from './Icons'
 import { useObservation } from './useObservation'
 import { Lobby } from './Lobby'
+import type { QueueMode } from '@mutant-io/shared'
 import type { ArenaEntry } from '../network/lobby'
 import { Sandbox } from './Sandbox'
 import { observePlaytest, trackPlaytest } from '../network/playtest'
 
 import { consumeAccountLink, field } from '../network/social'
+const RankedLobby = lazy(() => import('./RankedLobby'))
 const FieldBook = lazy(() => import('./FieldBook'))
 const OnlineArena = lazy(() => import('./OnlineArena'))
 export function App() {
+  const [rankedOpen, showRanked] = useState<QueueMode | null>(null)
+  const [duelVisit, setDuelVisit] = useState(0)
   const [playing, setPlaying] = useState<'local' | 'tutorial' | ArenaEntry | null>(null)
   const [accountLink, setAccountLink] = useState(consumeAccountLink)
   const [networkOpen, openNetwork] = useState(
@@ -108,6 +112,13 @@ export function App() {
           }
         >
           <OnlineArena
+            key={duelVisit}
+            playAgain={() => {
+              if ('grant' in playing) {
+                setPlaying(null)
+                showRanked(playing.mode)
+              } else setDuelVisit((n) => n + 1)
+            }}
             nickname={prefs.nickname}
             entry={playing}
             settings={settings}
@@ -132,11 +143,37 @@ export function App() {
         <Observation
           health={health}
           settings={settings}
+          ranked={showRanked}
           onStart={(entry) => {
             audio.unlock()
             setPlaying(entry)
           }}
         />
+      )}
+      {rankedOpen && (
+        <Suspense
+          fallback={
+            <p role="status" className="arena-notice">
+              Opening ranked lobby…
+            </p>
+          }
+        >
+          <RankedLobby
+            mode={rankedOpen}
+            changeMode={showRanked}
+            reduced={settings.reduced}
+            close={() => showRanked(null)}
+            join={(entry) => {
+              showRanked(null)
+              audio.unlock()
+              setPlaying(entry)
+            }}
+            account={() => {
+              showRanked(null)
+              openNetwork(true)
+            }}
+          />
+        </Suspense>
       )}
       {networkOpen && (
         <Suspense
@@ -179,8 +216,10 @@ function Observation({
   health,
   settings,
   onStart,
+  ranked,
 }: {
   health: ServerHealth
+  ranked: (mode: QueueMode) => void
   settings: PresentationSettings
   onStart: (entry: 'local' | 'tutorial' | ArenaEntry) => void
 }) {
@@ -209,6 +248,7 @@ function Observation({
           <Lobby
             settings={settings}
             online={onStart}
+            ranked={ranked}
             practice={() => onStart('local')}
             tutorial={() => onStart('tutorial')}
           />

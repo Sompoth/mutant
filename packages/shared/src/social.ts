@@ -39,6 +39,7 @@ export interface HistoryPage {
   next: string | null
 }
 export interface FieldProfile {
+  competitive?: { season: string; rank: string; rating: number; games: number }
   player: PlayerCard
   level: number
   xp: number

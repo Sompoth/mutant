@@ -29,6 +29,8 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true,
         deviceScaleFactor: 2,
+        // Keep DOM traces and failure screenshots. Continuous canvas filmstrips stall touch teardown.
+        trace: { mode: 'retain-on-failure', screenshots: false },
       },
     },
     ...(process.env.SOCIAL_WEBKIT === 'true'

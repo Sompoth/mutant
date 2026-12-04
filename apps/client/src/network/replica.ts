@@ -1,5 +1,9 @@
+import { survivalZone, survivalDrain } from '@mutant-io/simulation'
+import type { SurvivalSchedule } from '@mutant-io/game-config'
 import {
   arenaConfig,
+  gameModes,
+  type GameModeRules,
   counterTools,
   isCounterTool,
   isSpecies,
@@ -85,12 +89,12 @@ const projectileBase = -(2 ** 48)
  * acknowledged frames confirm or reject each prediction; remote bodies interpolate.
  */
 export class ArenaReplica {
-  readonly world = { arena: new Arena(0, 0), player: owner(0) }
+  readonly world: { arena: Arena; player: Player }
   private history: InputFrame[] = []
   private samples = new Map<number, Sample[]>()
   private offsets = new Map<number, Point>()
   private remoteOffsets = new Map<number, Point>()
-  private readonly ejections = new EjectionPrediction(this.world.arena)
+  private readonly ejections: EjectionPrediction
   readonly clock = new SnapshotClock()
   readonly interactions = new InteractionPredictionManager()
   correction: number | null = null
@@ -112,7 +116,13 @@ export class ArenaReplica {
   duelOwner(id: number) {
     return id === this.world.player.id ? this.authoritativeOwner : this.world.arena.players.get(id)
   }
-  constructor(private readonly now: () => number = () => performance.now()) {}
+  constructor(
+    private readonly now: () => number = () => performance.now(),
+    mode: GameModeRules = gameModes.endless,
+  ) {
+    this.world = { arena: new Arena(0, 0, mode.events, mode), player: owner(0) }
+    this.ejections = new EjectionPrediction(this.world.arena)
+  }
   private project() {
     this.forecast.clear()
     if (!this.renderSteering) return
@@ -120,7 +130,15 @@ export class ArenaReplica {
       center = groupCenter(player)
     for (const c of player.cells) {
       const next = { ...c }
-      moveCell(next, this.renderSteering, center, player, this.localTick + 1)
+      moveCell(
+        next,
+        this.renderSteering,
+        center,
+        player,
+        this.localTick + 1,
+        undefined,
+        this.world.arena.size,
+      )
       this.forecast.set(c.id, next)
     }
   }
@@ -128,6 +146,8 @@ export class ArenaReplica {
   private lastAck = 0
   private latestStamp = -Infinity
   private credited = 0
+  survivalSchedule: SurvivalSchedule | undefined
+  private readonly stormLoss = new Map<number, number>()
   private preview: PredictedGroup | undefined
   get localTick() {
     return this.latest + this.history.length - this.credited
@@ -165,7 +185,7 @@ export class ArenaReplica {
   visualBody(e: Entity): Entity {
     const base = this.preview?.byId.get(e.id) ?? e
     if (base.kind !== 'cell' || base.owner !== this.world.player.id) return base
-    const extra = this.preview?.growth.get(base.id) ?? 0
+    const extra = (this.preview?.growth.get(base.id) ?? 0) - (this.stormLoss.get(base.id) ?? 0)
     if (!extra) return base
     const mass = Math.max(1, base.mass + extra)
     return { ...base, mass, radius: radiusForMass(mass) }
@@ -205,7 +225,7 @@ export class ArenaReplica {
   }
   private move(input: InputFrame, tick: number, fresh = false) {
     const player = this.world.player
-    if (fresh && (input.evolve || input.cycle)) {
+    if (fresh && this.world.arena.mode.evolution && (input.evolve || input.cycle)) {
       const species = input.evolve ?? nextPurchased(player),
         cell = player.cells.values().next().value
       if (
@@ -226,12 +246,14 @@ export class ArenaReplica {
       )
         this.emit('evolve', cell, cell, { species, inputSeq: input.seq, provisional: true })
     }
-    if (fresh && input.ability && !input.evolve && !input.cycle) this.anticipateAbility(input, tick)
+    if (fresh && this.world.arena.mode.abilities && input.ability && !input.evolve && !input.cycle)
+      this.anticipateAbility(input, tick)
     const split =
       input.split && (fresh || this.interactions.oldest('split', (p) => p.seq === input.seq))
     const eject =
       input.eject && (fresh || this.interactions.oldest('eject', (p) => p.seq === input.seq))
-    if ((split || eject) && player.cells.size) this.preview ??= new PredictedGroup(player)
+    if ((split || eject) && player.cells.size)
+      this.preview ??= new PredictedGroup(player, this.world.arena.size)
     if (this.preview) {
       const group = this.preview
       const pose = group.player
@@ -269,19 +291,27 @@ export class ArenaReplica {
           for (const p of this.interactions.values()) {
             if (p.kind !== 'eject' || p.seq !== input.seq) continue
             const cell = group.byId.get(p.cellId)
-            if (cell) setMass(cell, Math.max(1, cell.mass + p.mass))
+            if (cell) setMass(cell, Math.max(1, cell.mass + p.mass), this.world.arena.size)
           }
       }
-      moveGroup(pose, input.steering, tick, center)
+      moveGroup(pose, input.steering, tick, center, this.world.arena.size)
     }
-    moveGroup(player, input.steering, tick)
+    moveGroup(player, input.steering, tick, undefined, this.world.arena.size)
+    if (this.survivalSchedule) {
+      const zone = survivalZone(this.world.arena.size, tick, this.survivalSchedule)
+      for (const c of this.preview?.player.cells ?? player.cells) {
+        const loss = this.stormLoss.get(c.id) ?? 0
+        const change = survivalDrain({ x: c.x, y: c.y, mass: Math.max(1, c.mass - loss) }, zone)
+        if (change) this.stormLoss.set(c.id, loss + change)
+      }
+    }
     for (const c of player.cells) this.world.arena.index.update(c)
     if (!fresh) {
       for (const p of this.interactions.values())
         if (p.seq === input.seq) this.applyContact(p, tick)
       return
     }
-    if (input.tool) this.anticipateTool(input.tool, input, tick)
+    if (this.world.arena.mode.abilities && input.tool) this.anticipateTool(input.tool, input, tick)
     this.anticipateContacts(input, tick)
     this.anticipateGate(input, tick)
   }
@@ -374,6 +404,7 @@ export class ArenaReplica {
         radiusForMass(mass - arenaConfig.ejectMass),
         group.aim,
         input,
+        this.world.arena.size,
       )
       const p = this.track({
         kind: 'eject',
@@ -386,7 +417,7 @@ export class ArenaReplica {
       })
       if (!p) continue
       ejected = p
-      setMass(cell, mass + p.mass)
+      setMass(cell, mass + p.mass, this.world.arena.size)
       this.ejections.launch(projectile)
       this.emit('eject', cell, projectile, { inputSeq: input.seq })
     }
@@ -394,7 +425,8 @@ export class ArenaReplica {
   }
   /** Present a reserved counter edge without simulating another movement tick. */
   previewQueuedTool(input: InputFrame, stepsAhead: number) {
-    if (input.tool) this.anticipateTool(input.tool, input, this.localTick + stepsAhead)
+    if (this.world.arena.mode.abilities && input.tool)
+      this.anticipateTool(input.tool, input, this.localTick + stepsAhead)
   }
   private anticipateTool(tool: CounterTool, input: InputFrame, tick: number) {
     const player = this.world.player
@@ -425,7 +457,11 @@ export class ArenaReplica {
   private *contacts(cell: Cell, group: Player, tick: number) {
     const drift = (arenaConfig.ejectImpulse * (this.clock.delayMs + net.extrapolationMs)) / 1000
     const r = cell.radius + arenaConfig.hazardRadius + drift
-    const view = { tick, players: this.world.arena.players }
+    const view = {
+      tick,
+      players: this.world.arena.players,
+      maxCellMass: this.world.arena.maxCellMass,
+    }
     for (const target of this.bodiesIn(cell.x - r, cell.y - r, cell.x + r, cell.y + r)) {
       if (target.kind === 'cell' || this.interactions.claimed(target.id)) continue
       if (target.kind === 'pellet' && this.hiddenPellet(target.id)) continue
@@ -434,7 +470,13 @@ export class ArenaReplica {
       const actor = this.preview?.byId.get(cell.id) ?? cell
       if (target.kind === 'hazard') {
         const hazard = { ...target, ...at }
-        const pieces = hazardPieces(this.preview?.player ?? group, actor, hazard, tick)
+        const pieces = hazardPieces(
+          this.preview?.player ?? group,
+          actor,
+          hazard,
+          tick,
+          this.world.arena.maxCellMass,
+        )
         if (pieces) yield { target, body: hazard, pieces }
       } else if (!absorptionVerdict(view, actor, target, at).reason)
         yield { target, body: { ...target, x: at.x, y: at.y }, pieces: 0 }
@@ -513,7 +555,7 @@ export class ArenaReplica {
           cellId: cell.id,
           target: body.id,
           ...(pieces ? { body, pieces } : {}),
-          ...(body.kind === 'food' && body.pickup
+          ...(this.world.arena.mode.abilities && body.kind === 'food' && body.pickup
             ? { pickup: body.pickup, aim: { ...group.aim } }
             : {}),
           mass: pieces ? 0 : body.mass,
@@ -536,7 +578,7 @@ export class ArenaReplica {
   }
   private applyContact(p: PendingInteraction, tick: number) {
     if (p.kind !== 'feed' && p.kind !== 'fracture') return
-    this.preview ??= new PredictedGroup(this.world.player)
+    this.preview ??= new PredictedGroup(this.world.player, this.world.arena.size)
     if (p.body && p.pieces) this.preview.fracture(p.cellId, p.body, p.seq, tick, p.pieces)
     else this.preview.growth.set(p.cellId, (this.preview.growth.get(p.cellId) ?? 0) + p.mass)
     if (p.pickup)
@@ -837,6 +879,7 @@ export class ArenaReplica {
       }
     }
     this.preview = undefined
+    this.stormLoss.clear()
     const first = this.history[this.credited]?.seq ?? Infinity
     for (const p of this.interactions.values())
       if (p.seq < first) {
@@ -951,7 +994,7 @@ export class ArenaReplica {
         : 0
     const weight = Math.min(1, 2 - closest)
     const clamp = (v: number) =>
-      Math.max(rival.radius, Math.min(arenaConfig.size - rival.radius, v))
+      Math.max(rival.radius, Math.min(this.world.arena.size - rival.radius, v))
     return {
       x: clamp(buffered.x + weight * (rival.x + ux * travel - buffered.x)),
       y: clamp(buffered.y + weight * (rival.y + uy * travel - buffered.y)),
@@ -983,7 +1026,7 @@ export class ArenaReplica {
       const pose = { ...body },
         turns: Point[] = []
       for (let step = 0; step < Math.ceil(ahead); step++) {
-        if (pose.kind === 'hazard') stepHazard(pose)
+        if (pose.kind === 'hazard') stepHazard(pose, this.world.arena.size)
         else stepPellet(pose, turns, this.world.arena.worldEvents)
       }
       const t = ahead - (Math.ceil(ahead) - 1)
@@ -1003,7 +1046,8 @@ export class ArenaReplica {
     )
       return a
     const t = ahead / (a.tick - prev.tick)
-    const clamp = (v: number) => Math.max(body.radius, Math.min(arenaConfig.size - body.radius, v))
+    const clamp = (v: number) =>
+      Math.max(body.radius, Math.min(this.world.arena.size - body.radius, v))
     return { x: clamp(a.x + (a.x - prev.x) * t), y: clamp(a.y + (a.y - prev.y) * t) }
   }
 }

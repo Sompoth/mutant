@@ -32,7 +32,7 @@ progression.outbox.onRetry = () => {
     operations.log('receipt_retry', { attempts: operations.counts.receiptRetries })
 }
 void repository.ready().catch(() => operations.log('storage_unavailable'))
-const { multiplayer } = createGameServer({
+const { multiplayer, ranked } = createGameServer({
   handleSignals: true,
   operations,
   progression,
@@ -44,7 +44,11 @@ const { multiplayer } = createGameServer({
 multiplayer.onShutdown(async () => {
   operations.log('shutdown')
   await progression.outbox.close()
-  await sql.end()
+  try {
+    await ranked?.close()
+  } finally {
+    await sql.end()
+  }
 })
 try {
   await multiplayer.listen(port, host)

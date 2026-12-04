@@ -31,9 +31,10 @@ export function moveWithinWalls(
   dx: number,
   dy: number,
   turns?: Point[],
+  size: number = arenaConfig.size,
 ): Readonly<Point> {
-  const low = Math.min(body.radius, arenaConfig.size / 2)
-  const high = arenaConfig.size - low
+  const low = Math.min(body.radius, size / 2)
+  const high = size - low
   if (high === low) {
     body.x = body.y = low
     return pinned

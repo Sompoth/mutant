@@ -169,7 +169,8 @@ describe('PostgreSQL progression', () => {
       db.sql`update currency_ledger set amount=amount where account=${account}`,
     ).rejects.toThrow(/append only/)
     expect(await reconcile(db.sql)).toHaveLength(0)
-    await migrate(db.sql)
+    await Promise.all([migrate(db.sql), migrate(db.sql)])
+    expect(await db.sql`select version from schema_versions where version=8`).toHaveLength(1)
     expect(await db.sql`select id from cosmetic_catalog`).toHaveLength(12)
   })
   it('recovers a durably queued life after a real failed transaction, including an ambiguous replay', async () => {
@@ -196,4 +197,54 @@ describe('PostgreSQL progression', () => {
     expect(p.coins).toBeGreaterThan(0)
     expect(await reconcile(db.sql)).toHaveLength(0)
   })
+})
+
+it('recovers a rated result after storage failure and serializes overlapping matches', async () => {
+  const db = await testDatabase()
+  try {
+    const a = await db.repo.authenticate(await db.repo.session()),
+      b = await db.repo.authenticate(await db.repo.session())
+    const receipt = {
+      kind: 'duel' as const,
+      id: randomUUID(),
+      accounts: [a, b] as const,
+      firstScore: 1 as const,
+    }
+    await db.sql`alter table duel_results add constraint test_rank_storage check(first_rating<>1016) not valid`
+    let saved = false
+    db.service.outbox.enqueue(receipt, () => {
+      saved = true
+    })
+    await db.service.outbox.flush()
+    expect(saved).toBe(false)
+    expect(await readdir(db.directory)).toContain(receipt.id + '.json')
+    expect(
+      (await db.sql`select duel_rating from profiles where id=${a}`)[0]!.duel_rating,
+    ).toBeNull()
+    await db.service.outbox.close()
+    await db.sql`alter table duel_results drop constraint test_rank_storage`
+    await db.repo.recordDuel(receipt)
+    const recovered = new ReceiptOutbox(db.repo, db.directory)
+    await recovered.flush()
+    await recovered.close()
+    expect(await readdir(db.directory)).toEqual([])
+    const other = {
+      ...receipt,
+      id: randomUUID(),
+      accounts: [b, a] as const,
+      firstScore: 0.5 as const,
+    }
+    await Promise.all([
+      db.repo.recordDuel(receipt),
+      db.repo.recordDuel(other),
+      db.repo.recordDuel(other),
+    ])
+    expect(await db.sql`select id from duel_results`).toHaveLength(2)
+    const rating = await db.sql`select sum(duel_rating)::int as total from profiles`
+    expect(rating[0]!.total).toBe(2000)
+    expect(await reconcile(db.sql)).toEqual([])
+    expect(await db.sql`select id from life_receipts`).toHaveLength(0)
+  } finally {
+    await db.close()
+  }
 })

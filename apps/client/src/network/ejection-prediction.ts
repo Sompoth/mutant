@@ -35,15 +35,18 @@ export class EjectionPrediction {
   private readonly flights = new Map<number, Flight>()
   private readonly confirmed = new Map<number, Flight>()
   private readonly hazards = new Map<number, HazardPose>()
-  private index = new SpatialHash<Entity>()
+  private readonly index: SpatialHash<Entity>
   /** Keep advancing a confirmed push on its original clock until the hazard settles. */
   private readonly pushes = new Map<number, { tickOffset: number; restingSince?: number }>()
   private readonly offsets = new Map<number, Point>()
-  private readonly events = new WorldEvents(0, 'off')
+  private readonly events: WorldEvents
   private readonly turns: Point[] = []
   private step = 0
   private alpha = 0
-  constructor(private readonly arena: Arena) {}
+  constructor(private readonly arena: Arena) {
+    this.index = new SpatialHash<Entity>(arena.size)
+    this.events = new WorldEvents(0, 'off', arena.size)
+  }
 
   launch(origin: Pellet) {
     if (!this.flights.size && !this.pushes.size)
@@ -76,7 +79,7 @@ export class EjectionPrediction {
     for (const id of this.flights.keys()) this.cancel(id)
     this.pushes.clear()
     this.hazards.clear()
-    this.index = new SpatialHash<Entity>()
+    this.index.clear()
     this.offsets.clear()
   }
 
@@ -93,7 +96,7 @@ export class EjectionPrediction {
   private sample(pose: Pellet | Hazard): Point {
     const at = { x: pose.x, y: pose.y, radius: pose.radius }
     const dt = this.alpha / simulationConfig.ticksPerSecond
-    moveWithinWalls(at, pose.vx * dt, pose.vy * dt)
+    moveWithinWalls(at, pose.vx * dt, pose.vy * dt, undefined, this.arena.size)
     const offset = this.offsets.get(pose.id)
     return { x: at.x + (offset?.x ?? 0), y: at.y + (offset?.y ?? 0) }
   }
@@ -126,7 +129,7 @@ export class EjectionPrediction {
   }
 
   private seedHazards(first: number, hostTick: number, hitAt: Map<number, number>) {
-    this.index = new SpatialHash<Entity>()
+    this.index.clear()
     this.hazards.clear()
     for (const hazard of this.arena.hazards) {
       const push = this.pushes.get(hazard.id)
@@ -193,7 +196,7 @@ export class EjectionPrediction {
     this.offsets.clear()
     if (!this.flights.size && !this.pushes.size) {
       this.hazards.clear()
-      this.index = new SpatialHash<Entity>()
+      this.index.clear()
       return
     }
     this.seedHazards(first, tick, hitAt)
@@ -215,7 +218,7 @@ export class EjectionPrediction {
   private advance(t: number) {
     for (const h of this.hazards.values()) {
       if (t <= h.sampleStep || (!h.pose.vx && !h.pose.vy)) continue
-      stepHazard(h.pose)
+      stepHazard(h.pose, this.arena.size)
       this.index.update(h.pose)
     }
     for (const f of this.flights.values()) {

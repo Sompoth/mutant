@@ -12,7 +12,10 @@ interface Bounds {
 export class SpatialHash<T extends Disc> {
   private buckets = new Map<number, Set<T>>()
   private membership = new Map<number, Bounds>()
-  private readonly stride = Math.ceil(arenaConfig.size / arenaConfig.bucketSize) + 1
+  private readonly stride: number
+  constructor(size: number = arenaConfig.size) {
+    this.stride = Math.ceil(size / arenaConfig.bucketSize) + 1
+  }
 
   private range(left: number, top: number, right: number, bottom: number): Bounds {
     const bucket = (position: number) =>

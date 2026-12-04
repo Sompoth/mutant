@@ -62,7 +62,10 @@ function closestDistance(a: TimedPoint[], b: TimedPoint[]) {
 /** One fixed step of actual cell travel. Split spawns, merge snaps and separation are discrete. */
 export class RivalMotion {
   private readonly byId = new Map<number, CellPath>()
-  private readonly index = new SpatialHash<CellPath>()
+  private readonly index: SpatialHash<CellPath>
+  constructor(size: number = arenaConfig.size) {
+    this.index = new SpatialHash<CellPath>(size)
+  }
   clear() {
     this.byId.clear()
     this.index.clear()
@@ -117,7 +120,12 @@ export class RivalMotion {
     if (path) this.index.remove(path)
     this.byId.delete(id)
   }
-  contact(cell: Cell, target: Cell, requiredRatio: number): SweptContact {
+  contact(
+    cell: Cell,
+    target: Cell,
+    requiredRatio: number,
+    maxCellMass = largestFittingMass,
+  ): SweptContact {
     const a = this.byId.get(cell.id),
       b = this.byId.get(target.id)
     // Splits, merges and defenses invalidate the path. A nutrient pickup can neither erase
@@ -128,7 +136,7 @@ export class RivalMotion {
     const rivalMass = Math.max(b.startMass, b.endMass, target.mass)
     if (hunterMass < rivalMass * requiredRatio)
       return { reason: 'mass-ratio', ratio: hunterMass / rivalMass }
-    if (Math.max(a.startMass, a.endMass, cell.mass) + rivalMass > largestFittingMass)
+    if (Math.max(a.startMass, a.endMass, cell.mass) + rivalMass > maxCellMass)
       return { reason: 'world-fit' }
     const reach = radiusForMass(hunterMass) - radiusForMass(rivalMass) * arenaConfig.consumeDepth
     let distance = closestDistance(a.points, b.points)

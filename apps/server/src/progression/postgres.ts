@@ -1,8 +1,11 @@
+import { SeasonalRatings } from '../ranked/ratings.js'
+import { readRankedSettings } from '../ranked/config.js'
 import { randomUUID } from 'node:crypto'
 import { digest, token } from './tokens.js'
 import type { Sql, TransactionSql } from 'postgres'
 import {
   achievements,
+  duelConfig,
   fieldLimits,
   fieldRewards,
   cosmeticCatalog,
@@ -13,7 +16,12 @@ import {
   type MissionId,
 } from '@mutant-io/game-config'
 import type { GuestProfile, LifeStats } from '@mutant-io/shared'
-import { AccountError, type LifeReceipt, type ProgressRepository } from './contracts.js'
+import {
+  AccountError,
+  type CompetitiveReceipt,
+  type LifeReceipt,
+  type ProgressRepository,
+} from './contracts.js'
 import { migrate } from './schema.js'
 
 const utcDay = (time: Date) => time.toISOString().slice(0, 10)
@@ -61,7 +69,7 @@ async function validatedStats(tx: TransactionSql, account: string) {
         coalesce(sum(food),0)::int as food, coalesce(sum(humans),0)::int as humans,
         coalesce(sum(bots),0)::int as bots, coalesce(sum(events),0)::int as events,
         coalesce(max(peak),0)::int as peak, coalesce(max(seconds),0)::int as "bestSeconds", min(rank) as "bestRank",coalesce(max(best_streak),0)::int as "bestStreak",coalesce(max(best_multi),0)::int as "bestMulti",coalesce(sum(escapes),0)::int as escapes,
-        (coalesce(sum(xp),0)+(select coalesce(sum(xp),0) from mission_claims where account=${account}))::int as xp
+        (coalesce(sum(xp),0)+(select coalesce(sum(xp),0) from mission_claims where account=${account})+(select coalesce(sum(xp),0) from survival_awards where account=${account} and not reversed))::int as xp
         from life_receipts where account=${account}`
   const { xp, ...stats } = s as LifeStats & { xp: number }
   return {
@@ -73,12 +81,16 @@ async function validatedStats(tx: TransactionSql, account: string) {
   }
 }
 export class PostgresProgress implements ProgressRepository {
+  readonly rankings: SeasonalRatings
   private migration: Promise<void> | undefined
   constructor(
     readonly sql: Sql,
     readonly developmentGrants = false,
     private now = () => new Date(),
-  ) {}
+    rankedSettings = readRankedSettings(),
+  ) {
+    this.rankings = new SeasonalRatings(sql, rankedSettings)
+  }
   ready() {
     return (this.migration ??= migrate(this.sql).catch((error: unknown) => {
       this.migration = undefined
@@ -137,16 +149,50 @@ export class PostgresProgress implements ProgressRepository {
   }
   async admit(ticket: string) {
     return this.transact(async (tx) => {
-      const [row] = await tx`delete from arena_tickets t using guest_sessions s
-        where t.digest=${digest(ticket)} and t.session_digest=s.digest and t.expires_at>${this.now()} and s.expires_at>${this.now()}
-        returning s.account,s.digest,s.authenticated_at,s.expires_at`
+      const [row] = await tx`delete from arena_tickets t using guest_sessions s, profiles p
+        where p.id=s.account and t.digest=${digest(ticket)} and t.session_digest=s.digest and t.expires_at>${this.now()} and s.expires_at>${this.now()}
+        returning s.account,s.digest,s.authenticated_at,s.expires_at,p.duel_rating`
       if (!row) throw new AccountError(401, 'Arena credential expired. Please rejoin.')
       const account = String(row.account)
       return {
+        ...(row.authenticated_at && row.duel_rating != null
+          ? { duelRating: Number(row.duel_rating) }
+          : {}),
         account,
         sessionDigest: String(row.digest),
         ...(row.authenticated_at ? { expiresAt: new Date(row.expires_at).getTime() } : {}),
         appearance: await appearance(tx, account),
+      }
+    })
+  }
+  async recordDuel(duel: CompetitiveReceipt) {
+    if (duel.kind !== 'duel' || duel.season !== undefined) {
+      await this.ready()
+      await this.rankings.settle(duel)
+      return
+    }
+    const [a, b] = duel.accounts
+    await this.transact(async (tx) => {
+      // One lock order for concurrent matches. The unique result and both ratings commit together.
+      const rows =
+        await tx`select id,duel_rating,closed_at from profiles where id in (${a},${b}) order by id for update`
+      if (rows.length !== 2 || rows.some((r) => r.closed_at)) return
+      const balance = (id: string) =>
+        Number(rows.find((r) => r.id === id)!.duel_rating ?? duelConfig.initialRating)
+      const first = balance(a),
+        second = balance(b)
+      const expected = 1 / (1 + 10 ** ((second - first) / duelConfig.ratingScale))
+      const change = Math.round(duelConfig.ratingK * (duel.firstScore - expected))
+      const inserted =
+        await tx`insert into duel_results(id,first_account,second_account,first_score,first_rating,second_rating)
+        values(${duel.id},${a},${b},${duel.firstScore},${first + change},${second - change}) on conflict(id) do nothing returning id`
+      if (inserted.length) {
+        for (const [account, rating, score] of [
+          [a, first + change, duel.firstScore],
+          [b, second - change, 1 - duel.firstScore],
+        ] as const)
+          await tx`insert into competitive_ratings(account,mode,season,rating,wins,losses,draws) values(${account},'ranked-duel','preseason',${rating},${Number(score === 1)},${Number(score === 0)},${Number(score === 0.5)}) on conflict(account,mode,season) do update set rating=excluded.rating,wins=competitive_ratings.wins+excluded.wins,losses=competitive_ratings.losses+excluded.losses,draws=competitive_ratings.draws+excluded.draws`
+        await tx`update profiles set duel_rating=case when id=${a} then ${first + change}::int else ${second - change}::int end where id in (${a},${b})`
       }
     })
   }

@@ -7,6 +7,7 @@ import {
 } from '@mutant-io/game-config'
 import {
   groupCenter,
+  duelSpawn,
   rankingMass,
   isHidden,
   ticksFor,
@@ -152,11 +153,28 @@ export class BotPopulation {
     })
     return player
   }
+  addDuelOpponent() {
+    const arena = this.arena
+    const player = arena.addPlayer(duelSpawn(arena.size, true))
+    this.members.set(player.id, {
+      player,
+      brain: new BotBrain('Hunter', this.difficulty, arena.size),
+      name: 'Practice AI',
+      retryAt: 0,
+    })
+    return player
+  }
+  resetDuelOpponent() {
+    for (const bot of this.members.values())
+      bot.brain = new BotBrain(bot.brain.personality, this.difficulty, this.arena.size)
+  }
   /** Human seats include disconnected reservations. Bots never consume a matchmaking seat. */
-  control(humans: readonly Player[], inputs: Map<number, PlayerInput>) {
+  control(humans: readonly Player[], inputs: Map<number, PlayerInput>, managePopulation = true) {
     const arena = this.arena
     const spawned =
-      arena.tick % tuning.populationIntervalTicks === 0 ? this.adjust(humans) : undefined
+      managePopulation && arena.tick % tuning.populationIntervalTicks === 0
+        ? this.adjust(humans)
+        : undefined
     if (spawned) shieldSpawn(arena, spawned, this.protectionSeconds)
     this.decisionsThisTick = 0
     const bots = [...this.members.values()]

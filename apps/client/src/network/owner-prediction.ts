@@ -23,12 +23,13 @@ export function moveGroup(
   steering: Steering,
   tick: number,
   center: Point = groupCenter(player),
+  size: number = rules.size,
 ) {
   updateAim(player, steering, center)
   for (const cell of player.cells) {
     cell.previousX = cell.x
     cell.previousY = cell.y
-    moveCell(cell, steering, center, player, tick)
+    moveCell(cell, steering, center, player, tick, undefined, size)
   }
   const cells = [...player.cells]
   for (const [i, a] of cells.entries())
@@ -38,7 +39,7 @@ export function moveGroup(
       const dx = b.x - a.x,
         dy = b.y - a.y,
         d = Math.hypot(dx, dy)
-      if (d < a.radius + b.radius) separateSiblings(a, b, dx, dy, d)
+      if (d < a.radius + b.radius) separateSiblings(a, b, dx, dy, d, size)
     }
 }
 
@@ -48,7 +49,10 @@ export class PredictedGroup {
   readonly byId = new Map<number, Cell>()
   readonly growth = new Map<number, number>()
   private ordinals = new Map<number, number>()
-  constructor(source: Player) {
+  constructor(
+    source: Player,
+    private readonly size: number = rules.size,
+  ) {
     this.player = {
       ...source,
       aim: { ...source.aim },
@@ -62,7 +66,7 @@ export class PredictedGroup {
     this.ordinals.set(seq, ordinal + 1)
     const pose = splitLaunch(parent, angle, impulse)
     const child = { ...parent, ...pose, id: -(seq * rules.maxCells + ordinal), bornAt: tick }
-    confine(child)
+    confine(child, this.size)
     child.previousX = child.x
     child.previousY = child.y
     this.player.cells.add(child)
@@ -89,7 +93,7 @@ export class PredictedGroup {
       if (player.cells.size >= rules.maxCells) break
       if (parent.mass < rules.minSplitMass || !allow(parent)) continue
       parent.mergeAt = mergeReadyAt(parent.mass, player, tick)
-      setMass(parent, parent.mass / 2)
+      setMass(parent, parent.mass / 2, this.size)
       const child = this.launch(
         parent,
         angle,
@@ -109,11 +113,11 @@ export class PredictedGroup {
     if (!parent || !this.player.cells.has(parent)) return false
     const pieces = Math.min(count, 1 + rules.maxCells - this.player.cells.size)
     const angle = hazardAngle(parent, hazard)
-    setMass(parent, parent.mass + hazard.mass)
+    setMass(parent, parent.mass + hazard.mass, this.size)
     if (pieces > 1) {
       const mass = parent.mass / pieces
       parent.mergeAt = mergeReadyAt(parent.mass, this.player, tick)
-      setMass(parent, mass)
+      setMass(parent, mass, this.size)
       const share = this.shareGrowth(parent, pieces)
       for (let i = 0; i < pieces - 1; i++) {
         const child = this.launch(

@@ -1,3 +1,4 @@
+import { ratingTier } from '@mutant-io/game-config'
 import type { Sql, TransactionSql } from 'postgres'
 import { restrictedName } from '@mutant-io/shared'
 import type { HistoryRow, PlayerCard, SocialMe } from '@mutant-io/shared'
@@ -132,13 +133,26 @@ export class Profiles {
         !(p.visibility === 'friends' && (await friends(this.sql, owner, p.account))))
     )
       throw missing()
-    const [profile, likes, recent] = await Promise.all([
+    const settings = this.repo.rankings.settings
+    const [profile, likes, recent, standing] = await Promise.all([
       this.repo.publicStats(p.account),
       this
         .sql`select form from life_receipts,unnest(species) form where account=${p.account} group by form order by count(*) desc,form limit 1`,
       this.history(p.account, 'public', null, 4),
+      this
+        .sql`select rating,wins+losses+draws games from competitive_ratings where account=${p.account} and mode='ranked-duel' and season=${settings.season}`,
     ])
     return {
+      ...(standing[0]
+        ? {
+            competitive: {
+              season: settings.season,
+              rating: standing[0].rating,
+              games: standing[0].games,
+              rank: ratingTier(standing[0].rating, standing[0].games, settings),
+            },
+          }
+        : {}),
       player: card(p),
       level: profile.level,
       xp: profile.xp,

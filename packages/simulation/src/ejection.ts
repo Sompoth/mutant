@@ -24,6 +24,7 @@ export function launchPellet(
   remainingRadius: number,
   heading: Point,
   input: PlayerInput,
+  size: number = rules.size,
 ): Pellet {
   const target =
     input.ejectTarget ?? (input.steering.mode === 'target' ? input.steering : undefined)
@@ -50,15 +51,15 @@ export function launchPellet(
     edibleByOwnerAt: tick + ticksFor(rules.ejectOwnerGrace),
     expiresAt: tick + ticksFor(rules.ejectLifetime),
   }
-  confine(pellet)
+  confine(pellet, size)
   return pellet
 }
 
-export function stepHazard(hazard: Hazard) {
+export function stepHazard(hazard: Hazard, size: number = rules.size) {
   hazard.previousX = hazard.x
   hazard.previousY = hazard.y
   if (!hazard.vx && !hazard.vy) return
-  const bounce = moveWithinWalls(hazard, hazard.vx * dt, hazard.vy * dt)
+  const bounce = moveWithinWalls(hazard, hazard.vx * dt, hazard.vy * dt, undefined, size)
   hazard.vx *= hazardDrag * bounce.x
   hazard.vy *= hazardDrag * bounce.y
   if (Math.hypot(hazard.vx, hazard.vy) < 1) hazard.vx = hazard.vy = 0
@@ -69,7 +70,7 @@ export function stepPellet(pellet: Pellet, turns: Point[], events: WorldEvents) 
   pellet.previousX = pellet.x
   pellet.previousY = pellet.y
   turns.length = 0
-  const bounce = moveWithinWalls(pellet, pellet.vx * dt, pellet.vy * dt, turns)
+  const bounce = moveWithinWalls(pellet, pellet.vx * dt, pellet.vy * dt, turns, events.size)
   pellet.vx *= pelletDrag * bounce.x
   pellet.vy *= pelletDrag * bounce.y
   if (events.pulling) {

@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { matchMaker } from '@colyseus/core'
+import type { CompetitiveMode } from '@mutant-io/game-config'
 import { AccountError } from './progression/contracts.js'
 import { isIP } from 'node:net'
 import {
@@ -32,9 +33,14 @@ type Grant = {
 interface SocialRoom {
   owner(account: string): { host: boolean } | undefined
   banned(account: string): boolean
-  observe(x: number, y: number, follow: number): ObserverView
+  observe?(x: number, y: number, follow: number): ObserverView
 }
-type Listing = { read: () => LobbyRoom; rules: Rules | undefined; social?: SocialRoom }
+type Listing = {
+  competitive?: boolean
+  read: () => LobbyRoom
+  rules: Rules | undefined
+  social?: SocialRoom
+}
 class LobbyError extends Error {
   constructor(
     readonly status: number,
@@ -67,7 +73,13 @@ export class LobbyDirectory {
   constructor(
     private capacity?: number,
     private trustedProxy = false,
+    private previewModes: readonly CompetitiveMode[] = [],
   ) {}
+  rankedAvailable = false
+  survivalAvailable = false
+  survivalPlayers?: number
+  duoAvailable = false
+  teamWarsPlayers?: number
   partyEligible?: (group: string, account: string) => Promise<boolean>
   private rooms = new Map<string, Listing>()
   get roomCount() {
@@ -87,8 +99,14 @@ export class LobbyDirectory {
   private attempts = new Map<string, { count: number; until: number }>()
   private key = randomBytes(32)
   readonly region = process.env.ARENA_REGION?.trim() || null
-  register(id: string, read: Listing['read'], rules?: Rules, social?: SocialRoom) {
-    this.rooms.set(id, { read, rules, ...(social ? { social } : {}) })
+  register(
+    id: string,
+    read: Listing['read'],
+    rules?: Rules,
+    social?: SocialRoom,
+    competitive = false,
+  ) {
+    this.rooms.set(id, { read, rules, competitive, ...(social ? { social } : {}) })
   }
   remove(id: string) {
     this.rooms.delete(id)
@@ -298,6 +316,7 @@ export class LobbyDirectory {
     )
     if (
       !listing?.rules ||
+      !listing.social?.observe ||
       typeof password !== 'string' ||
       password.length > 64 ||
       listing.social?.banned(account) ||
@@ -325,7 +344,7 @@ export class LobbyDirectory {
       w.viewId !== viewId ||
       w.expires <= Date.now() ||
       !r?.rules?.spectators ||
-      !r.social ||
+      !r.social?.observe ||
       r.social.banned(account)
     )
       throw new AccountError(404, 'Spectator session ended.')
@@ -334,11 +353,17 @@ export class LobbyDirectory {
   }
   private list(): DirectoryView {
     const data: DirectoryView = { rooms: [], humans: 0, bots: 0 }
-    for (const { read, rules } of this.rooms.values()) {
+    if (this.teamWarsPlayers) data.teamWarsPlayers = this.teamWarsPlayers
+    if (this.survivalAvailable) data.survivalQueue = true
+    if (this.survivalPlayers) data.survivalPlayers = this.survivalPlayers
+    if (this.duoAvailable) data.duoQueue = true
+    if (this.rankedAvailable) data.rankedQueue = true
+    if (this.previewModes.length) data.competitiveModes = this.previewModes
+    for (const { read, rules, competitive } of this.rooms.values()) {
       const row = read()
       data.humans += row.humans
       data.bots += row.bots
-      if (!rules) data.rooms.push(row)
+      if (!rules && !competitive) data.rooms.push(row)
     }
     return data
   }

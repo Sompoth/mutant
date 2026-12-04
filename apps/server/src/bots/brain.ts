@@ -38,51 +38,9 @@ interface Decision {
   input: PlayerInput
 }
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
-function bounded(p: Point, inset: number = tuning.edgeClearance) {
-  return {
-    x: Math.max(inset, Math.min(rules.size - inset, p.x)),
-    y: Math.max(inset, Math.min(rules.size - inset, p.y)),
-  }
-}
-function canReachPrey(lead: Cell, target: Entity) {
-  const inset = Math.max(tuning.edgeClearance, lead.radius + tuning.edgeRecoveryMargin)
-  if (Math.min(target.x, target.y, rules.size - target.x, rules.size - target.y) >= inset)
-    return true
-  // A target past the turning point must be edible from the accessible side.
-  const contact = lead.radius - target.radius * rules.consumeDepth - rules.targetDeadZone
-  return distance(bounded(target, inset), target) <= contact
-}
 function direction(a: Point, b: Point) {
   const d = distance(a, b) || 1
   return { x: (b.x - a.x) / d, y: (b.y - a.y) / d }
-}
-function towards(activity: BotActivity, point: Point, targetId?: number): Decision {
-  return {
-    activity,
-    ...(targetId === undefined ? {} : { targetId }),
-    input: { steering: { mode: 'target', ...bounded(point) } },
-  }
-}
-function fleePoint(origin: Point, threat: Point) {
-  const heading = Math.atan2(origin.y - threat.y, origin.x - threat.x)
-  let best = origin,
-    score = -Infinity
-  for (const turn of tuning.escapeTurns) {
-    const p = bounded({
-      x: origin.x + Math.cos(heading + turn) * tuning.escapeDistance,
-      y: origin.y + Math.sin(heading + turn) * tuning.escapeDistance,
-    })
-    const clearance = Math.min(p.x, p.y, rules.size - p.x, rules.size - p.y, tuning.escapeDistance)
-    const utility =
-      distance(p, threat) +
-      tuning.escapeTravelWeight * distance(p, origin) +
-      tuning.escapeClearanceWeight * clearance
-    if (utility > score) {
-      score = utility
-      best = p
-    }
-  }
-  return best
 }
 function obstruction(origin: Point, goal: Point, hazards: Hazard[], radius: number) {
   const step = direction(origin, goal),
@@ -113,7 +71,54 @@ export class BotBrain {
   constructor(
     readonly personality: BotPersonality,
     readonly difficulty: BotDifficulty,
+    private readonly size: number = rules.size,
   ) {}
+  private bounded(p: Point, inset: number = tuning.edgeClearance) {
+    return {
+      x: Math.max(inset, Math.min(this.size - inset, p.x)),
+      y: Math.max(inset, Math.min(this.size - inset, p.y)),
+    }
+  }
+
+  private canReachPrey(lead: Cell, target: Entity) {
+    const inset = Math.max(tuning.edgeClearance, lead.radius + tuning.edgeRecoveryMargin)
+    if (Math.min(target.x, target.y, this.size - target.x, this.size - target.y) >= inset)
+      return true
+    // A target past the turning point must be edible from the accessible side.
+    const contact = lead.radius - target.radius * rules.consumeDepth - rules.targetDeadZone
+    return distance(this.bounded(target, inset), target) <= contact
+  }
+
+  private towards(activity: BotActivity, point: Point, targetId?: number): Decision {
+    return {
+      activity,
+      ...(targetId === undefined ? {} : { targetId }),
+      input: { steering: { mode: 'target', ...this.bounded(point) } },
+    }
+  }
+
+  private fleePoint(origin: Point, threat: Point) {
+    const heading = Math.atan2(origin.y - threat.y, origin.x - threat.x)
+    let best = origin,
+      score = -Infinity
+    for (const turn of tuning.escapeTurns) {
+      const p = this.bounded({
+        x: origin.x + Math.cos(heading + turn) * tuning.escapeDistance,
+        y: origin.y + Math.sin(heading + turn) * tuning.escapeDistance,
+      })
+      const clearance = Math.min(p.x, p.y, this.size - p.x, this.size - p.y, tuning.escapeDistance)
+      const utility =
+        distance(p, threat) +
+        tuning.escapeTravelWeight * distance(p, origin) +
+        tuning.escapeClearanceWeight * clearance
+      if (utility > score) {
+        score = utility
+        best = p
+      }
+    }
+    return best
+  }
+
   private get profile() {
     return botProfiles[this.personality]
   }
@@ -166,7 +171,7 @@ export class BotBrain {
       if (
         !passive &&
         lead.mass >= other.mass * absorptionRatio(rival, arena.tick) &&
-        canReachPrey(lead, other)
+        this.canReachPrey(lead, other)
       ) {
         const value =
           ((this.profile.pursuit * other.mass) / (d + tuning.preyDistanceBias)) *
@@ -185,23 +190,26 @@ export class BotBrain {
       this.profile.hazardTactics &&
       this.hazardTactic(arena, player, lead, threat ?? prey, hazards)
     if (tactic && (!threat || threatScore < tuning.breakOffHazardUrgency)) choice = tactic
-    else if (threat) choice = towards('flee', fleePoint(center, threat), threat.id)
+    else if (threat) choice = this.towards('flee', this.fleePoint(center, threat), threat.id)
     else if (
       region?.kind === 'black-hole' &&
       this.personality === 'Survivor' &&
       eventDistance < region.radius + eventTuning.survivorBuffer
     )
-      choice = towards('escape anomaly', fleePoint(center, region.center))
+      choice = this.towards('escape anomaly', this.fleePoint(center, region.center))
     else {
       const spread = Math.max(...cells.map((c) => distance(c, center)))
       const mergeReady = cells.length > 1 && cells.every((c) => c.mergeAt <= arena.tick)
       if (cells.length > 1 && (mergeReady || spread > tuning.regroupDistance)) {
         choice = { activity: 'regroup', input: { steering: idleInput.steering } }
       } else if (
-        Math.min(center.x, center.y, rules.size - center.x, rules.size - center.y) <
+        Math.min(center.x, center.y, this.size - center.x, this.size - center.y) <
         lead.radius + tuning.edgeRecoveryMargin
       ) {
-        choice = towards('leave edge', bounded(center, tuning.edgeClearance * 2 + lead.radius))
+        choice = this.towards(
+          'leave edge',
+          this.bounded(center, tuning.edgeClearance * 2 + lead.radius),
+        )
       } else {
         const food = this.foodTarget(seen, center, lead, arena.tick, remembered)
         if (prey && preyScore > (food?.score ?? 0))
@@ -215,15 +223,15 @@ export class BotBrain {
         )
           choice =
             food?.body.kind === 'food' && food.body.eventId !== undefined
-              ? towards('seek gold', food.body, food.body.id)
-              : towards('seek gold', region.center)
+              ? this.towards('seek gold', food.body, food.body.id)
+              : this.towards('seek gold', region.center)
         else if (
           region &&
           eventDistance < eventTuning.farmerApproachRange &&
           (region.kind === 'king-arena' || region.kind === 'world-boss') &&
           this.personality !== 'Survivor'
         ) {
-          choice = towards('contest objective', region.center)
+          choice = this.towards('contest objective', region.center)
           if (
             region.kind === 'world-boss' &&
             eventDistance < region.radius &&
@@ -239,11 +247,11 @@ export class BotBrain {
           eventDistance < eventTuning.hunterApproachRange
         ) {
           const angle = (player.id + arena.worldEvents.state.id) * 2.399963229728653
-          choice = towards('patrol event', {
+          choice = this.towards('patrol event', {
             x: region.center.x + Math.cos(angle) * region.radius * eventTuning.hunterPatrolRadius,
             y: region.center.y + Math.sin(angle) * region.radius * eventTuning.hunterPatrolRadius,
           })
-        } else if (food) choice = towards('forage', food.body, food.body.id)
+        } else if (food) choice = this.towards('forage', food.body, food.body.id)
         else {
           if (
             !this.waypoint ||
@@ -251,13 +259,13 @@ export class BotBrain {
             distance(center, this.waypoint) < tuning.edgeClearance
           ) {
             const angle = arena.random() * 2 * Math.PI
-            this.waypoint = bounded({
+            this.waypoint = this.bounded({
               x: center.x + Math.cos(angle) * tuning.explorationDistance,
               y: center.y + Math.sin(angle) * tuning.explorationDistance,
             })
             this.wanderUntil = arena.tick + ticksFor(tuning.explorationSeconds)
           }
-          choice = towards('explore', this.waypoint)
+          choice = this.towards('explore', this.waypoint)
         }
       }
     }
@@ -268,7 +276,7 @@ export class BotBrain {
         const line = direction(lead, blocker),
           side = player.id % 2 ? 1 : -1,
           offset = blocker.radius + lead.radius + tuning.hazardClearance
-        choice = towards(
+        choice = this.towards(
           'avoid hazard',
           { x: blocker.x - line.y * side * offset, y: blocker.y + line.x * side * offset },
           blocker.id,
@@ -376,10 +384,10 @@ export class BotBrain {
       (e) =>
         (e.kind === 'food' ||
           (e.kind === 'pellet' && (e.owner !== lead.owner || tick >= e.edibleByOwnerAt))) &&
-        canReachPrey(lead, e),
+        this.canReachPrey(lead, e),
     )
     const patches = new Map<number, number>(),
-      stride = Math.ceil(rules.size / tuning.foragePatchSize) + 1
+      stride = Math.ceil(this.size / tuning.foragePatchSize) + 1
     const key = (p: Point) =>
       Math.floor(p.x / tuning.foragePatchSize) + Math.floor(p.y / tuning.foragePatchSize) * stride
     for (const item of food) patches.set(key(item), (patches.get(key(item)) ?? 0) + item.mass)
@@ -425,7 +433,7 @@ export class BotBrain {
       x: prey.x + (arena.random() - 0.5) * 2 * error,
       y: prey.y + (arena.random() - 0.5) * 2 * error,
     }
-    const action = towards(split ? 'split attack' : 'hunt', point, prey.id)
+    const action = this.towards(split ? 'split attack' : 'hunt', point, prey.id)
     if (split) action.input.split = true
     return action
   }
@@ -465,7 +473,7 @@ export class BotBrain {
       }
       if (this.personality === 'Trickster' && otherDistance < d) {
         const standoff = h.radius + lead.radius + tuning.hazardClearance
-        return towards(
+        return this.towards(
           'line up hazard',
           { x: h.x - toOpponent.x * standoff, y: h.y - toOpponent.y * standoff },
           h.id,

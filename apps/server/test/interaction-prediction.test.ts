@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   arenaConfig,
+  gameModes,
   counterToolIds,
   simulationConfig,
   speciesChoices,
@@ -31,7 +32,7 @@ function link(
   snapshotEvery = 1,
 ) {
   const view = new InterestView(),
-    replica = new ArenaReplica()
+    replica = new ArenaReplica(undefined, arena.mode)
   replica.apply(structuredClone(view.frame(arena, self, 0)))
   const queue: { due: number; frame: ArenaSnapshot }[] = []
   const predicted: ArenaEvent[] = []
@@ -72,6 +73,24 @@ function ownMass(replica: ArenaReplica) {
   for (const c of replica.displayCells()) mass += replica.visualBody(c).mass
   return mass
 }
+
+it('keeps duel predictions inside the selected arena and reconciles an edge split', () => {
+  const mode = gameModes['ranked-duel'],
+    arena = new Arena(71, 0, undefined, mode)
+  const owner = arena.addPlayer({ x: mode.arenaSize - 40, y: mode.arenaSize / 2 })
+  const client = link(arena, owner, 4)
+  client.step({ ...right, split: true })
+  expect(client.replica.displayCells().size).toBe(2)
+  for (let i = 0; i < 15; i++) {
+    client.step(right)
+    for (const cell of client.replica.displayCells())
+      expect(cell.x + cell.radius).toBeLessThanOrEqual(mode.arenaSize + 0.00001)
+  }
+  client.drain(12)
+  expect(client.replica.interactions.size).toBe(0)
+  expect(owner.cells.size).toBe(2)
+  expect(ownMass(client.replica)).toBeCloseTo(groupCenter(owner).mass, 0)
+})
 
 describe('predicted food and pellet absorption', () => {
   it('hides food and plays feedback at once, then confirms without a second effect or mass', () => {

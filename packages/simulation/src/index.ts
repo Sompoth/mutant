@@ -22,6 +22,8 @@ export type {
   Steering,
 } from './entities.js'
 export * from './arena.js'
+export * from './team-territory.js'
+export * from './survival.js'
 export * from './ejection.js'
 export * from './absorption.js'
 export { rewindTicks, type RewindDecision } from './absorption-history.js'
@@ -64,3 +66,5 @@ export function stepSimulation(state: SimulationState): SimulationState {
 export function elapsedSimulationMs(state: SimulationState): number {
   return (state.tick * 1000) / simulationConfig.ticksPerSecond
 }
+
+export { duelSpawn, seedDuelField } from './duel-field.js'

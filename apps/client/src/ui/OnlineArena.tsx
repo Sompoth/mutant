@@ -14,6 +14,7 @@ export default function OnlineArena({
   settings: PresentationSettings
   audio: ArenaAudio
   onExit: () => void
+  playAgain: () => void
 }) {
   const [session] = useState(() => new OnlineSession(nickname, entry))
   useEffect(() => {
@@ -30,7 +31,13 @@ export default function OnlineArena({
     <Sandbox
       {...props}
       supplied={session}
-      retry={entry.kind === 'quick' ? () => void session.connect() : undefined}
+      retry={
+        entry.kind === 'competitive'
+          ? props.playAgain
+          : entry.kind === 'quick'
+            ? () => void session.connect()
+            : undefined
+      }
     />
   )
 }

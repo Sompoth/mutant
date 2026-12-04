@@ -6,6 +6,10 @@ This roadmap follows Steps 0–10 of `docs/MUTANT_IO_Complete_Codex_Prompts.docx
 
 Stages 0–7 establish the core gameplay proof of concept (POC). Stage 8 is an optional progression and cosmetics experiment that can follow a successful gameplay playtest. Apply the relevant Stage 9 checks and Stage 10 deployment checks to any externally shared build, including one that defers Stage 8.
 
+The competitive development track adds seven mode presets and an opt-in local preview of four finite modes. [Stage 9.1 architecture and verification](docs/stage-9-1.md)
+
+Ranked Duel and the separate AI practice duel use the best-of-three series and mirrored field described in [Stage 9.2](docs/stage-9-2.md). Account matchmaking, seasonal Elo, the competitive lobby and leaderboard are documented in [Stage 9.3](docs/stage-9-3.md). Party and solo Duo matchmaking, team ratings, tactical signals and the Team Wars playtest are documented in [Stage 9.4](docs/stage-9-4.md). The solo Survival field, deterministic contractions, placement rating and local verification are documented in [Stage 9.5](docs/stage-9-5.md).
+
 **Future arena shapes.** Add circular and oval public arenas alongside the rectangular field. Use a shared boundary definition for movement, safe spawns, world-event placement, AI navigation, camera framing, minimap and rendering. Verify edge and tangential movement, collision clearance and spawn distribution for each shape when the map-variant stage is scheduled.
 
 | Stage                                          | Work                                                                                                                                                                                                                                                                                                     | Ready to advance when                                                                                                                                                                                                                                                                                                                      |
