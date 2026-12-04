@@ -51,6 +51,7 @@ try {
   ])
   const pages = await Promise.all(contexts.map((context) => context.newPage()))
   const errors: string[] = []
+  let publicGoogleSignIn = false
   for (const p of pages) p.on('pageerror', (e) => errors.push(e.name + ': ' + e.message))
   const screenshotDir = process.env.LOBBY_SCREENSHOTS
   if (screenshotDir) await mkdir(screenshotDir, { recursive: true })
@@ -89,7 +90,15 @@ try {
       await button('Sign in').click()
       await expect(button('Sign in with email')).toBeVisible()
       if (capabilities.googleEnabled) await expect(button('Sign in with Google')).toBeVisible()
-      await button('Close dialog').click()
+      if (capabilities.googleEnabled && !local && index === 0) {
+        await button('Sign in with Google').click()
+        await p.waitForURL((url) => url.origin === 'https://accounts.google.com', {
+          timeout: 25000,
+        })
+        await expect(p.getByRole('textbox', { name: /email or phone/i })).toBeVisible()
+        publicGoogleSignIn = true
+        await p.goto(origin.origin + '/?playtest=internal')
+      } else await button('Close dialog').click()
       for (const [destination, control] of [
         ['Player profile', 'Edit profile'],
         ['Friends', 'Search'],
@@ -105,7 +114,8 @@ try {
       else await expect(p.getByText(/Clans are disabled/)).toBeVisible()
       await button('Close dialog').click()
       await button('Collection').click()
-      await expect(p.getByRole('heading', { name: 'Achievements', exact: true })).toBeVisible()
+      await expect(p.getByLabel('Coin balance')).toBeVisible()
+      await expect(p.getByText('Field Scout', { exact: true })).toBeVisible()
       await button('Close dialog').click()
       await button('Leaderboards').click()
       await expect(p.getByLabel('Competitive leaderboard')).toBeVisible()
@@ -150,6 +160,7 @@ try {
       connectedBrowserPlayers: 2,
       practiceAi: 2,
       rankedLobby: true,
+      publicGoogleSignIn,
       samples,
       pageErrors: errors.length,
     }),

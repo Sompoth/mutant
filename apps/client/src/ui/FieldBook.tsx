@@ -76,6 +76,7 @@ export default function FieldBook({
   }, [])
   useEffect(() => {
     alive.current = true
+    sequence.current++
     const c = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function poll() {
@@ -92,7 +93,6 @@ export default function FieldBook({
     void poll()
     return () => {
       alive.current = false
-      sequence.current++
       c.abort()
       clearTimeout(timer)
     }
