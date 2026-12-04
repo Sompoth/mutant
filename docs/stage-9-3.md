@@ -2,7 +2,7 @@
 
 ## Playing ranked
 
-Open **Ranked Duel** in the multiplayer lobby. A verified account can search solo in the displayed region. Searching shows the time since the server accepted the entry and the measured regional latency. Both players have to confirm the same proposal. The opponent introduction uses each competitor’s field profile name and entry rank. **Play Again** returns to matchmaking. **Unrated Duel** and **Practice Duel (AI)** remain available through the room browser.
+Open **Ranked Duel** in the multiplayer lobby. A verified account can search solo in the displayed region. Searching shows the time since the server accepted the entry and the measured regional latency. Both players have to confirm the same proposal. The opponent introduction uses each competitor’s field profile name and entry rank. **Play Again** returns to matchmaking. **Practice Duel (AI)** appears in the room browser. The final release gives direct **Unrated Duel** its own `UNRATED_DUEL_ENABLED` opt-in.
 
 The lobby shows the current season, rating, placement progress, wins, losses, draws, win rate and progress toward the next tier. Win rate counts wins divided by all completed series, including draws. Recent history includes the last 12 committed changes. Promotions and demotions respect the field’s motion setting. Public and friends leaderboards page through placed players in rating order, with a stable account tie-break. Places are relative to the visible list. Profile privacy, blocks, closed accounts and moderation restrictions apply to every page. A player can see their own standing when their profile is private.
 

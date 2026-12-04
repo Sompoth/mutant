@@ -9,6 +9,7 @@ import {
   type Page,
 } from '@playwright/test'
 import type { GuestProfile, HistoryPage, SocialMe } from '@mutant-io/shared'
+import { verifyFollowedPlayers } from '../browser/spectator-camera.js'
 import { rehearsalBrowserArgs } from './browser-certificate.js'
 
 const origin = new URL(process.env.PLAYTEST_BASE_URL || 'https://localhost:18443')
@@ -31,6 +32,7 @@ const host = await desktop.newContext({
     viewport: { width: 1280, height: 800 },
   })
 const windowErrors: string[] = []
+const pollingFailures: { path: string; cause: string; sinceNavigationMs: number }[] = []
 await guest.exposeBinding('recordSocialWindowError', (_source, message: string) => {
   windowErrors.push(message)
 })
@@ -45,6 +47,19 @@ const [a, b, c] = await Promise.all([host.newPage(), guest.newPage(), observer.n
 const pageErrors: string[] = []
 let caughtWebKitProbes = 0
 for (const page of [a, b, c]) {
+  let navigatedAt = performance.now()
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) navigatedAt = performance.now()
+  })
+  page.on('requestfailed', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path === '/arena-net/lobby/rooms' || path === '/arena-net/social/state')
+      pollingFailures.push({
+        path,
+        cause: request.failure()?.errorText ?? 'unavailable',
+        sinceNavigationMs: Math.round(performance.now() - navigatedAt),
+      })
+  })
   page.on('pageerror', (error) => {
     // WebKit reports the SDK's caught constructor probe even in fingerprinted production bundles.
     if (page === b && error.message === "Wrong protocol for WebSocket '[object Object]'")
@@ -223,11 +238,7 @@ try {
   const select = c.getByLabel('Follow player'),
     camera = c.getByRole('img', { name: /Spectator camera/ })
   await expect(select.locator('option')).toHaveCount(3)
-  for (const index of [1, 2]) {
-    const previous = await camera.getAttribute('viewBox')
-    await select.selectOption({ index })
-    await expect.poll(() => camera.getAttribute('viewBox')).not.toBe(previous)
-  }
+  await verifyFollowedPlayers(c, select, camera)
   await select.selectOption({ index: 0 })
   const beforePan = await camera.getAttribute('viewBox')
   await camera.focus()
@@ -247,6 +258,7 @@ try {
       (await observer.request.get('/arena-net/social/profile?username=' + tag + 'a')).status(),
     )
     .toBe(404)
+  if (pageErrors.length) console.error(JSON.stringify({ pollingFailures, windowErrors }))
   assert.deepEqual(pageErrors, [])
   assert.deepEqual(windowErrors, [])
   assert.deepEqual([...sockets], ['wss:'])

@@ -242,6 +242,19 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
         const near = [...live.world.arena.entities.values()]
         // The field probe creates a private room with exactly two admitted human guests.
         const d = (e: Point) => Math.hypot(e.x - c.x, e.y - c.y)
+        // A fleeing, faster cell outside normal contact needs a split or a charged dash.
+        const canPursue = (e: Cell) => {
+          if (!intercept) return true
+          const range = d(e)
+          const player = live.world.player
+          const readyDash =
+            (player.species === 'predator' || player.species === 'lancer') &&
+            (player.charges[player.species] ?? 0) > 0 &&
+            player.abilityReadyAt <= live.world.arena.tick
+          if (range < c.radius + 90 || c.mass > 2.6 * e.mass || readyDash) return true
+          const away = ((e.x - c.x) * e.vx + (e.y - c.y) * e.vy) / Math.max(1, range)
+          return away < 90
+        }
         const victim = near
           .filter(
             (e): e is Cell =>
@@ -249,10 +262,20 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
               e.owner !== peer &&
               e.owner !== c.owner &&
               !live.guards.has(e.owner) &&
+              canPursue(e) &&
               c.mass > (intercept ? 1.38 : 1.6) * e.mass &&
               d(sample(e).rendered) <= Math.max(intercept ? 1550 : 900, 8 * c.radius),
           )
-          .sort((a, b) => d(a) - d(b))[0]
+          .sort((a, b) => {
+            if (intercept) {
+              // Prioritize a visible target within reach of a mass-eligible split.
+              const splitTarget = (v: Cell) =>
+                c.mass > 2.6 * v.mass && d(sample(v).rendered) < 170 + c.radius
+              const advantage = Number(splitTarget(b)) - Number(splitTarget(a))
+              if (advantage) return advantage
+            }
+            return d(a) - d(b)
+          })[0]
         const hazards = near.filter(
           (e) =>
             e.kind === 'hazard' || (e.kind === 'cell' && e.owner !== c.owner && e.mass > c.mass),
@@ -332,7 +355,10 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
             bot: !!victim,
             point: { x: steering.x, y: steering.y },
             ...(shop ? { shop } : {}),
-            splitReach: !!victim && c.mass > 2.6 * victim.mass && gap < 170 + c.radius,
+            splitReach:
+              !!victim &&
+              c.mass > 2.6 * victim.mass &&
+              Math.min(gap, d(sample(victim).rendered)) < 170 + c.radius,
             dashReach:
               !!victim &&
               (form === 'predator' || form === 'lancer') &&

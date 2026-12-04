@@ -92,6 +92,14 @@ try {
   const contexts = await Promise.all(
     [0, 1].map(() => browser.newContext({ viewport: { width: 1100, height: 700 } })),
   )
+  if (process.argv.includes('--low'))
+    await Promise.all(
+      contexts.map((context) =>
+        context.addInitScript(() => {
+          localStorage.setItem('mutant.presentation.v1', JSON.stringify({ quality: 'low' }))
+        }),
+      ),
+    )
   const [a, b] = await Promise.all(contexts.map((c) => c.newPage()))
   assert(a && b)
   await a.goto(origin.origin)
@@ -109,6 +117,9 @@ try {
   await dialog.getByLabel('Guest name').fill('Field witness')
   await dialog.getByLabel('Room password').fill(password)
   await dialog.getByRole('button', { name: 'Join arena' }).click()
+  const roomId = await a.getByLabel('Room ID').textContent()
+  assert(roomId)
+  await expect(b.getByLabel('Room ID')).toHaveText(roomId, { timeout: 30000 })
   await expect(a.getByLabel('Connected players')).toHaveText('2', { timeout: 30000 })
   const [hunter, peer] = await Promise.all([observeDraws(a), observeDraws(b)])
   await a.bringToFront()
@@ -216,7 +227,7 @@ try {
     }
     if (
       state.bot &&
-      Date.now() - trackedAt > (intercept ? 80 : 1500) &&
+      (intercept || Date.now() - trackedAt > 1500) &&
       !splits.has(state.aim) &&
       state.splitReach
     ) {

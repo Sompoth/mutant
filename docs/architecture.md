@@ -32,6 +32,8 @@ Duel rooms run up to three rounds on the same authoritative room clock. The roun
 
 The ranked dispatcher runs outside the simulation. PostgreSQL serializes queue reservations across workers, holds seasonal ratings and stores the rules for each assigned pair. The HTTP lobby uses the existing session, profile visibility, friend and party records. Admission consumes an account-bound seat grant. Only an authoritative room receipt can commit a seasonal change through the progression outbox. The fixed-step input and snapshot paths retain their existing cadence. [Matchmaking, ratings and recovery](stage-9-3.md)
 
+Duo admission binds each account to an assigned side. The room owns team scores and sends friendly positions and tactical calls only to that side. Survival resolves storm pressure and simultaneous placements after ordinary collisions. Eliminated players receive public zone information and a delayed elimination feed. Mode-specific receipts settle against their own seasonal ratings. The initial production configuration opens verified Duel and AI practice. Direct human Duel, Duo and Survival have separate opt-ins. Team Wars uses the development preview. [Team play](stage-9-4.md) · [Survival](stage-9-5.md) · [Release verification](../COMPETITIVE_MULTIPLAYER_REPORT.md)
+
 ## Server-controlled opponents
 
 Each public room owns one `BotPopulation`. It adds ordinary simulation players, collects local observations from the spatial index and writes AI intentions into the same per-owner input map as human intentions. The arena resolves all movement, costs, shields, cooldowns, collisions and deaths. AI state stays on the server. The offline sandbox keeps its seeded practice dummies.
