@@ -192,7 +192,7 @@ The interface for a payment provider and the prerequisites are documented in [do
 - The privacy page has a placeholder contact address. It must be filled in before launch.
 - An application rollback leaves Battle Pass, missions, the shop and analytics unavailable until Stage 10 returns. The data stays stored.
 - Burst requests to account endpoints queue on the six-connection pool, at up to about 0.4 s p95 for 50 simultaneous players.
-- **Fixed after deployment, not yet live:** a first-time visitor's lobby says "Missions are unavailable right now." until they play or open the shop, because their guest profile does not exist yet. The fix shows "Play a match to start your daily missions." and has a browser regression check. It needs the next release.
+- **Fixed after deployment:** a first-time visitor's lobby said "Missions are unavailable right now." until they played or opened the shop, because their guest profile did not exist yet. Release `e437213` shows "Play a match to start your daily missions." and adds a browser regression check. It went live on December 7, 2026 at 13:53 UTC (see [Follow-up release](#follow-up-release-e437213)).
 - A new visitor's lobby shows "—" for both balances until their guest profile exists.
 - `docker compose restart` stops the database and server together, so the server's final analytics flush can fail. Durable receipts and the ledger are not affected. Restart the server before the database.
 - `ANALYTICS_OWNER_EMAILS` is not set in production, so the dashboard has no owner and returns "Not found" to everyone.
@@ -250,3 +250,14 @@ Not verified in production, and why:
 - **Completing a Google sign-in and seeing an existing account's data in the browser.** This needs a real Google account. The owner should sign in once and check coins, inventory and ranked history. The data itself is shown unchanged above.
 - **A rated Ranked Duel between two registered players.** Production has two verified identities, and they are real people's accounts. Locally, two newly registered players in separate browsers finished a rated Duel through the lobby under 100 and 200 ms of added latency. Ratings settled at 1020 and 980.
 - **Premium Battle Pass and crystal purchases.** These are intentionally unavailable in production.
+
+## Follow-up release `e437213`
+
+Approved by the owner on December 7, 2026. This release changes only the client's first-visit missions message. It has no migration or server behavior change.
+
+1. Database checkpoint `/opt/mutant-io/backups/online-20261207T135136Z-uAAIYW`, verified, taken from release `b07ba57`.
+2. `activate.sh` verified checksums and image labels, reported "Progression schema is current." (schema 17) and replaced the server and proxy. The database container kept running. All three containers reported healthy, and `current-release` records `e4372138ae666bbe103cb4a9250351333d1c5a06`. `production.env` was not changed.
+3. `/ready` returns 200 from the internet. The server logged no errors after start.
+4. A fresh desktop browser with no cookies sees "Play a match to start your daily missions." in the lobby, and does not see "Missions are unavailable right now." [Screenshot](docs/screenshots/stage-10-production/21-desktop-first-visit-missions.png)
+
+Rollback: run `releases/b07ba570d0ae9941510dd50699e10edcb65a050d/activate.sh` on the host. Both releases use schema 17.

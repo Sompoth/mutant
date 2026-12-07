@@ -164,3 +164,5 @@ For an application rollback, close new ranked admissions, let the receipt outbox
 Restore the pre-activation checkpoint into a new database only when data written after activation must be discarded. Follow the recovery procedure above, verify the restored ledger and keep the displaced volume.
 
 The approved Stage 10 release `b07ba570d0ae9941510dd50699e10edcb65a050d` activated on December 7, 2026 at 04:24 UTC and migrated production to schema 17. Its database checkpoint before activation is `/opt/mutant-io/backups/online-20261207T042150Z-ACMWgt`, taken from release `7b635af0c9ed424f7b7a9691d67ce360c87896b3`. When restarting the stack by hand, restart the server before the database so the server's final analytics flush can reach it. [Production results](../STAGE_10_RELEASE_REPORT.md)
+
+Client-only release `e4372138ae666bbe103cb4a9250351333d1c5a06` replaced it on December 7, 2026 at 13:53 UTC with no migration. Its checkpoint is `/opt/mutant-io/backups/online-20261207T135136Z-uAAIYW`. To roll back, run release `b07ba57`'s `activate.sh`; both use schema 17.
