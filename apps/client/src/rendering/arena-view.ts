@@ -377,16 +377,18 @@ export async function mountArena(
         const revealed = effect === 'phase' && (player?.revealedUntil ?? 0) > arena.tick
         const fade = effect === 'phase' && !revealed ? 0.32 : 1
         view.body.node.alpha = fade
-        drawMembraneEdge(
-          overlay,
-          px,
-          py,
-          e.radius,
-          zoom,
-          side ? teamColor(side) : e.kind === 'hazard' ? 0xffbf7a : own ? 0x8fffd8 : 0xd2b8ff,
-          fade,
-          settings.get().quality !== 'low',
-        )
+        // Hazards keep their spiked silhouette. Team edges stay strong, because they carry the side.
+        if (e.kind === 'cell')
+          drawMembraneEdge(
+            overlay,
+            px,
+            py,
+            e.radius,
+            zoom,
+            side ? teamColor(side) : own ? 0x8fffd8 : 0xd2b8ff,
+            fade * (side ? 1 : 0.55),
+            settings.get().quality !== 'low',
+          )
         if (side) {
           const color = teamColor(side)
           if (!own && side === arena.teams.get(session.world.player.id)) {

@@ -63,3 +63,15 @@ export interface RankedBoard {
   hasMore: boolean
   season: string
 }
+
+/** Casual standings: seasonal XP this season, or the biggest organism grown today (UTC). */
+export type StandingsKind = 'season' | 'today'
+export interface StandingsBoard {
+  board: StandingsKind
+  /** The season's display name for `season`, the UTC date for `today`. Null between seasons. */
+  period: string | null
+  /** Every open account is placed. Only public profiles are named; others read 'Private player'. */
+  rows: { place: number; name: string; username: string | null; value: number; you: boolean }[]
+  /** The viewer's own place, when they have a score. */
+  you: { place: number; value: number } | null
+}

@@ -33,6 +33,7 @@ export function isHealthResponse(value: unknown): value is HealthResponse {
 
 export * from './match.js'
 export * from './ranked.js'
+export * from './admin.js'
 export * from './shop.js'
 export * from './seasonal-events.js'
 export * from './analytics.js'

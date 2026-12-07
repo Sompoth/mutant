@@ -94,3 +94,35 @@ test('completes the interactive training and can skip a second visit', async ({ 
   await page.getByRole('button', { name: 'Skip tutorial' }).click()
   await expect(page.getByRole('button', { name: 'Quick Play' })).toBeVisible()
 })
+
+test('Play now, the leaderboard and the roadmap are one tap from the lobby', async ({ page }) => {
+  await page.goto('/')
+  const card = page.getByRole('region', { name: 'Leaderboard' })
+  await expect(card.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(card.locator('.standings-rows, .standings-note').first()).toBeVisible()
+  await expect(card).not.toContainText(/Loading|unavailable/)
+  await card.getByRole('button', { name: 'Season' }).click()
+  await expect(card.getByRole('button', { name: 'Season' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(card).not.toContainText(/Loading|unavailable/)
+
+  await page.getByRole('button', { name: 'Leaderboards', exact: true }).click()
+  const board = page.getByRole('dialog', { name: 'Leaderboard' })
+  await expect(board.getByRole('button', { name: 'Ranked ladder' })).toBeVisible()
+  await expect(board).toContainText('Biggest organism grown today')
+  await board.getByRole('button', { name: 'Close dialog' }).click()
+
+  await page.getByRole('button', { name: 'Roadmap', exact: true }).click()
+  const roadmap = page.getByRole('dialog', { name: 'Roadmap' })
+  await expect(roadmap.getByRole('region', { name: 'Live now' })).toContainText('Endless Arena')
+  await expect(roadmap).not.toContainText('Checking')
+  for (const mode of ['Practice Duel', 'Ranked Duel', 'Duo Battle', 'Ranked Survival', 'Team Wars'])
+    await expect(roadmap.getByText(mode, { exact: true })).toHaveCount(1)
+  await roadmap.getByRole('button', { name: 'Close dialog' }).click()
+
+  // Play now enters Endless Arena whichever mode card is selected.
+  await page.getByRole('button', { name: 'Practice', exact: true }).click()
+  await page.getByRole('button', { name: /^Play now/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('canvas[aria-label="Playable online specimen arena"]')).toBeVisible()
+  await expect(page.getByLabel('Owned cells')).toHaveText('1')
+})

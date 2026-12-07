@@ -46,9 +46,16 @@ export class AnalyticsHttp {
     readonly environment: 'production' | 'development' = process.env.NODE_ENV === 'production'
       ? 'production'
       : 'development',
+    /** Portal admins see the dashboard too. Checked server-side for every request. */
+    readonly admins?: {
+      isAdmin(req: IncomingMessage): Promise<boolean>
+      enabled(): Promise<boolean>
+    },
   ) {}
   /** The account behind the cookie, if it is a signed-in owner. Never trusts a client claim. */
   async owner(req: IncomingMessage) {
+    if (this.admins && (await this.admins.isAdmin(req)))
+      return this.repo.authenticate(credential(req)).catch(() => null)
     if (!this.owners.size) return null
     const secret = credential(req)
     if (!secret || !/^[0-9a-f]{64}$/.test(secret)) return null
@@ -70,7 +77,10 @@ export class AnalyticsHttp {
         if (req.method !== 'GET') throw new AccountError(405, 'Method unavailable.')
         res.setHeader('Content-Type', 'application/json')
         return res.end(
-          JSON.stringify({ owner: !!(await this.owner(req)), configured: this.owners.size > 0 }),
+          JSON.stringify({
+            owner: !!(await this.owner(req)),
+            configured: this.owners.size > 0 || !!(await this.admins?.enabled()),
+          }),
         )
       }
       if (path === '/analytics/report' || path === '/analytics/export') {

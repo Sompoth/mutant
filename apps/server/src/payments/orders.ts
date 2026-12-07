@@ -110,6 +110,10 @@ export class PaymentStore {
   get checkoutEnabled() {
     return this.options.checkoutEnabled ?? true
   }
+  /** Pauses or resumes new purchases at runtime. Fulfillment and refunds are never paused. */
+  setCheckoutEnabled(enabled: boolean) {
+    this.options.checkoutEnabled = enabled
+  }
 
   /** Records this deployment's Price IDs. A changed ID must be verified again before use. */
   async syncPriceMappings() {

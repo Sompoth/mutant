@@ -1,4 +1,11 @@
-import type { QueueMode, QueueView, RankedProfile, RankedBoard } from '@mutant-io/shared'
+import type {
+  QueueMode,
+  QueueView,
+  RankedProfile,
+  RankedBoard,
+  StandingsBoard,
+  StandingsKind,
+} from '@mutant-io/shared'
 import { serviceRequest } from './social'
 export const rankedProfile = (signal?: AbortSignal, mode: QueueMode = 'ranked-duel') =>
   serviceRequest<RankedProfile>('ranked', 'profile?mode=' + mode, undefined, signal)
@@ -28,3 +35,10 @@ export const readyQueue = (matchId: string) =>
   serviceRequest<QueueView>('ranked', 'ready', { matchId })
 export const cancelQueue = (matchId: string | null) =>
   serviceRequest<QueueView>('ranked', 'cancel', { matchId })
+export const standings = (board: StandingsKind, limit: number, signal?: AbortSignal) =>
+  serviceRequest<StandingsBoard>(
+    'social',
+    'standings?board=' + board + '&limit=' + limit,
+    undefined,
+    signal,
+  )

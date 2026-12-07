@@ -67,6 +67,21 @@ http://{$WWW_DOMAIN} {
 			}
 		}
 	}
+	# Admin portal season and event definitions exceed the game limit. The server admits only
+	# verified admins and refuses bodies over 64 KB.
+	handle /arena-net/admin/* {
+		request_body {
+			max_size 64KB
+		}
+		uri strip_prefix /arena-net
+		reverse_proxy server:2567 {
+			header_up X-Mutant-Client-IP {http.request.remote.host}
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 10s
+			}
+		}
+	}
 	handle_path /arena-net/* {
 		request_body {
 			max_size 4KB

@@ -1,5 +1,6 @@
 import { objectiveHints, worldEventRules } from '@mutant-io/game-config'
 import type { DirectoryView, LobbyOverview } from '@mutant-io/shared'
+import type { ReactNode } from 'react'
 import { SeasonClock } from './SeasonClock'
 import { Icon } from './Icons'
 
@@ -20,10 +21,12 @@ export function LobbyRail({
   account,
   directory,
   open,
+  leaderboard,
 }: {
   account: LobbyOverview | null
   directory: DirectoryView | null | undefined
   open: (p: ProgressPanel) => void
+  leaderboard?: ReactNode
 }) {
   const { event } = featuredEvent(directory)
   const season = account?.seasons
@@ -86,6 +89,7 @@ export function LobbyRail({
           </button>
         )}
       </section>
+      {leaderboard}
       <section className="rail-module season-module">
         <div className="module-title">
           <Icon name="rank" />

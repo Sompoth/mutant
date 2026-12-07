@@ -10,6 +10,7 @@ import { seedStorefront, shopSchema } from './shop.js'
 import { seasonalEventSchema, seedSeasonalEvents } from './seasonal-events.js'
 import { rankedRewardSchema } from '../ranked/season-rewards.js'
 import { analyticsSchema } from '../analytics/collector.js'
+import { adminSchema } from '../admin/schema.js'
 import { readRankedSettings } from '../ranked/config.js'
 import { rankedSchema } from '../ranked/schema.js'
 import { socialMigrations } from '../social/schema.js'
@@ -205,6 +206,11 @@ export async function migrate(
       // Stage 11.3: the payment event inbox, attempt prices and the reconciliation log.
       await tx.unsafe(fulfillmentSchema)
       await tx`insert into schema_versions(version) values(20)`
+    }
+    if (!versions.some((v) => v.version === 21)) {
+      // The admin portal: admins by email, the append-only audit log and operator settings.
+      await tx.unsafe(adminSchema)
+      await tx`insert into schema_versions(version) values(21)`
     }
   })
 }

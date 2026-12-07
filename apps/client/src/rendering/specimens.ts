@@ -268,8 +268,8 @@ export function drawMutationMarks(
  * The membrane edge sits exactly on the collision circle, so the art's fins and wobble never
  * hide where a cell can eat or be eaten. A crisp rim marks the edge in every preset. Above the
  * lowest preset, a soft glow outside the rim and a light catch on the upper left read as a
- * glass membrane. `fade` follows the body's own opacity, so an edge never reveals more than
- * its body does.
+ * glass membrane. `fade` scales every part, and includes the body's own opacity, so an edge
+ * never reveals more than its body does.
  */
 export function drawMembraneEdge(
   g: Graphics,

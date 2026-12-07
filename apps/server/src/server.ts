@@ -29,6 +29,8 @@ import {
 } from '@mutant-io/game-config'
 import { arenaRoom, type ArenaRoomOptions } from './arena-room.js'
 import { AnalyticsHttp, readAnalyticsOwners } from './analytics/http.js'
+import { AdminHttp } from './admin/http.js'
+import { readAdminEmails } from './admin/schema.js'
 import { PaymentsHttp } from './payments/http.js'
 import type { PaymentStore } from './payments/orders.js'
 
@@ -45,6 +47,8 @@ export function createGameServer(options: {
   analyticsOwners?: ReadonlySet<string>
   /** Real-money checkout. Absent or null: payments are disabled and only the catalog is listed. */
   payments?: PaymentStore | null
+  /** Admin portal emails that cannot be removed in the portal. Defaults to ADMIN_EMAILS. */
+  adminEmails?: ReadonlySet<string>
 }) {
   const publicOrigin = configuredOrigin(process.env.PUBLIC_ORIGIN)
   const ops = options.operations
@@ -126,11 +130,24 @@ export function createGameServer(options: {
   // Missions never require a mode this server does not offer.
   if (options.progression?.repo instanceof PostgresProgress)
     options.progression.repo.availableModes = new Set(['endless', ...(ranked ? modes : [])])
+  const admin =
+    options.progression?.repo instanceof PostgresProgress
+      ? new AdminHttp(
+          options.progression.repo,
+          options.adminEmails ?? readAdminEmails(process.env),
+          options.payments ?? null,
+          () => lobby.occupancy(),
+          ops ? (event, fields) => ops.log(event, fields) : undefined,
+        )
+      : undefined
+  if (admin) void admin.restoreSettings().catch(() => {})
   const analytics =
     options.progression?.repo instanceof PostgresProgress
       ? new AnalyticsHttp(
           options.progression.repo,
           options.analyticsOwners ?? readAnalyticsOwners(process.env),
+          undefined,
+          admin,
         )
       : undefined
   const payments =
@@ -178,6 +195,14 @@ export function createGameServer(options: {
         res
           .writeHead(404, { 'Content-Type': 'application/json' })
           .end(JSON.stringify({ error: 'Payments are not available.' }))
+      return
+    }
+    if (path?.startsWith('/admin/')) {
+      if (admin) void admin.handle(path, req, res)
+      else
+        res
+          .writeHead(404, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ error: 'Not found.' }))
       return
     }
     if (path?.startsWith('/analytics/')) {

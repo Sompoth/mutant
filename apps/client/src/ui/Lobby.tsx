@@ -28,6 +28,8 @@ import { modeChoice, type LobbyMode } from '../game/lobby-modes'
 import { Icon } from './Icons'
 import { LobbyNavigation } from './LobbyNavigation'
 import { LobbyRail, ProgressDetails, type ProgressPanel } from './LobbyRail'
+import { StandingsCard, StandingsPanel } from './Standings'
+import { Roadmap } from './Roadmap'
 
 const SeasonDetails = lazy(() =>
   import('./SeasonDetails').then((m) => ({ default: m.SeasonDetails })),
@@ -49,6 +51,8 @@ type Panel =
   | 'Join room'
   | 'How to play'
   | 'Purchase status'
+  | 'Leaderboard'
+  | 'Roadmap'
   | ProgressPanel
 export function Lobby({
   settings,
@@ -72,7 +76,7 @@ export function Lobby({
   practice: () => void
   tutorial: () => void
   ranked: (mode: QueueMode, tab?: 'record' | 'ladder' | 'queue') => void
-  preview: (customize: () => void) => ReactNode
+  preview: (customize: () => void, play: ReactNode) => ReactNode
   modalOpen: boolean
   onOverlay: (open: boolean) => void
   refreshAccount: () => void
@@ -191,6 +195,21 @@ export function Lobby({
     else if (intent.kind === 'private') openPanel('Private Rooms')
     else if (intent.kind === 'quick') void enter(intent)
   }
+  // The fastest way in: Endless Arena, whatever mode card is selected.
+  const playNow = (
+    <button
+      className="play-now"
+      disabled={busy}
+      onClick={() => {
+        setError('')
+        void enter({ kind: 'quick' })
+      }}
+    >
+      <span>{busy ? 'Joining…' : 'Play now'}</span>
+      <small>Endless Arena</small>
+      <Icon name="arrow" size={20} />
+    </button>
+  )
   return (
     <>
       <div className="lobby-deck" inert={modalOpen} aria-hidden={modalOpen || undefined}>
@@ -235,16 +254,24 @@ export function Lobby({
                 <button onClick={() => openPanel('Public rooms')}>Public rooms</button>
                 <button onClick={practice}>Play sandbox</button>
                 <button onClick={() => openPanel('How to play')}>How to play</button>
+                <button onClick={() => openPanel('Roadmap')}>Roadmap</button>
               </nav>
             </section>
-            {preview(() => openPanel('Collection'))}
-            <LobbyRail account={account} directory={directory} open={openPanel} />
+            {preview(() => openPanel('Collection'), playNow)}
+            <LobbyRail
+              account={account}
+              directory={directory}
+              open={openPanel}
+              leaderboard={
+                <StandingsCard version={account} open={() => openPanel('Leaderboard')} />
+              }
+            />
           </div>
         </div>
         <LobbyNavigation
           open={openPanel}
           field={fieldSection}
-          rankings={() => ranked('ranked-duel', 'ladder')}
+          rankings={() => openPanel('Leaderboard')}
         />
       </div>
       {panel && (
@@ -262,6 +289,15 @@ export function Lobby({
               </div>
             </section>
           )}
+          {panel === 'Leaderboard' && (
+            <StandingsPanel
+              ranked={() => {
+                close()
+                ranked('ranked-duel', 'ladder')
+              }}
+            />
+          )}
+          {panel === 'Roadmap' && <Roadmap directory={directory} account={account} />}
           {panel === 'Seasons' && (
             <Suspense fallback={<p>Loading season…</p>}>
               <SeasonDetails

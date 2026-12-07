@@ -1131,7 +1131,8 @@
     font-size: 12px;
   }
 }
-@media (max-height: 730px) and (min-width: 821px) {
+/* Short desktop windows, such as 1366 x 768 laptops, compact the lobby to fit above the hub. */
+@media (max-height: 800px) and (min-width: 821px) {
   .lobby-columns {
     padding-top: 12px;
     padding-bottom: 9px;
@@ -1158,6 +1159,29 @@
   }
   .observation-heading h1 {
     font-size: 36px;
+  }
+  .play-now {
+    margin-top: 6px;
+    padding: 6px 18px 6px 24px;
+  }
+  .play-now span {
+    font-size: 26px;
+  }
+  .specimen-camera {
+    margin-top: 6px;
+  }
+  .standings-tabs {
+    margin-top: 6px;
+  }
+  .standings-rows {
+    margin-top: 4px;
+  }
+  .standings-rows li {
+    padding: 4px 0;
+  }
+  .standings-note,
+  .standing-own {
+    margin-top: 5px;
   }
 }
 @media (max-height: 610px) {
@@ -1216,4 +1240,239 @@
   display: block;
   margin-top: 2px;
   color: #ffe19b;
+}
+/* Play now: one tap into Endless Arena, under the featured organism. */
+.play-now {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 18px;
+  margin: clamp(8px, 1.4vh, 16px) auto 0;
+  padding: 9px 22px 9px 30px;
+  min-width: min(100%, 250px);
+  border: 1px solid #b4f7d8;
+  border-radius: 999px;
+  background: linear-gradient(112deg, #b6f8d2, #67d9c8 60%, #5cc7d6);
+  color: #072823;
+  text-align: left;
+  text-shadow: none;
+  box-shadow:
+    0 0 0 5px #7fe6c81c,
+    0 10px 34px #3fd3b244;
+  cursor: pointer;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.play-now span {
+  font: 700 clamp(26px, 2.1vw, 36px) / 1 var(--display);
+  letter-spacing: 0.01em;
+}
+.play-now small {
+  grid-row: 2;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #0d4a40;
+}
+.play-now svg {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+.play-now:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 0 7px #7fe6c826,
+    0 12px 38px #3fd3b25e;
+}
+.play-now:focus-visible {
+  outline: 2px solid #f2fff9;
+  outline-offset: 3px;
+}
+.play-now:disabled {
+  background: #25313d;
+  border-color: #42515b;
+  color: #a2adb9;
+  box-shadow: none;
+}
+.play-now:disabled small {
+  color: #8796a3;
+}
+
+/* Casual leaderboard */
+.standings-tabs {
+  display: inline-flex;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 2px;
+  border: 1px solid #52687662;
+  border-radius: 7px;
+  background: #0b1523b8;
+}
+.standings-tabs button {
+  min-height: 26px;
+  padding: 2px 12px;
+  border-radius: 5px;
+  color: #a9bec2;
+  font-size: 11px;
+}
+.standings-tabs button[aria-pressed='true'] {
+  background: #2a4a4a;
+  color: #e6fff5;
+}
+.standings-rows {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.standings-rows li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid #708a9930;
+  font-size: 12px;
+}
+.standing-place {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #1c2a38;
+  color: #b9cbd0;
+  font-size: 11px;
+  font-weight: 700;
+}
+.standing-place.place-1 {
+  background: linear-gradient(135deg, #ffe7a3, #e5b453);
+  color: #3a2700;
+}
+.standing-place.place-2 {
+  background: linear-gradient(135deg, #eef3f7, #a8b6c3);
+  color: #1d2833;
+}
+.standing-place.place-3 {
+  background: linear-gradient(135deg, #f3c39b, #b77a4c);
+  color: #2e1606;
+}
+.standing-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #deebe8;
+}
+.standing-value {
+  color: #a0d9c0;
+  font-size: 11px;
+}
+.standings-rows .standing-you {
+  margin: 0 -6px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  background: #1f3c38;
+}
+.standings-note,
+.standing-own {
+  margin: 8px 0 0;
+  color: #a9bcc4;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.standing-own {
+  color: #b9f2da;
+}
+.standings-panel .standings-rows li {
+  font-size: 14px;
+  padding: 8px 0;
+}
+.standings-caption {
+  color: #a9bcc4;
+  font-size: 12px;
+}
+.standings-ranked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+/* Roadmap */
+.roadmap h3 {
+  margin: 18px 0 6px;
+  font: 600 18px/1.2 var(--display);
+  color: #e7f3ee;
+}
+.roadmap ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.roadmap li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid #708a9930;
+}
+.roadmap li i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #80efd0;
+  box-shadow: 0 0 8px #80efd088;
+}
+.roadmap li.roadmap-preview i {
+  background: #9db8ff;
+  box-shadow: 0 0 8px #9db8ff88;
+}
+.roadmap li.roadmap-soon i,
+.roadmap li.roadmap-checking i {
+  background: transparent;
+  border: 1px solid #c6a8e8;
+  box-shadow: none;
+}
+.roadmap li div {
+  display: grid;
+  gap: 2px;
+}
+.roadmap li strong {
+  color: #deebe8;
+}
+.roadmap li span {
+  color: #a9bcc4;
+  font-size: 12px;
+}
+.roadmap li em {
+  font-style: normal;
+  font-size: 11px;
+  color: #a0d9c0;
+}
+.roadmap li.roadmap-soon em,
+.roadmap li.roadmap-checking em {
+  color: #c6a8e8;
+}
+@media (max-width: 820px) {
+  .standings-module {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 620px) {
+  .play-now {
+    margin: 8px 0 0;
+    padding: 7px 18px 7px 22px;
+    min-width: 0;
+  }
+  .play-now span {
+    font-size: 26px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .play-now {
+    transition: none;
+  }
 }

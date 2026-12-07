@@ -75,6 +75,29 @@ export class SocialHttp {
         )
         return
       }
+      if (req.method === 'GET' && path === 'standings') {
+        // Public, so a first visit shows the board before any session exists.
+        const board = url.searchParams.get('board'),
+          limit = Number(url.searchParams.get('limit') ?? 10)
+        if (
+          (board !== 'season' && board !== 'today') ||
+          !Number.isInteger(limit) ||
+          limit < 1 ||
+          limit > 50
+        )
+          throw new AccountError(400, 'Invalid standings request.')
+        await this.repo.ready()
+        const viewer = secret ? await this.repo.authenticate(secret).catch(() => null) : null
+        await rateLimit(
+          this.repo.sql,
+          'standings',
+          viewer ?? 'ip:' + source(req, this.trustedProxy),
+          60,
+          60,
+        )
+        res.end(JSON.stringify(await this.repo.standings.board(viewer, board, limit)))
+        return
+      }
       await this.repo.ready()
       const owner = await this.repo.authenticate(secret),
         ip = source(req, this.trustedProxy)

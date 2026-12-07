@@ -72,6 +72,15 @@ To verify a public guest across an approved maintenance window, run `pnpm exec t
 
 The Linux host has 3 vCPUs and 3,814 MiB usable RAM. Container memory ceilings are 1,408 MiB for the game, 640 MiB for PostgreSQL and 256 MiB for Caddy. Node has a 768 MiB old-space limit. PostgreSQL uses 96 MiB shared buffers, 2 MiB per work operation and 32 connections. Per-room capacity and the participant target start at 25. Two active rooms share one simulation process. Monitor snapshot and tick times, memory and disconnects during the external playtest before raising these numbers.
 
+### Admin portal
+
+The portal is at `/admin.html`. An admin signs in to the game with their admin email, through Google or a verified email account, and then opens the page.
+
+- **First admin.** Set `ADMIN_EMAILS` in `production.env` to a comma-separated list. These admins cannot be removed in the portal, so the owner cannot be locked out. They can add and remove other admins on the Admins tab.
+- **What it changes.** Players (balance adjustments, restrictions, refunds of shop purchases), reports, the checkout pause, payment reconciliation, and scheduled seasons, events and collections. Every change is written to the audit log, which the database refuses to edit or delete.
+- **Settings.** A checkout pause made in the portal is saved and outlives a restart. It overrides `PAYMENT_CHECKOUT_ENABLED` until an admin changes it again.
+- **Proxy.** Caddy sends `/arena-net/admin/*` to the server with a 64 KB body limit, for season and event definitions. Other game requests keep the 4 KB limit.
+
 ### Payments (Stage 11)
 
 Payments are disabled in production. When they are enabled:

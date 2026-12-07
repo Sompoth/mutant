@@ -418,7 +418,7 @@ function Observation({
         refreshAccount={refreshAccount}
         practice={() => onStart('local')}
         tutorial={() => onStart('tutorial')}
-        preview={(customize) => (
+        preview={(customize, play) => (
           <section className="specimen-preview" aria-label="Equipped organism preview">
             <div className="specimen-window" ref={anchor} aria-hidden="true">
               <i />
@@ -432,6 +432,7 @@ function Observation({
               <button className="skin-link" onClick={customize}>
                 {skinName || 'Original membrane'} <Icon name="box" size={14} />
               </button>
+              {play}
             </div>
             <div className="specimen-camera" role="group" aria-label="Camera controls">
               <button

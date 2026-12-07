@@ -99,7 +99,10 @@ function Funnel({ steps }: { steps: { step: string; players: number }[] }) {
   )
 }
 
-export function Dashboard() {
+/** Inside the admin portal the dashboard is a section of the portal's page, not a page of its own. */
+export function Dashboard({ embedded = false }: { embedded?: boolean }) {
+  const Frame = embedded ? 'section' : 'main',
+    Title = embedded ? 'h2' : 'h1'
   const today = day(Date.now())
   const [owner, setOwner] = useState<{ owner: boolean; configured: boolean } | null>(null)
   const [from, setFrom] = useState(day(Date.now() - 29 * 86_400_000)),
@@ -165,9 +168,9 @@ export function Dashboard() {
   const r = report
   const noEvents = !!r && r.recordedEvents === 0
   return (
-    <main className="admin">
+    <Frame className="admin" aria-label="Product analytics">
       <header className="admin-head">
-        <h1>Product analytics</h1>
+        <Title>Product analytics</Title>
         {r?.range.environment === 'development' && (
           <p className="banner" role="note">
             Development server: these numbers come from a local database, not from players.
@@ -488,6 +491,6 @@ export function Dashboard() {
           </Section>
         </>
       )}
-    </main>
+    </Frame>
   )
 }

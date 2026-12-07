@@ -158,6 +158,7 @@ test('two new competitors register through the lobby and finish a rated Duel', a
       [1000, 980],
     ])
     await button(page, 'Leaderboards').click()
+    await button(page, 'Ranked ladder').click()
     await expect(page.getByLabel('Competitive leaderboard')).toContainText('No placed players')
     await button(page, 'Close dialog').click()
     for (const [shortcut, tab] of [

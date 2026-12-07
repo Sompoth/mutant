@@ -279,6 +279,7 @@ async function tour(
     })
     await step('17-leaderboards', async () => {
       await hub('Leaderboards').click()
+      await page.getByRole('button', { name: 'Ranked ladder' }).click()
       await expect(
         page.getByRole('button', { name: 'Leaderboard', exact: true }).first(),
       ).toBeVisible()

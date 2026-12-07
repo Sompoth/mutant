@@ -1,0 +1,174 @@
+/* Admin portal shell. Builds on admin.css tokens. */
+.portal-head {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 14px 16px 0;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.portal-head h1 {
+  margin: 0;
+}
+.portal-head .who {
+  color: var(--text-secondary);
+  margin-left: auto;
+}
+.portal-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 1180px;
+  margin: 10px auto 0;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.portal-nav a {
+  padding: 8px 12px;
+  color: var(--text-secondary);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.portal-nav a:hover {
+  color: var(--text-primary);
+}
+.portal-nav a[aria-current='page'] {
+  color: var(--text-primary);
+  border-bottom-color: #8fd0ff;
+}
+.portal .admin {
+  padding-top: 16px;
+}
+.section-title {
+  font-size: 18px;
+  margin-bottom: 12px;
+}
+h3 {
+  font-size: 14px;
+  margin: 22px 0 8px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid #2f6f99;
+  color: #b9e2ff;
+  font-size: 12px;
+}
+.badge.good {
+  border-color: #1f8a6d;
+  color: #9ff0d5;
+}
+.badge.warn {
+  border-color: #b4822a;
+  color: #ffd998;
+}
+.badge.muted {
+  border-color: var(--line);
+  color: var(--text-secondary);
+}
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0 0 12px;
+}
+.facts dt {
+  color: var(--text-secondary);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+.action {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+}
+.action label,
+.block {
+  display: grid;
+  gap: 4px;
+  color: var(--text-secondary);
+}
+textarea {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+button.danger {
+  background: #3a1d22;
+  border-color: #7a3640;
+}
+button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #8fd0ff;
+}
+.plain {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.result {
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px;
+  overflow: auto;
+  max-height: 260px;
+  font-size: 12px;
+}
+code {
+  font-size: 12px;
+  color: #c9d6e2;
+}
+.portal table {
+  margin-bottom: 4px;
+}
+@media (max-width: 640px) {
+  .portal-head {
+    flex-wrap: wrap;
+  }
+  .portal-head .who {
+    margin-left: 0;
+  }
+  .portal table {
+    display: block;
+    overflow-x: auto;
+  }
+}

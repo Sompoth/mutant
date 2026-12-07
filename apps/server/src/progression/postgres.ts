@@ -21,6 +21,7 @@ import { changeBalance } from './ledger.js'
 import { battlePassView, claimPass } from './battle-pass.js'
 import { grantPremiumPass } from './entitlements.js'
 import { SeasonalRatings } from '../ranked/ratings.js'
+import { Standings } from '../ranked/standings.js'
 import { readRankedSettings } from '../ranked/config.js'
 import { randomUUID } from 'node:crypto'
 import { digest, token } from './tokens.js'
@@ -95,6 +96,7 @@ async function validatedStats(tx: TransactionSql, account: string) {
 }
 export class PostgresProgress implements ProgressRepository {
   readonly rankings: SeasonalRatings
+  readonly standings: Standings
   /** Modes this server offers. Missions never require a mode outside this set. */
   availableModes: ReadonlySet<GameMode> = new Set(['endless'])
   private migration: Promise<void> | undefined
@@ -104,6 +106,7 @@ export class PostgresProgress implements ProgressRepository {
     readonly rankedSettings = readRankedSettings(),
   ) {
     this.rankings = new SeasonalRatings(sql, rankedSettings, this.now)
+    this.standings = new Standings(sql, this.now)
     this.analytics = new AnalyticsCollector(sql, this.now)
   }
   /** Product analytics. Recording only appends to memory; batches flush off the request path. */
