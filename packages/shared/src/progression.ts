@@ -1,4 +1,4 @@
-import type { Appearance, Cosmetic, MissionId } from '@mutant-io/game-config'
+import type { Appearance, Cosmetic } from '@mutant-io/game-config'
 
 export interface LifeStats {
   lives: number
@@ -15,6 +15,7 @@ export interface LifeStats {
   bestRank: number | null
 }
 export interface GuestProfile {
+  seasons?: import('./seasons.js').SeasonOverview
   pendingLives?: number
   day: string
   xp: number
@@ -26,7 +27,11 @@ export interface GuestProfile {
   owned: string[]
   equipped: Appearance
   achievements: string[]
-  missions: { id: MissionId; progress: number; claimed: boolean }[]
+  achievementHistory?: { id: string; at: string }[]
+  /** Today's assigned daily missions. */
+  missions: import('./missions.js').MissionView[]
+  /** Login reward state for the server's UTC day. */
+  login?: import('./missions.js').LoginRewardView
   developmentGrants: boolean
 }
 export type SaveStatus = 'unavailable' | 'practice' | 'tracking' | 'pending' | 'saved'

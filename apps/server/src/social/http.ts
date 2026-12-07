@@ -68,7 +68,11 @@ export class SocialHttp {
     try {
       const secret = credential(req)
       if (req.method === 'GET' && path === 'session') {
-        res.end(JSON.stringify(await this.profiles.lobbyAccount(secret)))
+        res.end(
+          JSON.stringify(
+            await this.profiles.lobbyAccount(secret, url.searchParams.get('view') === 'lobby'),
+          ),
+        )
         return
       }
       await this.repo.ready()

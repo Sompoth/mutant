@@ -1,37 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
-import { trackPlaytest } from '../network/playtest'
-import {
-  achievements,
-  cosmeticSlots,
-  dailyMissions,
-  progressionRules,
-  type Cosmetic,
-  type CosmeticSlot,
-} from '@mutant-io/game-config'
+import { achievements, cosmeticSlots, type CosmeticSlot } from '@mutant-io/game-config'
 import type { GuestProfile } from '@mutant-io/shared'
 import { accountAction, GuestError, logoutGuest, readProfile } from '../network/account'
-import { OfferPreviews } from './OfferPreviews'
 import { CosmeticPreview } from './CosmeticPreview'
 
 function currency(amount: number, unit: 'coin' | 'crystal' = 'coin') {
   return amount + ' ' + unit + (amount === 1 ? '' : 's')
 }
 
-type Tab = 'Cosmetics' | 'Missions' | 'Profile'
-export function Collection() {
+type Tab = 'Inventory' | 'Profile'
+export function Collection({
+  initialTab = 'Inventory',
+  registered = false,
+}: {
+  initialTab?: Tab
+  registered?: boolean
+}) {
   const [profile, setProfile] = useState<GuestProfile | null>(null),
-    [tab, setTab] = useState<Tab>('Cosmetics')
-  const [selected, setSelected] = useState<Cosmetic | null>(null),
-    [slot, setSlot] = useState<CosmeticSlot | 'all'>('all')
+    [tab, setTab] = useState<Tab>(initialTab)
+  const [slot, setSlot] = useState<CosmeticSlot | 'all'>('all')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [expired, setExpired] = useState(false)
   const [signout, setSignout] = useState(false),
     [signedOut, setSignedOut] = useState(false)
-  const confirm = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (selected) confirm.current?.focus()
-  }, [selected])
   const alive = useRef(true),
     pending = useRef(false)
   async function update(operation: () => Promise<GuestProfile>) {
@@ -43,7 +35,6 @@ export function Collection() {
       const next = await operation()
       if (alive.current) {
         setProfile(next)
-        setSelected(null)
         setExpired(false)
         setSignedOut(false)
       }
@@ -59,7 +50,6 @@ export function Collection() {
   }
   useEffect(() => {
     alive.current = true
-    trackPlaytest('shop_visit')
     void update(readProfile)
     return () => {
       alive.current = false
@@ -73,7 +63,6 @@ export function Collection() {
     try {
       await logoutGuest()
       setProfile(null)
-      setSelected(null)
       setExpired(false)
       setSignout(false)
       setSignedOut(true)
@@ -85,7 +74,7 @@ export function Collection() {
     }
   }
   return (
-    <section className="guest-collection" aria-label="Guest collection">
+    <section className="guest-collection" aria-label="Player collection">
       {profile && (
         <>
           <div className="wallet">
@@ -103,13 +92,12 @@ export function Collection() {
             </button>
           </div>
           <nav aria-label="Collection sections">
-            {(['Cosmetics', 'Missions', 'Profile'] as const).map((t) => (
+            {(['Inventory', 'Profile'] as const).map((t) => (
               <button
                 key={t}
                 aria-pressed={t === tab}
                 onClick={() => {
                   setTab(t)
-                  setSelected(null)
                   setSignout(false)
                 }}
               >
@@ -129,7 +117,7 @@ export function Collection() {
       {(!profile || error) && (
         <div>
           {busy ? (
-            <p role="status">Loading guest collection…</p>
+            <p role="status">Loading collection…</p>
           ) : expired ? (
             <button onClick={() => void endSession()}>Clear expired session</button>
           ) : (
@@ -139,23 +127,14 @@ export function Collection() {
           )}
         </div>
       )}
-      {profile && tab === 'Cosmetics' && (
+      {profile && tab === 'Inventory' && (
         <>
-          {profile.coins === 0 && (
-            <p>
-              Earn coins in public arenas. Eating, evolving and surviving count when your life ends
-              or you leave.
-            </p>
+          {!profile.owned.length && (
+            <p>Your inventory is empty. Open the Shop to browse designs.</p>
           )}
           <label>
             Category{' '}
-            <select
-              value={slot}
-              onChange={(e) => {
-                setSelected(null)
-                setSlot(e.target.value as typeof slot)
-              }}
-            >
+            <select value={slot} onChange={(e) => setSlot(e.target.value as typeof slot)}>
               <option value="all">All cosmetics</option>
               {cosmeticSlots.map((s) => (
                 <option key={s} value={s}>
@@ -164,31 +143,12 @@ export function Collection() {
               ))}
             </select>
           </label>
-          {selected && (
-            <div className="purchase-confirm" role="group" aria-label="Confirm cosmetic purchase">
-              <strong>
-                Buy {selected.name} for {currency(selected.price)}?
-              </strong>
-              <span>{currency(profile.coins - selected.price)} after purchase</span>
-              <button
-                ref={confirm}
-                disabled={busy}
-                onClick={() => void update(() => accountAction('buy', { item: selected.id }))}
-              >
-                Confirm purchase
-              </button>
-              <button disabled={busy} onClick={() => setSelected(null)}>
-                Cancel
-              </button>
-            </div>
-          )}
+          {/* Equipping is checked against server-owned inventory and changes appearance only. */}
           <ul className="cosmetic-catalog">
             {profile.catalog
-              .filter((i) => slot === 'all' || i.slot === slot)
+              .filter((i) => (slot === 'all' || i.slot === slot) && profile.owned.includes(i.id))
               .map((item) => {
-                const owned = profile.owned.includes(item.id),
-                  equipped = profile.equipped[item.slot] === item.id,
-                  affordable = profile.coins >= item.price
+                const equipped = profile.equipped[item.slot] === item.id
                 return (
                   <li key={item.id}>
                     <CosmeticPreview item={item} />
@@ -196,69 +156,32 @@ export function Collection() {
                     <small>
                       {item.rarity} · {item.slot}
                     </small>
-                    <span>{owned ? (equipped ? 'Equipped' : 'Owned') : currency(item.price)}</span>
+                    <span>{equipped ? 'Equipped' : 'Owned'}</span>
                     <button
-                      disabled={busy || (!owned && !affordable)}
-                      aria-label={(owned ? (equipped ? 'Unequip ' : 'Equip ') : 'Buy ') + item.name}
-                      onClick={() => {
-                        if (owned)
-                          void update(() =>
-                            accountAction(equipped ? 'unequip' : 'equip', { item: item.id }),
-                          )
-                        else setSelected(item)
-                      }}
+                      disabled={busy}
+                      aria-label={(equipped ? 'Unequip ' : 'Equip ') + item.name}
+                      onClick={() =>
+                        void update(() =>
+                          accountAction(equipped ? 'unequip' : 'equip', { item: item.id }),
+                        )
+                      }
                     >
-                      {owned
-                        ? equipped
-                          ? 'Unequip'
-                          : 'Equip'
-                        : affordable
-                          ? 'Buy'
-                          : 'Need ' + currency(item.price - profile.coins)}
+                      {equipped ? 'Unequip' : 'Equip'}
                     </button>
                   </li>
                 )
               })}
           </ul>
-          {import.meta.env.DEV && <OfferPreviews />}
-        </>
-      )}
-      {profile && tab === 'Missions' && (
-        <>
-          <p>Public lives count when they end. Daily missions reset at 00:00 UTC.</p>
-          {dailyMissions.map((m) => {
-            const state = profile.missions.find((x) => x.id === m.id)!
-            return (
-              <div className="mission-row" key={m.id}>
-                <div>
-                  <strong>{m.name}</strong>
-                  <small>
-                    {state.progress}/{m.target} · {currency(m.coins)} · {m.xp} XP
-                  </small>
-                </div>
-                <button
-                  disabled={busy || state.claimed || state.progress < m.target}
-                  onClick={() =>
-                    void update(() => accountAction('claim', { day: profile.day, mission: m.id }))
-                  }
-                >
-                  {state.claimed
-                    ? 'Claimed'
-                    : state.progress >= m.target
-                      ? 'Claim reward'
-                      : 'In progress'}
-                </button>
-              </div>
-            )
-          })}
-          <button disabled={busy} onClick={() => void update(readProfile)}>
-            Refresh missions
-          </button>
         </>
       )}
       {profile && tab === 'Profile' && (
         <>
-          <p>Earn coins and XP in public arenas. Your guest credential stays in this browser.</p>
+          <p>
+            Earn coins and XP in public arenas.{' '}
+            {registered
+              ? 'Your progress is saved to your account.'
+              : 'Your guest credential stays in this browser.'}
+          </p>
           <dl className="profile-stats">
             {Object.entries({
               'Public lives': profile.stats.lives,
@@ -281,30 +204,36 @@ export function Collection() {
             ))}
           </dl>
           <h3>Achievements</h3>
-          {achievements.map((a) => (
-            <p key={a.id}>
-              <b>{a.name}</b> · {profile.achievements.includes(a.id) ? 'Earned' : a.description}
-            </p>
-          ))}
-          {import.meta.env.DEV && profile.developmentGrants && (
-            <button
-              disabled={busy}
-              onClick={() => void update(() => accountAction('development-crystals'))}
-            >
-              DEV grant · {progressionRules.devCrystals} crystals once daily
-            </button>
-          )}
-          {signout ? (
-            <div>
-              <p>Signing out revokes your only guest credential. This guest cannot be recovered.</p>
-              <button disabled={busy} onClick={() => void endSession()}>
-                Confirm sign out
-              </button>{' '}
-              <button onClick={() => setSignout(false)}>Keep guest</button>
-            </div>
-          ) : (
-            <button onClick={() => setSignout(true)}>Sign out of guest</button>
-          )}
+          {/* Hidden achievements appear here only once earned. The Missions screen shows progress. */}
+          {achievements
+            .filter((a) => !a.hidden || profile.achievements.includes(a.id))
+            .map((a) => {
+              const earned = profile.achievementHistory?.find((entry) => entry.id === a.id)
+              return (
+                <p key={a.id}>
+                  <b>{a.name}</b> ·{' '}
+                  {earned
+                    ? 'Earned ' + earned.at.slice(0, 10) + ' UTC'
+                    : profile.achievements.includes(a.id)
+                      ? 'Earned'
+                      : a.description}
+                </p>
+              )
+            })}
+          {!registered &&
+            (signout ? (
+              <div>
+                <p>
+                  Signing out revokes your only guest credential. This guest cannot be recovered.
+                </p>
+                <button disabled={busy} onClick={() => void endSession()}>
+                  Confirm sign out
+                </button>{' '}
+                <button onClick={() => setSignout(false)}>Keep guest</button>
+              </div>
+            ) : (
+              <button onClick={() => setSignout(true)}>Sign out of guest</button>
+            ))}
         </>
       )}
     </section>

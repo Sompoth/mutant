@@ -1,12 +1,15 @@
 import { expect, test } from '@playwright/test'
 
-test('one guest encounters moving AI, sees separate occupancy and can inspect visible decisions', async ({
+test('a bot-enabled private room shows moving AI, separate occupancy and visible decisions', async ({
   page,
 }, info) => {
   test.setTimeout(45_000)
   await page.goto('/')
   await page.getByLabel('Guest name').fill('Observer')
-  await page.getByRole('button', { name: 'Quick Play' }).click()
+  await page.getByRole('button', { name: 'Create private room' }).click()
+  await page.getByLabel('Human capacity').fill('40')
+  await page.getByLabel('AI opponents').check()
+  await page.getByRole('button', { name: 'Create arena' }).click()
   const stat = (label: string) => page.locator('output[aria-label="' + label + '"]')
   await expect(stat('Connected players')).toHaveText('1', { timeout: 15000 })
   const contacts = page.locator('svg circle[aria-label^="AI · "]')

@@ -1,8 +1,10 @@
 import type { Appearance } from '@mutant-io/game-config'
-import type { SaveStatus } from '@mutant-io/shared'
+import type { SaveStatus, SeasonEventNotice } from '@mutant-io/shared'
 import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
+  PRIVATE_ARENA,
+  defaultPrivateSettings,
   decodeArenaFrame,
   packControls,
   type ArenaWireFrame,
@@ -34,7 +36,12 @@ export class ArenaPeer {
   private readonly visibleOwners = new Set<number>()
   private seq = 0
   privateInfo: PrivateRoomInfo | undefined
+  /** Every seasonal notice this connection received, in order. */
+  readonly seasonEvents: (SeasonEventNotice | null)[] = []
   constructor(readonly room: Room) {
+    room.onMessage('season-event', (notice: SeasonEventNotice | null) => {
+      this.seasonEvents.push(notice)
+    })
     room.onMessage('team-view', (state: TeamUpdate) => {
       this.team = mergeTeamView(this.team, state)
     })
@@ -89,6 +96,49 @@ export class ArenaPeer {
       roomId
         ? await client.joinById(roomId, options)
         : await client.joinOrCreate(ARENA_ROOM, options),
+    )
+  }
+  static async privateWithBots(
+    endpoint: string,
+    nickname: string,
+    capacity: number,
+    credential?: string,
+  ) {
+    const res = await fetch(endpoint.replace(/^ws/, 'http') + '/lobby/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...defaultPrivateSettings, capacity, bots: true }),
+    })
+    if (!res.ok) throw Error('Private bot fixture reservation failed: ' + res.status)
+    const { ticket } = (await res.json()) as { ticket: string }
+    return new ArenaPeer(
+      await new Client(endpoint).create(PRIVATE_ARENA, {
+        v: ARENA_PROTOCOL,
+        nickname,
+        ticket,
+        credential,
+      }),
+    )
+  }
+  async invite(endpoint: string, nickname: string, credential?: string) {
+    if (!this.privateInfo?.code) throw Error('The host has not received its private invitation')
+    const response = await fetch(
+      endpoint.replace(/^ws/, 'http') + '/lobby/invite/' + this.privateInfo.code,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: '' }),
+      },
+    )
+    if (!response.ok) throw Error('Private bot fixture invitation failed: ' + response.status)
+    const { roomId, ticket } = (await response.json()) as { roomId: string; ticket: string }
+    return new ArenaPeer(
+      await new Client(endpoint).joinById(roomId, {
+        v: ARENA_PROTOCOL,
+        nickname,
+        ticket,
+        credential,
+      }),
     )
   }
   static async reconnect(endpoint: string, token: string) {

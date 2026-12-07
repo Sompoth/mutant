@@ -1,5 +1,8 @@
 import type { Sql } from 'postgres'
+import { premiumPassProduct } from '@mutant-io/game-config'
 import { AccountError } from './contracts.js'
+import { premiumOffered } from './battle-pass.js'
+import { seasonById } from './season-calendar.js'
 /** Trusted fulfillment boundary for future products. Each upstream event owns one immutable grant. */
 export interface EntitlementGrant {
   source: string
@@ -29,4 +32,56 @@ export async function recordEntitlement(sql: Sql, grant: EntitlementGrant) {
     if (!same) throw new AccountError(409, 'Fulfillment event conflicts with a recorded grant.')
     return false
   })
+}
+
+/**
+ * Stage 11 fulfillment boundary for the premium Battle Pass. `source` is the payment provider's
+ * event UUID, so a redelivered event records nothing new. Premium belongs to one account and one
+ * season, may be fulfilled from the season's announcement until its end, and unlocks every tier
+ * the account has already reached.
+ */
+export interface PremiumPassFulfillment {
+  source: string
+  account: string
+  season: string
+  at: Date
+  reason: string
+}
+export async function grantPremiumPass(sql: Sql, f: PremiumPassFulfillment) {
+  const product = premiumPassProduct(f.season)
+  const [seen] = await sql`select 1 from entitlement_grants where source=${f.source}`
+  if (!seen) {
+    const s = await seasonById(sql, f.season)
+    if (!s) throw new AccountError(404, 'Unknown season.')
+    if (!premiumOffered(s, f.at))
+      throw new AccountError(
+        409,
+        'Premium is only available while the season is announced or running.',
+      )
+  }
+  return recordEntitlement(sql, {
+    source: f.source,
+    account: f.account,
+    product,
+    startsAt: f.at,
+    endsAt: null,
+    reason: f.reason,
+  })
+}
+/**
+ * A refund or chargeback revokes a grant from `at`. Rewards claimed before then stay claimed. The
+ * future purchase terms decide whether those rewards are reversed with compensating entries.
+ */
+export async function revokeEntitlement(
+  sql: Sql,
+  revocation: { source: string; at: Date; reason: string },
+) {
+  if (!revocation.reason.trim() || revocation.reason.length > 100)
+    throw new AccountError(400, 'Invalid revocation.')
+  const [grant] = await sql`select 1 from entitlement_grants where source=${revocation.source}`
+  if (!grant) throw new AccountError(404, 'Unknown entitlement.')
+  const saved =
+    await sql`insert into entitlement_revocations(source,revoked_at,reason) values(${revocation.source},${revocation.at},${revocation.reason})
+    on conflict(source) do nothing returning source`
+  return saved.length > 0
 }

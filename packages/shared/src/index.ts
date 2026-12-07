@@ -5,6 +5,9 @@ export * from './lobby.js'
 export * from './social.js'
 export * from './names.js'
 export * from './progression.js'
+export * from './seasons.js'
+export * from './battle-pass.js'
+export * from './missions.js'
 export const HEALTH_PATH = '/health'
 export const PROTOCOL_VERSION = 1
 export const SERVER_SERVICE = 'mutant-io-server'
@@ -30,3 +33,6 @@ export function isHealthResponse(value: unknown): value is HealthResponse {
 
 export * from './match.js'
 export * from './ranked.js'
+export * from './shop.js'
+export * from './seasonal-events.js'
+export * from './analytics.js'

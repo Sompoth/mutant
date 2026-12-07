@@ -14,7 +14,7 @@ import type { PresentationSettings } from '../game/preferences'
 import { Organism, drawMutationMarks, type Morphology } from './specimens'
 import { makeLabelArt, SpecimenLabel } from './specimen-label'
 import { glyphFor } from './cosmetic-marks'
-import { drawCosmetics } from './cosmetic-layer'
+import { drawCosmetics, drawElimination } from './cosmetic-layer'
 import { EventField } from './event-field'
 import { openSurface } from './surface'
 import { FieldFeedback } from './feedback'
@@ -111,6 +111,7 @@ export async function mountArena(
     for (const v of views.values()) releaseView(v)
     views.clear()
     spawnTimes.clear()
+    eliminations.length = 0
     fx.clear()
     tools.clear()
   }
@@ -119,6 +120,8 @@ export async function mountArena(
     seconds = 0,
     lastTrail = 0
   const spawnTimes = new Map<number, number>()
+  // Cosmetic only. Visible eliminations play the eliminator's equipped effect for one second.
+  const eliminations: { item: string; x: number; y: number; r: number; at: number }[] = []
   const receive = session.onFeedback((event) => {
     if (arena !== session.world.arena) {
       clear()
@@ -142,6 +145,12 @@ export async function mountArena(
     )
       return
     if (event.kind === 'spawn') spawnTimes.set(event.owner, seconds)
+    const finisher =
+      event.kind === 'consume' && event.finish && !settings.reduced
+        ? session.appearances.get(event.owner)?.elimination
+        : undefined
+    if (finisher && eliminations.length < 12)
+      eliminations.push({ item: finisher, x: event.x, y: event.y, r: event.radius, at: seconds })
     fx.event(event, local)
     if (event.kind === 'merge' && event.sourceId && !settings.reduced) {
       const view = views.get(event.sourceId)
@@ -229,6 +238,12 @@ export async function mountArena(
       arena.tick,
     )
     overlay.clear()
+    for (let i = eliminations.length - 1; i >= 0; i--) {
+      const e = eliminations[i]!,
+        age = seconds - e.at
+      if (age >= 1) eliminations.splice(i, 1)
+      else drawElimination(overlay, e.item, e.x, e.y, Math.max(24, e.r * 1.4), age)
+    }
     const safe = session.getSnapshot().survivalZone
     if (safe) {
       if (safe.nextRadius > 0 && (safe.warning || safe.shrinking))

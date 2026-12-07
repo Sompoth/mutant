@@ -1,9 +1,10 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ArenaAudio } from '../audio/arena-audio'
 import type { MotionMode, PresentationSettings, Quality } from '../game/preferences'
 import { counterToolIds, counterTools } from '@mutant-io/game-config'
 import { Icon } from './Icons'
 import { privacySignal } from '../network/playtest'
+import { readAnalyticsPreference, saveAnalyticsPreference } from '../network/analytics'
 
 export function Settings({
   settings,
@@ -16,6 +17,18 @@ export function Settings({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const prefs = useSyncExternalStore(settings.subscribe, settings.get)
+  const [analytics, setAnalytics] = useState<boolean | null>(null),
+    [analyticsError, setAnalyticsError] = useState('')
+  useEffect(() => {
+    let live = true
+    readAnalyticsPreference().then(
+      (v) => live && setAnalytics(v.enabled),
+      () => live && setAnalyticsError('Analytics settings are unavailable.'),
+    )
+    return () => {
+      live = false
+    }
+  }, [])
   useEffect(() => {
     const el = dialog.current
     el?.showModal()
@@ -115,7 +128,7 @@ export function Settings({
         ))}
       </details>
       <fieldset>
-        <legend>Playtest privacy</legend>
+        <legend>Privacy</legend>
         <label>
           Share anonymous playtest activity
           <input
@@ -125,7 +138,34 @@ export function Settings({
             onChange={(e) => settings.set({ sharePlaytest: e.target.checked })}
           />
         </label>
+        <label>
+          Product analytics for this account
+          <input
+            type="checkbox"
+            checked={!!analytics && !privacySignal()}
+            disabled={analytics === null || privacySignal()}
+            onChange={(e) => {
+              const next = e.target.checked
+              setAnalytics(next)
+              setAnalyticsError('')
+              saveAnalyticsPreference(next).then(
+                (v) => setAnalytics(v.enabled),
+                () => {
+                  setAnalytics(!next)
+                  setAnalyticsError('Analytics settings are unavailable.')
+                },
+              )
+            }}
+          />
+        </label>
         {privacySignal() && <p>Your browser privacy signal is active.</p>}
+        {analyticsError && <p role="alert">{analyticsError}</p>}
+        <p>
+          Turning analytics off deletes the events already recorded for this account.{' '}
+          <a href="/privacy.html" target="_blank" rel="noopener">
+            Privacy policy
+          </a>
+        </p>
       </fieldset>
       <fieldset>
         <legend>Sound</legend>

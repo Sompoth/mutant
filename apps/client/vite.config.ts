@@ -17,6 +17,16 @@ export default defineConfig(({ mode }) => {
     define: { __BUILD_VERSION__: JSON.stringify(packageInfo.version) },
     publicDir: '../../assets',
     envDir: workspaceRoot,
+    build: {
+      rollupOptions: {
+        // The owner dashboard and the privacy policy are separate pages, so neither ships in the game bundle.
+        input: {
+          main: fileURLToPath(new URL('index.html', import.meta.url)),
+          admin: fileURLToPath(new URL('admin.html', import.meta.url)),
+          privacy: fileURLToPath(new URL('privacy.html', import.meta.url)),
+        },
+      },
+    },
     server: {
       host: env.CLIENT_HOST || '127.0.0.1',
       port: Number(env.CLIENT_PORT || 5173),

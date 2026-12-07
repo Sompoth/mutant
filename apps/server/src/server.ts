@@ -28,6 +28,10 @@ import {
   survivalMode,
 } from '@mutant-io/game-config'
 import { arenaRoom, type ArenaRoomOptions } from './arena-room.js'
+import { AnalyticsHttp, readAnalyticsOwners } from './analytics/http.js'
+
+/** How often server performance is persisted for the analytics dashboard. */
+const analyticsSampleMs = 5 * 60_000
 
 export function createGameServer(options: {
   handleSignals: boolean
@@ -35,6 +39,8 @@ export function createGameServer(options: {
   progression?: ProgressionService
   operations?: Operations
   socialConfig?: IdentityConfig
+  /** Owner emails for the analytics dashboard. Defaults to ANALYTICS_OWNER_EMAILS. */
+  analyticsOwners?: ReadonlySet<string>
 }) {
   const publicOrigin = configuredOrigin(process.env.PUBLIC_ORIGIN)
   const ops = options.operations
@@ -48,12 +54,10 @@ export function createGameServer(options: {
   const development = process.env.NODE_ENV !== 'production'
   const previews = competitiveModeIds.filter(
     (id) =>
-      ((id === 'practice-duel' && options.arena?.rankedDuelEnabled === true) ||
+      ((id === 'practice-duel' && options.arena?.practiceDuelEnabled !== false) ||
         (id === 'ranked-duel' &&
           (options.arena?.unratedDuelEnabled === true || (development && rankedDuel))) ||
-        (development &&
-          (options.arena?.previewModes?.includes(id) ||
-            (id === 'practice-duel' && options.arena?.previewModes?.includes('ranked-duel'))))) &&
+        (development && id !== 'practice-duel' && options.arena?.previewModes?.includes(id))) &&
       (options.arena?.capacity ?? networkConfig.capacity) >=
         (id === 'team-wars'
           ? teamWarsRules(options.arena?.teamWarsTeams, options.arena?.teamWarsSize).minPlayers
@@ -109,11 +113,22 @@ export function createGameServer(options: {
           survival,
         )
       : undefined
+  if (ranked && social) ranked.analytics = social.repo.analytics
   lobby.rankedAvailable = !!ranked && modes.includes('ranked-duel')
   lobby.survivalAvailable = !!ranked && survivalEnabled
   if (lobby.survivalAvailable || previews.includes('ranked-survival'))
     lobby.survivalPlayers = survival.minPlayers
   lobby.duoAvailable = !!ranked && modes.includes('duo-battle')
+  // Missions never require a mode this server does not offer.
+  if (options.progression?.repo instanceof PostgresProgress)
+    options.progression.repo.availableModes = new Set(['endless', ...(ranked ? modes : [])])
+  const analytics =
+    options.progression?.repo instanceof PostgresProgress
+      ? new AnalyticsHttp(
+          options.progression.repo,
+          options.analyticsOwners ?? readAnalyticsOwners(process.env),
+        )
+      : undefined
   const rules = { ...options.arena, ...(ops ? { operations: ops } : {}) }
   const httpServer = createServer((req, res) => {
     const path = req.url?.split('?', 1)[0]
@@ -121,7 +136,13 @@ export function createGameServer(options: {
       res.once('finish', () => {
         if (res.statusCode >= 400) {
           ops.counts.httpErrors++
-          if (path === '/account/buy' || path === '/account/claim') ops.counts.economyFailures++
+          if (
+            path === '/account/buy' ||
+            path === '/account/claim' ||
+            path === '/account/pass-claim' ||
+            path === '/account/pass-claim-all'
+          )
+            ops.counts.economyFailures++
         }
       })
     const oauthReturn = path === '/social/google/callback' && req.method === 'GET'
@@ -134,6 +155,14 @@ export function createGameServer(options: {
         if (!res.headersSent) res.writeHead(503)
         res.end()
       })
+      return
+    }
+    if (path?.startsWith('/analytics/')) {
+      if (analytics) void analytics.handle(path, req, res)
+      else
+        res
+          .writeHead(404, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ error: 'Analytics are unavailable.' }))
       return
     }
     if (req.url?.startsWith('/ranked/')) {
@@ -187,6 +216,29 @@ export function createGameServer(options: {
     else handleHttpRequest(req, res)
   })
   if (ops) httpServer.once('close', () => ops.close())
+  // Server performance history for the owner dashboard, sampled off the simulation path.
+  if (ops && analytics) {
+    const sampler = setInterval(() => {
+      const occupancy = lobby.occupancy()
+      void analytics.repo.analytics
+        .sample({
+          rooms: occupancy.rooms,
+          players: occupancy.connectedHumans,
+          tickP95: ops.ticks.summary().p95Ms,
+          snapshotP95: ops.snapshots.summary().p95Ms,
+          loopP95: ops.loopP95Ms,
+          rssBytes: process.memoryUsage().rss,
+        })
+        .catch(() => {})
+    }, analyticsSampleMs)
+    sampler.unref()
+    httpServer.once('close', () => clearInterval(sampler))
+  }
+  if (options.progression?.repo.analytics)
+    httpServer.once(
+      'close',
+      () => void options.progression?.repo.analytics?.close().catch(() => {}),
+    )
   const multiplayer = new ArenaServer({
     transport: new WebSocketTransport({
       server: httpServer,

@@ -25,6 +25,7 @@ const counts = (process.argv.find((a) => a.startsWith('--counts='))?.slice(9) ??
   .map(Number)
 if (counts.some((n) => !Number.isInteger(n) || n < 2 || n > 100))
   throw Error('Use 2–100 guests per room.')
+const mixed = process.argv.includes('--mixed')
 const churn = process.argv.includes('--churn')
 const actions: Record<string, number> = {}
 const requestedEvent = requestedWorldEvent(process.argv)
@@ -108,6 +109,23 @@ async function measure(count: number, endpoint: string) {
   let drive: ReturnType<typeof setInterval> | undefined
   const loop = monitorEventLoopDelay({ resolution: 10 })
   try {
+    const join = async (name: string, credential?: string) => {
+      if (!mixed) return ArenaPeer.join(endpoint, name, peers[0]?.room.roomId, credential)
+      if (peers[0]) return peers[0].invite(endpoint, name, credential)
+      const host = await ArenaPeer.privateWithBots(
+        endpoint,
+        name,
+        Math.min(networkConfig.capacity, Math.max(count, botConfig.targetPopulation)),
+        credential,
+      )
+      const deadline = performance.now() + 10000
+      while (!host.frame && performance.now() < deadline) await delay(20)
+      if (!host.frame) {
+        await host.leave()
+        throw Error('Private arena did not send its admission snapshot')
+      }
+      return host
+    }
     for (let i = 0; i < count; i++) {
       let ticket: string | undefined
       if (database) {
@@ -136,7 +154,7 @@ async function measure(count: number, endpoint: string) {
         await database.repo.equip(account, 'field-scout', false)
         ticket = await database.repo.ticket(account, secret)
       }
-      peers.push(await ArenaPeer.join(endpoint, 'Load ' + (i + 1), peers[0]?.room.roomId, ticket))
+      peers.push(await join('Load ' + (i + 1), ticket))
     }
     const timeout = performance.now() + 5000
     while (peers.some((p) => !p.frame || p.standings.connected !== count)) {
@@ -186,7 +204,7 @@ async function measure(count: number, endpoint: string) {
     }, 1000 / simulationConfig.ticksPerSecond)
     await delay(
       2000 +
-        (Math.max(0, botConfig.targetPopulation - count) *
+        (Math.max(0, (mixed ? botConfig.targetPopulation : 0) - count) *
           botConfig.populationIntervalTicks *
           1000) /
           simulationConfig.ticksPerSecond,
@@ -240,7 +258,9 @@ async function measure(count: number, endpoint: string) {
             reconnects++
           } else {
             await peer.leave()
-            peers[index] = await ArenaPeer.join(endpoint, 'Replacement', room)
+            peers[index] = mixed
+              ? await peers[0]!.invite(endpoint, 'Replacement')
+              : await ArenaPeer.join(endpoint, 'Replacement', room)
             replacements++
           }
           retiredFrames += peer.frames

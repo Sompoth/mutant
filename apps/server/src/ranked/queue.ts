@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, createHmac, timingSafeEqual } from 'node:crypto'
 import { matchMaker } from '@colyseus/core'
 import type { Sql, TransactionSql } from 'postgres'
+import type { AnalyticsCollector } from '../analytics/collector.js'
 import {
   survivalMode,
   type GameModeRules,
@@ -48,6 +49,8 @@ export class RankedQueue {
   private preferDuo = true
   private preferSurvival = true
   readonly region: string
+  /** Product analytics. Events are recorded after their transaction commits. */
+  analytics?: AnalyticsCollector
   constructor(
     readonly ratings: SeasonalRatings,
     region: string | null,
@@ -135,24 +138,37 @@ export class RankedQueue {
       latency > Math.min(this.rules.probeSeconds * 1000, this.rules.maximumRttMs)
     )
       throw new AccountError(409, 'Regional latency exceeds the queue limit. Try again.')
-    await this.serial(async (tx) => {
+    const entered = await this.serial(async (tx) => {
       await this.expire(tx)
+      const rules = await this.ratings.calendarRules(tx)
+      if (!rules) throw new AccountError(409, 'The ranked season is closed.')
+      await tx`delete from ranked_queue where account=${account} and match_id is null and season<>${rules.season}`
       await this.eligible(tx, account, binding, mode)
       const partner = mode === 'duo-battle' ? await partyPartner(tx, account) : null
       const [old] = await tx`select binding,mode,host from ranked_queue where account=${account}`
       if (old) {
         if (old.binding !== binding || old.mode !== mode || old.host !== this.host)
           throw new AccountError(409, 'This account already has a competitive session.')
-        return
+        return false
       }
       const [cap] =
         await tx`select count(*)::int n from ranked_queue where host=${this.host} and match_id is null`
       if (cap!.n >= this.rules.queueCapacity)
         throw new AccountError(429, 'The ranked queue is full.')
+      const initial = await this.ratings.initialRating(
+        tx,
+        account,
+        mode,
+        rules.season,
+        rules.startingRating,
+      )
       await tx`insert into ranked_queue(account,binding,host,mode,region,season,latency,partner,rating)
-      values(${account},${binding},${this.host},${mode},${this.region},${this.rules.season},${latency},${partner},
-      coalesce((select rating from competitive_ratings where account=${account} and mode=${mode} and season=${this.rules.season}),${this.rules.startingRating}))`
+      values(${account},${binding},${this.host},${mode},${this.region},${rules.season},${latency},${partner},
+      coalesce((select rating from competitive_ratings where account=${account} and mode=${mode} and season=${rules.season}),${initial}))`
+      return true
     })
+    if (entered)
+      this.analytics?.record({ name: 'ranked_queue_entered', account, mode: String(mode) })
     this.wake()
     return this.status(account, binding)
   }
@@ -199,9 +215,15 @@ export class RankedQueue {
     if (this.stopped) return
     let again = true,
       matched = false
+    const found: { account: string; mode: string }[] = []
     this.busy = this.serial(async (tx) => {
       await this.expire(tx)
-      const s = this.rules
+      const s = await this.ratings.calendarRules(tx)
+      await tx`delete from ranked_queue where host=${this.host} and match_id is null and season is distinct from ${s?.season ?? null}`
+      if (!s) {
+        again = false
+        return
+      }
       const slots = this.openRooms()
       if (Number.isFinite(slots)) {
         const [availability] =
@@ -222,7 +244,11 @@ export class RankedQueue {
         await tx`insert into ranked_matches(id,mode,season,region,host,a,b,phase,rules,deadline) values(${id},'duo-battle',${s.season},${this.region},${this.host},${seats[0].account},${seats[2].account},'ready',${tx.json({ ...s, rankFloors: [...s.rankFloors] })},now()+${s.readySeconds}*interval '1 second')`
         for (const [index, p] of seats.entries())
           await tx`insert into ranked_team_seats(match_id,account,side) values(${id},${p.account},${index < 2 ? 1 : 2})`
-        await tx`update ranked_queue set match_id=${id},accepted=false where account in ${tx(seats.map((p) => p.account))}`
+        found.push(
+          ...(
+            await tx`update ranked_queue set match_id=${id},accepted=false where account in ${tx(seats.map((p) => p.account))} returning account`
+          ).map((r) => ({ account: String(r.account), mode: 'duo-battle' })),
+        )
         this.preferDuo = false
         return true
       }
@@ -233,7 +259,11 @@ export class RankedQueue {
         const id = randomUUID()
         await tx`insert into ranked_matches(id,mode,season,region,host,a,b,phase,rules,deadline) values(${id},'ranked-survival',${s.season},${this.region},${this.host},${seats[0]!},${seats[1]!},'ready',${tx.json({ ...s, rankFloors: [...s.rankFloors] })},now()+${s.readySeconds}*interval '1 second')`
         await tx`insert into survival_seats(match_id,account) select ${id},account from ranked_queue where account in ${tx(seats)}`
-        await tx`update ranked_queue set match_id=${id},accepted=false where account in ${tx(seats)}`
+        found.push(
+          ...(
+            await tx`update ranked_queue set match_id=${id},accepted=false where account in ${tx(seats)} returning account`
+          ).map((r) => ({ account: String(r.account), mode: 'ranked-survival' })),
+        )
         this.preferSurvival = false
         return true
       }
@@ -289,7 +319,11 @@ export class RankedQueue {
         const { a, b } = pairs[0],
           id = randomUUID()
         await tx`insert into ranked_matches(id,mode,season,region,host,a,b,phase,rules,deadline) values(${id},'ranked-duel',${s.season},${this.region},${this.host},${a},${b},'ready',${tx.json({ ...s, rankFloors: [...s.rankFloors] })},now()+${s.readySeconds}*interval '1 second')`
-        await tx`update ranked_queue set match_id=${id},accepted=false where account in (${a},${b})`
+        found.push(
+          ...(
+            await tx`update ranked_queue set match_id=${id},accepted=false where account in (${a},${b}) returning account`
+          ).map((r) => ({ account: String(r.account), mode: 'ranked-duel' })),
+        )
       }
       if (!matched && !this.preferDuo) matched = await proposeDuo()
       if (matched && !survivalMatched) this.preferSurvival = true
@@ -297,10 +331,14 @@ export class RankedQueue {
       const [pending] =
         await tx`select exists(select 1 from ranked_queue where host=${this.host} and (match_id is null or not admitted)) live`
       again = Boolean(pending?.live)
-    }).finally(() => {
-      this.busy = undefined
-      if (again) this.wake(matched ? 25 : 750)
     })
+      .then(() => {
+        for (const f of found) this.analytics?.record({ name: 'ranked_match_found', ...f })
+      })
+      .finally(() => {
+        this.busy = undefined
+        if (again) this.wake(matched ? 25 : 750)
+      })
     return this.busy
   }
   async status(account: string, binding: string): Promise<QueueView> {
@@ -351,11 +389,11 @@ export class RankedQueue {
     }
   }
   async cancel(account: string, binding: string, id: unknown) {
-    await this.serial(async (tx) => {
+    const left = await this.serial(async (tx) => {
       await this.expire(tx)
       const [q] =
         await tx`select q.*,m.phase from ranked_queue q left join ranked_matches m on m.id=q.match_id where q.account=${account}`
-      if (!q) return
+      if (!q) return null
       if (
         q.binding !== binding ||
         q.host !== this.host ||
@@ -368,7 +406,15 @@ export class RankedQueue {
         await tx`update ranked_queue set match_id=null,accepted=false where match_id=${q.match_id} and account<>${account}`
       }
       await tx`delete from ranked_queue where account=${account} or (partner=${account} and match_id is null and host=${this.host})`
+      return { mode: String(q.mode), declined: !!q.match_id }
     })
+    if (left)
+      this.analytics?.record({
+        name: 'ranked_queue_left',
+        account,
+        mode: left.mode,
+        detail: left.declined ? 'declined' : 'queued',
+      })
     this.wake()
   }
   async accept(account: string, binding: string, id: unknown) {
@@ -393,13 +439,13 @@ export class RankedQueue {
       await tx`update ranked_queue set accepted=true where account=${account}`
       if (!members.every((p) => p.account === account || p.accepted)) return false
       await tx`update ranked_matches set phase='creating',deadline=now()+${this.rules.arrivalSeconds}*interval '1 second' where id=${id}`
-      return m.mode as QueueMode
+      return { mode: m.mode as QueueMode, season: String(m.season) }
     })
     if (create) {
       const key = randomBytes(32).toString('hex')
-      this.creations.set(key, { id, season: this.rules.season, mode: create })
+      this.creations.set(key, { id, ...create })
       try {
-        const room = await this.allocate(key, create)
+        const room = await this.allocate(key, create.mode)
         const rows = await this
           .sql`update ranked_matches set phase='reserved',room=${room},deadline=now()+${this.rules.arrivalSeconds}*interval '1 second' where id=${id} and phase='creating' and deadline>now() returning id`
         if (!rows.length) throw unavailable()
@@ -481,7 +527,9 @@ export class RankedQueue {
       }
       const [r] =
         await tx`select nullif(p.label,'Field guest') label,r.rating,r.wins+r.losses+r.draws games from social_players p left join competitive_ratings r on r.account=p.account and r.mode=${m.mode} and r.season=${m.season} where p.account=${account}`
-      const rating = r?.rating ?? m.rules.startingRating
+      const rating =
+        r?.rating ??
+        (await this.ratings.initialRating(tx, account, m.mode, m.season, m.rules.startingRating))
       const team =
         m.mode === 'duo-battle'
           ? (

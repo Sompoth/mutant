@@ -1,0 +1,180 @@
+.seasonal-events {
+  display: grid;
+  gap: 14px;
+}
+.seasonal-events p {
+  margin: 0;
+}
+.season-event-group h3 {
+  margin: 0 0 8px;
+  font: 600 16px/1.1 var(--display, sans-serif);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.season-event-group > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.season-event article {
+  display: grid;
+  gap: 10px;
+  height: 100%;
+  padding: 14px;
+  border: 1px solid var(--line, #708c9c40);
+  border-top: 3px solid var(--event);
+  border-radius: 10px;
+  background: #0d1824cc;
+}
+.theme-harvest {
+  --event: #ffcf5a;
+}
+.theme-invasion {
+  --event: #ff7a5c;
+}
+.theme-void {
+  --event: #b18cff;
+}
+.theme-championship {
+  --event: #f4e08a;
+}
+.event-art {
+  width: 100%;
+  height: 88px;
+  border-radius: 8px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--event) 18%, #08111b),
+    #08111b 70%
+  );
+}
+.season-event-head {
+  display: grid;
+  gap: 4px;
+}
+.season-event-head h3 {
+  margin: 0;
+  font: 600 26px/1 var(--display, sans-serif);
+}
+.season-event-head small,
+.season-event-note,
+.season-event-featured {
+  color: var(--muted, #acbdc6);
+  font-size: 12px;
+}
+.season-event-status {
+  color: var(--event);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.season-event-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.season-event-modes > span {
+  display: grid;
+  gap: 4px;
+}
+.season-event-modes .lobby-primary {
+  width: auto;
+  min-width: 180px;
+}
+.season-objectives {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.season-objectives li {
+  display: grid;
+  gap: 4px;
+}
+.season-objectives li > div,
+.season-completion > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+.season-objectives span,
+.season-completion span {
+  color: var(--muted, #acbdc6);
+  font-size: 12px;
+}
+.season-objectives progress {
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  background: #ffffff1a;
+  overflow: hidden;
+}
+.season-objectives progress::-webkit-progress-bar {
+  background: #ffffff1a;
+}
+.season-objectives progress::-webkit-progress-value {
+  background: var(--event);
+}
+.season-objectives progress::-moz-progress-bar {
+  background: var(--event);
+}
+.season-objectives .shop-action,
+.season-completion .shop-action {
+  justify-self: start;
+  padding: 6px 10px;
+  border: 1px solid #47636c;
+  border-radius: 4px;
+  background: #172b32;
+  color: #d7f1ea;
+  cursor: pointer;
+}
+.season-claimed {
+  color: var(--mint, #80efd0);
+  font-weight: 600;
+}
+.season-completion {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed color-mix(in srgb, var(--event) 45%, transparent);
+  border-radius: 8px;
+}
+.season-reward-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.season-reward-items > span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.season-event details summary {
+  cursor: pointer;
+  color: var(--muted, #acbdc6);
+}
+.season-event details ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--muted, #acbdc6);
+  font-size: 13px;
+}
+.status-upcoming article {
+  opacity: 0.88;
+}
+@media (max-width: 720px) {
+  .season-event-group > ul {
+    grid-template-columns: 1fr;
+  }
+  .season-event-modes .lobby-primary {
+    width: 100%;
+  }
+}

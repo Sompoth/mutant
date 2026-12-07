@@ -1,5 +1,18 @@
-export type CosmeticSlot = 'skin' | 'membrane' | 'trail' | 'spawn' | 'emote' | 'badge'
-export type Rarity = 'Common' | 'Rare' | 'Epic' | 'Legendary'
+import { shopDesigns } from './shop-catalog.js'
+import { earnedDesigns } from './seasonal-events.js'
+export type CosmeticSlot =
+  | 'skin'
+  | 'membrane'
+  | 'nucleus'
+  | 'trail'
+  | 'spawn'
+  | 'emote'
+  | 'badge'
+  | 'banner'
+  | 'elimination'
+  | 'victory'
+export type Rarity = 'Common' | 'Rare' | 'Epic' | 'Legendary' | 'Mythic'
+export const rarities: readonly Rarity[] = ['Common', 'Rare', 'Epic', 'Legendary', 'Mythic']
 export interface Cosmetic {
   id: string
   name: string
@@ -9,15 +22,48 @@ export interface Cosmetic {
   color: string
   glyph: string
   variant: 1 | 2
+  /** Battle Pass designs cannot be bought. The season's reward track is their only source. */
+  source?: 'battle-pass' | 'event' | 'ranked'
+  description?: string
+  /** Stage 10.5 procedural design drawn by the client. `glyph` designs show their glyph only. */
+  pattern?: string
+  /** Shop currency. Coins unless stated. Battle Pass designs are never sold. */
+  currency?: 'coins' | 'crystals'
 }
 export const cosmeticSlots: CosmeticSlot[] = [
   'skin',
   'membrane',
+  'nucleus',
   'trail',
   'spawn',
   'emote',
   'badge',
+  'banner',
+  'elimination',
+  'victory',
 ]
+/** Every slot is presentation only. Equipping never changes collision geometry, mass or input. */
+const passItem = (
+  id: string,
+  name: string,
+  slot: CosmeticSlot,
+  rarity: Rarity,
+  color: string,
+  glyph: string,
+  variant: 1 | 2,
+  description: string,
+): Cosmetic => ({
+  id,
+  name,
+  slot,
+  rarity,
+  price: 0,
+  color,
+  glyph,
+  variant,
+  source: 'battle-pass',
+  description,
+})
 export const cosmeticCatalog: readonly Cosmetic[] = [
   {
     id: 'tidal-ink',
@@ -139,7 +185,192 @@ export const cosmeticCatalog: readonly Cosmetic[] = [
     glyph: '✥',
     variant: 2,
   },
+  // Genesis Battle Pass. Original procedural marks drawn from these colors and glyphs.
+  passItem(
+    'genesis-spark',
+    'Genesis Spark',
+    'badge',
+    'Common',
+    '#9fe6c8',
+    '✳',
+    1,
+    'A badge awarded to every Genesis field researcher.',
+  ),
+  passItem(
+    'field-wave',
+    'Field Wave',
+    'emote',
+    'Common',
+    '#8fd8ff',
+    '〰',
+    1,
+    'A friendly ripple sent across the basin.',
+  ),
+  passItem(
+    'basin-banner',
+    'Basin Banner',
+    'banner',
+    'Rare',
+    '#72c8b8',
+    '▤',
+    1,
+    'A profile banner striped with basin currents.',
+  ),
+  passItem(
+    'drift-pollen',
+    'Drift Pollen',
+    'trail',
+    'Rare',
+    '#d7f29a',
+    '⁘',
+    1,
+    'Pollen grains that trail behind a moving culture.',
+  ),
+  passItem(
+    'culture-burst',
+    'Culture Burst',
+    'elimination',
+    'Rare',
+    '#ffb38a',
+    '✺',
+    1,
+    'A ring of spores where a rival is fully absorbed.',
+  ),
+  passItem(
+    'first-light',
+    'First Light',
+    'spawn',
+    'Epic',
+    '#fff0a8',
+    '☀',
+    2,
+    'A star of light that greets each new life.',
+  ),
+  passItem(
+    'genesis-laurel',
+    'Genesis Laurel',
+    'victory',
+    'Epic',
+    '#f5d37a',
+    '❦',
+    1,
+    'A laurel of cilia raised after a victory.',
+  ),
+  passItem(
+    'genesis-vanguard',
+    'Genesis Vanguard',
+    'badge',
+    'Legendary',
+    '#ffd27f',
+    '✪',
+    2,
+    'The final free reward of the Genesis track.',
+  ),
+  passItem(
+    'aurora-cilia',
+    'Aurora Cilia',
+    'skin',
+    'Epic',
+    '#a7b8ff',
+    '≀',
+    1,
+    'Shifting aurora bands across the membrane surface.',
+  ),
+  passItem(
+    'nebula-veil',
+    'Nebula Veil',
+    'membrane',
+    'Epic',
+    '#c9a2ff',
+    '◍',
+    2,
+    'A slow veil of orbiting nebula dust.',
+  ),
+  passItem(
+    'helix-wake',
+    'Helix Wake',
+    'trail',
+    'Epic',
+    '#7ee0ff',
+    '§',
+    2,
+    'A double-helix wake behind fast movement.',
+  ),
+  passItem(
+    'ember-pulse',
+    'Ember Pulse',
+    'spawn',
+    'Rare',
+    '#ff9e7a',
+    '◉',
+    1,
+    'Warm pulses that mark a new life.',
+  ),
+  passItem(
+    'prism-shatter',
+    'Prism Shatter',
+    'elimination',
+    'Epic',
+    '#e9a8ff',
+    '✦',
+    2,
+    'A prism of shards where a rival is fully absorbed.',
+  ),
+  passItem(
+    'orbit-salute',
+    'Orbit Salute',
+    'emote',
+    'Rare',
+    '#9ed0ff',
+    '⊛',
+    2,
+    'A salute traced in orbiting dots.',
+  ),
+  passItem(
+    'tidal-crown',
+    'Tidal Crown',
+    'victory',
+    'Legendary',
+    '#7fe9d9',
+    '♛',
+    2,
+    'A crown of tidal light raised after a victory.',
+  ),
+  passItem(
+    'genesis-standard',
+    'Genesis Standard',
+    'banner',
+    'Epic',
+    '#b39cff',
+    '▥',
+    2,
+    'A banner for premium Genesis researchers.',
+  ),
+  passItem(
+    'solar-genome',
+    'Solar Genome',
+    'skin',
+    'Legendary',
+    '#ffcf6b',
+    '⚘',
+    2,
+    'Golden genome strands. The final premium Genesis reward.',
+  ),
+  passItem(
+    'pioneer-sigil',
+    'Pioneer Sigil',
+    'badge',
+    'Epic',
+    '#94f0c4',
+    '⚑',
+    1,
+    'A sigil for premium Genesis researchers.',
+  ),
+  ...shopDesigns,
+  ...earnedDesigns,
 ]
+/** Designs a player may buy. Battle Pass designs never enter a season's coin catalog. */
+export const shopCatalog = () => cosmeticCatalog.filter((item) => !item.source)
 export const cosmeticsById = new Map(cosmeticCatalog.map((item) => [item.id, item]))
 export const progressionRules = {
   sessionDays: 30,
@@ -153,49 +384,6 @@ export const progressionRules = {
   eventExposureSeconds: 2,
   starter: 'field-scout',
 } as const
-export const dailyMissions = [
-  { id: 'hunt', name: 'Consume 10 human opponents', target: 10, coins: 30, xp: 60 },
-  { id: 'survive', name: 'Survive five minutes', target: 300, coins: 12, xp: 25 },
-  { id: 'event', name: 'Participate in a world event', target: 1, coins: 10, xp: 20 },
-  { id: 'adapt', name: 'Try two different species', target: 2, coins: 12, xp: 25 },
-  { id: 'grow', name: 'Reach 250 mass in one life', target: 250, coins: 12, xp: 25 },
-] as const
-export type MissionId = (typeof dailyMissions)[number]['id']
 export type Appearance = Partial<Record<CosmeticSlot, string>>
-export const achievements = [
-  {
-    id: 'forager',
-    name: 'Field Forager',
-    description: 'Consume 100 nutrients.',
-    metric: 'food',
-    target: 100,
-  },
-  {
-    id: 'survivor',
-    name: 'Long Watch',
-    description: 'Survive 300 seconds in one life.',
-    metric: 'bestSeconds',
-    target: 300,
-  },
-  {
-    id: 'hunter',
-    name: 'First Rival',
-    description: 'Fully consume a human opponent.',
-    metric: 'humans',
-    target: 1,
-  },
-  {
-    id: 'escape',
-    name: 'Clean Escape',
-    description: 'Break a sustained pursuit and reach safety.',
-    metric: 'escapes',
-    target: 1,
-  },
-  {
-    id: 'observer',
-    name: 'Anomaly Witness',
-    description: 'Participate in three events.',
-    metric: 'events',
-    target: 3,
-  },
-] as const
+/** Permanent achievements, including the five Stage 8 IDs. [Definitions](./missions.ts) */
+export { achievementDefinitions as achievements } from './missions.js'

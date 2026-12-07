@@ -60,6 +60,12 @@ export interface ConnectionStatus {
   signals?: ArenaSignal[]
   team?: TeamView
   calls?: TeamCall[]
+  /** Server completion notices. `until` is a performance.now() deadline. */
+  missions?: { id: number; name: string; until: number }[]
+  /** Scheduled event changing this public room's arena, as the server announced it. */
+  seasonEvent?: import('@mutant-io/shared').SeasonEventNotice | null
+  /** The announcement text shows until this `performance.now()` time, then only the name. */
+  seasonAnnouncedUntil?: number
   roomId: string
   state: 'joining' | 'live' | 'reconnecting' | 'lost'
   ping: number | null

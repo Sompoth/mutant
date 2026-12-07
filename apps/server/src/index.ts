@@ -4,7 +4,7 @@ import { PostgresProgress } from './progression/postgres.js'
 import { connectDatabase } from './progression/schema.js'
 import { ProgressionService } from './progression/service.js'
 import { Operations } from './operations.js'
-import { readServerConfig, readArenaOptions } from './config.js'
+import { readServerConfig, readArenaOptions, readDevelopmentGrants } from './config.js'
 import { createGameServer } from './server.js'
 
 if (process.argv.includes('--load-env')) {
@@ -17,14 +17,12 @@ if (process.argv.includes('--load-env')) {
 
 const { host, port } = readServerConfig(process.env)
 const sql = connectDatabase()
-const repository = new PostgresProgress(
-  sql,
-  process.env.NODE_ENV !== 'production' && process.env.DEV_CRYSTAL_GRANTS === 'true',
-)
+const repository = new PostgresProgress(sql)
 const progression = new ProgressionService(
   repository,
   resolve(process.env.RECEIPT_DIR || '.receipts'),
   process.env.COOKIE_SECURE === 'true',
+  { developmentGrants: readDevelopmentGrants(process.env) },
 )
 const operations = new Operations(sql, () => repository.ready())
 progression.outbox.onRetry = () => {
@@ -32,6 +30,16 @@ progression.outbox.onRetry = () => {
     operations.log('receipt_retry', { attempts: operations.counts.receiptRetries })
 }
 void repository.ready().catch(() => operations.log('storage_unavailable'))
+// Ranked season rewards settle once ratings are final. Every process may run this: the database
+// lock and the settlement row make a second run pay nothing.
+const settleRanked = () =>
+  void repository
+    .settleRankedSeasons()
+    .then((paid) => paid && operations.log('ranked_season_settled', { rewards: paid }))
+    .catch(() => operations.log('ranked_settlement_failed'))
+settleRanked()
+const settlement = setInterval(settleRanked, 10 * 60_000)
+settlement.unref()
 const { multiplayer, ranked } = createGameServer({
   handleSignals: true,
   operations,
@@ -43,6 +51,7 @@ const { multiplayer, ranked } = createGameServer({
 })
 multiplayer.onShutdown(async () => {
   operations.log('shutdown')
+  clearInterval(settlement)
   await progression.outbox.close()
   try {
     await ranked?.close()

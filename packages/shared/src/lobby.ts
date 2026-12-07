@@ -1,4 +1,4 @@
-import { networkConfig, type CompetitiveMode } from '@mutant-io/game-config'
+import { networkConfig, type WorldEventKind, type CompetitiveMode } from '@mutant-io/game-config'
 
 import { restrictedName } from './names.js'
 export const PRIVATE_ARENA = 'private_arena'
@@ -36,6 +36,7 @@ export interface LobbyRoom {
   humans: number
   bots: number
   capacity: number
+  event?: { kind: WorldEventKind; phase: 'announced' | 'active' | 'ending' }
   full: boolean
 }
 export interface DirectoryView {

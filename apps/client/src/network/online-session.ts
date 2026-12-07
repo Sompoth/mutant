@@ -26,6 +26,7 @@ import {
   arenaConfig,
   gameModes,
   networkConfig as net,
+  seasonalThemes,
   simulationConfig,
   speciesRules,
 } from '@mutant-io/game-config'
@@ -37,6 +38,20 @@ import { ArenaReplica } from './replica'
 import { ControlOutbox, PredictionClock } from './client-loops'
 import { ConnectionMeter } from './connection-metrics'
 import { trackPlaytest } from './playtest'
+
+/** A room's seasonal notice, or null for a malformed or cleared one. Presentation only. */
+function seasonEventNotice(data: unknown): import('@mutant-io/shared').SeasonEventNotice | null {
+  if (!data || typeof data !== 'object') return null
+  const { id, name, theme, announcement } = data as Record<string, unknown>
+  const short = (v: unknown, max: number): v is string =>
+    typeof v === 'string' && v.length > 0 && v.length <= max
+  return short(id, 40) &&
+    short(name, 60) &&
+    short(announcement, 200) &&
+    (seasonalThemes as readonly unknown[]).includes(theme)
+    ? { id, name, announcement, theme: theme as (typeof seasonalThemes)[number] }
+    : null
+}
 
 export class OnlineSession extends GameSession {
   private room: Room | undefined
@@ -62,6 +77,7 @@ export class OnlineSession extends GameSession {
   private graceSeconds: number = net.graceSeconds
   private pings = new Map<number, number>()
   private pingNonce = 0
+  private missionNotices = 0
   private nextPing = 0
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
@@ -257,6 +273,23 @@ export class OnlineSession extends GameSession {
       ].slice(-net.maxVisibleSignals)
       this.publish()
     })
+    room.onMessage('mission', (data: unknown) => {
+      const name = (data as { name?: unknown } | null)?.name
+      if (this.room !== room || typeof name !== 'string' || !name || name.length > 80) return
+      this.network!.missions = [
+        ...(this.network!.missions ?? []),
+        { id: ++this.missionNotices, name, until: performance.now() + 5000 },
+      ].slice(-3)
+      this.publish()
+    })
+    room.onMessage('season-event', (data: unknown) => {
+      if (this.room !== room) return
+      const notice = seasonEventNotice(data)
+      if (notice?.id !== this.network!.seasonEvent?.id)
+        this.network!.seasonAnnouncedUntil = performance.now() + 10_000
+      this.network!.seasonEvent = notice
+      this.publish()
+    })
     room.onMessage('frame', (wire: ArenaWireFrame) => {
       if (this.room !== room || wire.v !== ARENA_PROTOCOL || (!previous && !wire.baseline)) return
       const frame = decodeArenaFrame(wire, previous)
@@ -300,6 +333,8 @@ export class OnlineSession extends GameSession {
       )
       if (this.network!.calls?.length)
         this.network!.calls = this.network!.calls.filter((c) => c.until > frame.tick)
+      if (this.network!.missions?.length)
+        this.network!.missions = this.network!.missions.filter((m) => m.until > now)
       if (frame.baseline) this.appearances.clear()
       for (const { id, equipped } of frame.appearances ?? []) this.appearances.set(id, equipped)
       for (const id of this.appearances.keys())

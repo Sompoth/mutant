@@ -9,6 +9,12 @@ export * from './arena-settings.js'
 export * from './modes.js'
 export * from './survival.js'
 export * from './ranked.js'
+export * from './seasons.js'
+export * from './battle-pass.js'
+export * from './missions.js'
+export * from './shop-catalog.js'
+export * from './products.js'
+export * from './seasonal-events.js'
 
 /** Server-controlled opponents choose ordinary player inputs at these intervals. */
 export const botConfig = Object.freeze({
@@ -46,12 +52,12 @@ export const botConfig = Object.freeze({
   explorationDistance: 560,
   explorationSeconds: 3,
   targetMemorySeconds: 1.6,
-  maxDebugRows: 6,
   /**
    * Age of the rival poses a bot perceives, in seconds. A human sees rivals through a network
    * round trip and an interpolation buffer; bots see them as a typical connected player would.
    */
   perceptionDelaySeconds: 0.2,
+  maxDebugRows: 6,
 })
 export const botProfiles = {
   Farmer: {

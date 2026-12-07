@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PresentationSettings } from '../game/preferences'
 import { ArenaAudio } from '../audio/arena-audio'
-import { Settings } from './Settings'
 import { FieldCamera, MAX_ZOOM, MIN_ZOOM } from '../input/camera'
+import { cosmeticsById } from '@mutant-io/game-config'
 import { useServerHealth, type ServerHealth } from '../network/useServerHealth'
 import { Diagnostics } from './Diagnostics'
 import { FullscreenButton } from './FullscreenButton'
@@ -10,12 +10,13 @@ import { Icon } from './Icons'
 import { useObservation } from './useObservation'
 import { Lobby } from './Lobby'
 import type { FieldSection } from './FieldBook'
-import type { LobbyAccount, QueueMode } from '@mutant-io/shared'
+import type { LobbyOverview, QueueMode } from '@mutant-io/shared'
 import type { ArenaEntry } from '../network/lobby'
-import { Sandbox } from './Sandbox'
 import { observePlaytest, trackPlaytest } from '../network/playtest'
 
 import { consumeAccountLink, field } from '../network/social'
+const Settings = lazy(() => import('./Settings').then((m) => ({ default: m.Settings })))
+const Sandbox = lazy(() => import('./Sandbox').then((m) => ({ default: m.Sandbox })))
 const RankedLobby = lazy(() => import('./RankedLobby'))
 const FieldBook = lazy(() => import('./FieldBook'))
 const OnlineArena = lazy(() => import('./OnlineArena'))
@@ -31,39 +32,52 @@ export function App() {
         ? 'Profile'
         : null,
   )
-  const [account, setAccount] = useState<LobbyAccount | null>(null)
-  const [rankedTab, setRankedTab] = useState<'record' | 'ladder'>('record')
+  const [account, setAccount] = useState<LobbyOverview | null>()
+  const [accountRevision, reviseAccount] = useState(0)
+  const [rankedTab, setRankedTab] = useState<'record' | 'ladder' | 'queue'>('record')
   function visitField(section: FieldSection | 'Register') {
     sessionStorage.setItem('mutant-field-active', '1')
     openNetwork(section)
   }
-  function visitRanked(mode: QueueMode, tab: 'record' | 'ladder' = 'record') {
+  function visitRanked(mode: QueueMode, tab: 'record' | 'ladder' | 'queue' = 'record') {
     setRankedTab(tab)
     showRanked(mode)
   }
   useEffect(() => {
     if (playing || networkOpen || rankedOpen) return
     let current: AbortController | undefined
+    let timer: ReturnType<typeof setTimeout>
     const read = () => {
+      clearTimeout(timer)
       if (document.visibilityState !== 'visible') return
       current?.abort()
       const request = new AbortController()
       current = request
-      void field<LobbyAccount>('session', undefined, request.signal)
+      void field<LobbyOverview>('session?view=lobby', undefined, request.signal)
         .then((value) => {
-          if (!request.signal.aborted) setAccount(value)
+          if (request.signal.aborted) return
+          setAccount(value)
+          const calendar = value.seasons
+          const boundary = calendar
+            ? Date.parse(calendar.refreshAt) - Date.parse(calendar.serverTime)
+            : 300_000
+          timer = setTimeout(read, Math.max(100, Math.min(300_000, boundary) + 50))
         })
         .catch(() => {
-          if (!request.signal.aborted) setAccount(null)
+          if (!request.signal.aborted) {
+            setAccount(null)
+            timer = setTimeout(read, 60_000)
+          }
         })
     }
     read()
     document.addEventListener('visibilitychange', read)
     return () => {
+      clearTimeout(timer)
       current?.abort()
       document.removeEventListener('visibilitychange', read)
     }
-  }, [playing, networkOpen, rankedOpen])
+  }, [playing, networkOpen, rankedOpen, accountRevision])
   useEffect(() => {
     if (playing || networkOpen || !sessionStorage.getItem('mutant-field-active')) return
     const beat = () => {
@@ -101,7 +115,10 @@ export function App() {
   const health = useServerHealth()
   const modalOpen = !!networkOpen || !!rankedOpen || settingsOpen
   return (
-    <main className="field-app" data-contrast={prefs.contrast ? 'high' : 'normal'}>
+    <main
+      className={playing ? 'field-app' : 'field-app observation-app'}
+      data-contrast={prefs.contrast ? 'high' : 'normal'}
+    >
       <header
         className="top-bar flex items-center justify-between"
         inert={modalOpen}
@@ -124,13 +141,75 @@ export function App() {
             </span>
           </div>
           {!playing && (
-            <div className="lobby-auth">
-              <button onClick={() => visitField('Account')}>
-                <Icon name="person" size={16} />
-                {account?.duel ? 'My account' : 'Sign in'}
+            <>
+              <div className="lobby-wallet" aria-label="Currency balances">
+                <span
+                  title="Coins"
+                  aria-label={'Coins: ' + (account?.progress?.coins ?? 'unavailable')}
+                >
+                  <Icon name="coin" />
+                  {account?.progress?.coins.toLocaleString() ?? '—'}
+                </span>
+                <span
+                  title="Premium crystals"
+                  aria-label={'Premium crystals: ' + (account?.progress?.crystals ?? 'unavailable')}
+                >
+                  <Icon name="crystal" />
+                  {account?.progress?.crystals.toLocaleString() ?? '—'}
+                </span>
+              </div>
+              <div className="lobby-auth">
+                <button
+                  aria-label={
+                    account?.duel ? 'My account' : account === undefined ? 'Account' : 'Sign in'
+                  }
+                  aria-description={
+                    account?.duel
+                      ? [
+                          account.player?.label,
+                          account.progress && 'Level ' + account.progress.level,
+                          account.duel.rank,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : undefined
+                  }
+                  onClick={() => visitField('Account')}
+                >
+                  {account?.duel ? (
+                    <>
+                      <i
+                        className={'pilot-avatar avatar-' + (account.player?.avatar ?? 'protoform')}
+                        aria-hidden="true"
+                      />
+                      <span className="pilot-heading">
+                        <strong>{account.player?.label ?? 'My account'}</strong>
+                        <small>
+                          {account.progress && 'Level ' + account.progress.level + ' · '}
+                          {account.duel.rank}
+                        </small>
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Icon name="person" size={16} />
+                      {account === undefined ? 'Account' : 'Sign in'}
+                    </>
+                  )}
+                </button>
+                {account !== undefined && !account?.duel && (
+                  <button onClick={() => visitField('Register')}>Register</button>
+                )}
+              </div>
+              <button
+                className="icon-button inbox-trigger"
+                aria-label="Notifications"
+                title="Notifications"
+                onClick={() => visitField('Inbox')}
+              >
+                <Icon name="bell" size={18} />
               </button>
-              {!account?.duel && <button onClick={() => visitField('Register')}>Register</button>}
-            </div>
+            </>
           )}
           <button
             className="icon-button field-network-trigger"
@@ -168,7 +247,7 @@ export function App() {
                 visitRanked(playing.mode)
               } else setDuelVisit((n) => n + 1)
             }}
-            nickname={prefs.nickname}
+            nickname={account?.duel && account.player ? account.player.label : prefs.nickname}
             entry={playing}
             settings={settings}
             audio={audio}
@@ -182,15 +261,24 @@ export function App() {
           />
         </Suspense>
       ) : playing === 'local' || playing === 'tutorial' ? (
-        <Sandbox
-          tutorial={playing === 'tutorial'}
-          settings={settings}
-          audio={audio}
-          onExit={() => setPlaying(null)}
-        />
+        <Suspense
+          fallback={
+            <p className="arena-notice" role="status">
+              Opening sandbox…
+            </p>
+          }
+        >
+          <Sandbox
+            tutorial={playing === 'tutorial'}
+            settings={settings}
+            audio={audio}
+            onExit={() => setPlaying(null)}
+          />
+        </Suspense>
       ) : (
         <Observation
           modalOpen={modalOpen}
+          refreshAccount={() => reviseAccount((v) => v + 1)}
           health={health}
           settings={settings}
           account={account}
@@ -212,7 +300,8 @@ export function App() {
         >
           <RankedLobby
             mode={rankedOpen}
-            initialTab={rankedTab}
+            initialTab={rankedTab === 'queue' ? 'record' : rankedTab}
+            autoFind={rankedTab === 'queue'}
             changeMode={showRanked}
             reduced={settings.reduced}
             close={() => showRanked(null)}
@@ -262,7 +351,15 @@ export function App() {
         </Suspense>
       )}
       {settingsOpen && (
-        <Settings settings={settings} audio={audio} onClose={() => showSettings(false)} />
+        <Suspense
+          fallback={
+            <p className="arena-notice" role="status">
+              Opening settings…
+            </p>
+          }
+        >
+          <Settings settings={settings} audio={audio} onClose={() => showSettings(false)} />
+        </Suspense>
       )}
     </main>
   )
@@ -276,152 +373,100 @@ function Observation({
   ranked,
   account,
   fieldSection,
+  refreshAccount,
 }: {
   modalOpen: boolean
   health: ServerHealth
-  account: LobbyAccount | null
+  account: LobbyOverview | null | undefined
   fieldSection: (section: FieldSection) => void
-  ranked: (mode: QueueMode, tab?: 'record' | 'ladder') => void
+  ranked: (mode: QueueMode, tab?: 'record' | 'ladder' | 'queue') => void
   settings: PresentationSettings
   onStart: (entry: 'local' | 'tutorial' | ArenaEntry) => void
+  refreshAccount: () => void
 }) {
   const [camera] = useState(() => new FieldCamera())
-  const { zoom, x, y } = useSyncExternalStore(camera.subscribe, camera.get)
-  const { host, stats, failed } = useObservation(camera, settings)
-  const ready = stats.width > 0
+  const [overlay, setOverlay] = useState(false)
+  const anchor = useRef<HTMLDivElement>(null)
+  const { host, stats, failed } = useObservation(
+    camera,
+    settings,
+    anchor,
+    account?.progress?.equipped,
+    modalOpen || overlay,
+  )
+  const zoom = useSyncExternalStore(camera.subscribe, () => camera.get().zoom)
+  const skin = account?.progress?.equipped.skin
+  const skinName = skin && cosmeticsById.get(skin)?.name
   return (
     <>
       <div
         ref={host}
-        inert={modalOpen}
+        inert={modalOpen || overlay}
         className="render-surface"
         tabIndex={0}
         aria-label="Observation camera. Use arrow keys to pan, plus and minus to zoom, and Home to reset."
       />
-      <section
-        className="hud lobby-hud"
-        aria-label="Observation field"
-        inert={modalOpen}
-        aria-hidden={modalOpen || undefined}
-      >
-        <div className="field-title">
-          <div className="eyebrow">
-            <span className="live-indicator" aria-hidden="true"></span>Multiplayer lobby
-          </div>
-          <h1>Observation Field</h1>
-          <div className="sector">
-            <span>Sector 01</span>
-            <i aria-hidden="true">/</i>Primordial Basin
-          </div>
-          <Lobby
-            settings={settings}
-            online={onStart}
-            ranked={ranked}
-            account={account}
-            fieldSection={fieldSection}
-            practice={() => onStart('local')}
-            tutorial={() => onStart('tutorial')}
-          />
-        </div>
-        {import.meta.env.DEV && <Diagnostics stats={stats} health={health} />}
-        {failed && (
-          <div className="render-error" role="alert">
-            The observation canvas could not start. Reload to retry.
-          </div>
+      <Lobby
+        settings={settings}
+        online={onStart}
+        ranked={ranked}
+        account={account ?? null}
+        showGuestName={account !== undefined && !account?.duel}
+        fieldSection={fieldSection}
+        modalOpen={modalOpen}
+        onOverlay={setOverlay}
+        refreshAccount={refreshAccount}
+        practice={() => onStart('local')}
+        tutorial={() => onStart('tutorial')}
+        preview={(customize) => (
+          <section className="specimen-preview" aria-label="Equipped organism preview">
+            <div className="specimen-window" ref={anchor} aria-hidden="true">
+              <i />
+              <i />
+            </div>
+            <div className="specimen-caption">
+              <span className="specimen-kicker">
+                <i /> Equipped organism
+              </span>
+              <h2>Protoform</h2>
+              <button className="skin-link" onClick={customize}>
+                {skinName || 'Original membrane'} <Icon name="box" size={14} />
+              </button>
+            </div>
+            <div className="specimen-camera" role="group" aria-label="Camera controls">
+              <button
+                onClick={() => camera.zoomBy(-0.25)}
+                disabled={zoom <= MIN_ZOOM}
+                aria-label="Zoom out"
+              >
+                <Icon name="minus" size={14} />
+              </button>
+              <output aria-label="Camera zoom">{Math.round(zoom * 100)}%</output>
+              <button
+                onClick={() => camera.zoomBy(0.25)}
+                disabled={zoom >= MAX_ZOOM}
+                aria-label="Zoom in"
+              >
+                <Icon name="plus" size={14} />
+              </button>
+              <button onClick={() => camera.reset()} aria-label="Reset view">
+                <Icon name="fit" size={15} />
+              </button>
+            </div>
+            {failed && (
+              <div role="alert" className="preview-fallback">
+                Organism preview unavailable.
+              </div>
+            )}
+          </section>
         )}
-        <aside className="legend hud-panel" aria-label="Specimen legend">
-          <div className="legend-heading">
-            <Icon name="layers" size={13} />
-            Field legend
-          </div>
-          <ul>
-            <li>
-              <i className="swatch proto" />
-              Protoform
-            </li>
-            <li>
-              <i className="swatch vesicle" />
-              Vesicle
-            </li>
-            <li>
-              <i className="swatch phage" />
-              Phage
-            </li>
-          </ul>
-        </aside>
-        <div className="gesture-hint">
-          <span>
-            <Icon name="hand" size={13} />
-            Drag to pan
-          </span>
-          <i aria-hidden="true"></i>
-          <span>
-            <Icon name="mouse" size={13} />
-            Scroll to zoom
-          </span>
+      />
+      {import.meta.env.DEV && (
+        <div className="lobby-dev" inert={modalOpen || overlay}>
+          <Diagnostics stats={stats} health={health} />
+          <span>{stats.width > 0 ? 'Engine ready' : 'Initializing'}</span>
         </div>
-        <div className="camera-tools" role="group" aria-label="Camera controls">
-          <div className="zoom-control hud-panel">
-            <button
-              className="icon-button"
-              onClick={() => camera.zoomBy(-0.25)}
-              disabled={zoom <= MIN_ZOOM}
-              aria-label="Zoom out"
-              title="Zoom out"
-            >
-              <Icon name="minus" />
-            </button>
-            <output aria-label="Camera zoom">
-              {Math.round(zoom * 100)}
-              <span>%</span>
-            </output>
-            <button
-              className="icon-button"
-              onClick={() => camera.zoomBy(0.25)}
-              disabled={zoom >= MAX_ZOOM}
-              aria-label="Zoom in"
-              title="Zoom in"
-            >
-              <Icon name="plus" />
-            </button>
-          </div>
-          <button
-            className="icon-button hud-panel reset"
-            onClick={() => camera.reset()}
-            aria-label="Reset view"
-            title="Reset view"
-          >
-            <Icon name="fit" size={18} />
-          </button>
-        </div>
-        <div className="frame-marks" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-          <i />
-        </div>
-      </section>
-      <footer className="status-bar flex items-center justify-between">
-        <div className="footer-group">
-          <span className={'engine-state ' + (ready ? 'ready' : '')}>
-            <Icon name="terminal" size={13} />
-            {failed ? 'Engine error' : ready ? 'Engine ready' : 'Initializing'}
-          </span>
-          <i />
-          <span>Build {__BUILD_VERSION__}</span>
-        </div>
-        <div className="footer-group">
-          <Icon name="scope" size={12} />
-          <span>
-            X <b>{Math.round(-x / zoom)}</b>
-          </span>
-          <span>
-            Y <b>{Math.round(-y / zoom)}</b>
-          </span>
-          <i />
-          <span>Sector 01</span>
-        </div>
-      </footer>
+      )}
     </>
   )
 }

@@ -1,8 +1,16 @@
 import { ratingTier } from '@mutant-io/game-config'
 import type { Sql, TransactionSql } from 'postgres'
 import { restrictedName } from '@mutant-io/shared'
+import { seasonOverview } from '../progression/season-progress.js'
+import { seasonalEventSummaries } from '../progression/seasonal-events.js'
 import { digest } from '../progression/tokens.js'
-import type { HistoryRow, LobbyAccount, PlayerCard, SocialMe } from '@mutant-io/shared'
+import type {
+  HistoryRow,
+  LobbyAccount,
+  LobbyOverview,
+  PlayerCard,
+  SocialMe,
+} from '@mutant-io/shared'
 import { AccountError } from '../progression/contracts.js'
 import type { PostgresProgress } from '../progression/postgres.js'
 import type { IdentityConfig } from './auth.js'
@@ -61,17 +69,67 @@ export class Profiles {
   get sql() {
     return this.repo.sql
   }
-  async lobbyAccount(secret: string | undefined): Promise<LobbyAccount> {
+  async lobbyAccount(
+    secret: string | undefined,
+    detail = false,
+  ): Promise<LobbyAccount | LobbyOverview> {
     const guest = { duel: null, clans: this.config.clans }
-    if (!secret || !/^[a-f0-9]{64}$/.test(secret)) return guest
-    const settings = this.repo.rankings.settings
-    const [session] = await this.sql`select r.rating, r.wins+r.losses+r.draws games
-      from guest_sessions s join profiles p on p.id=s.account
-      left join competitive_ratings r on r.account=s.account and r.mode='ranked-duel' and r.season=${settings.season}
-      where s.digest=${digest(secret)} and s.authenticated_at is not null and s.expires_at>now() and p.closed_at is null`
-    if (!session) return guest
-    const rating = session.rating ?? settings.startingRating
-    return { ...guest, duel: { rating, rank: ratingTier(rating, session.games ?? 0, settings) } }
+    const hasCookie = !!secret && /^[a-f0-9]{64}$/.test(secret)
+    if (!detail && !hasCookie) return guest
+    await this.repo.ready()
+    return this.sql.begin('isolation level repeatable read read only', async (tx) => {
+      const { rules: settings } = await this.repo.rankings.displayRules(tx)
+      const at = this.repo.clock()
+      const empty: LobbyOverview = {
+        ...guest,
+        season: settings.season,
+        placements: 0,
+        placementTarget: settings.placementMatches,
+        ...(detail
+          ? {
+              seasonalEvents: await seasonalEventSummaries(tx, at, this.repo.availableModes),
+              serverTime: at.toISOString(),
+            }
+          : {}),
+        player: null,
+        progress: null,
+      }
+      const anonymous = async () =>
+        detail ? { ...empty, seasons: await seasonOverview(tx, at) } : guest
+      if (!hasCookie) return anonymous()
+      const [session] =
+        await tx`select s.account,s.authenticated_at,sp.username,sp.label,sp.avatar,r.rating,r.wins+r.losses+r.draws games
+        from guest_sessions s join profiles p on p.id=s.account left join social_players sp on sp.account=p.id
+        left join competitive_ratings r on r.account=s.account and r.mode='ranked-duel' and r.season=${settings.season}
+        where s.digest=${digest(secret!)} and s.expires_at>now() and p.closed_at is null`
+      if (!session) return anonymous()
+      const rating =
+        session.rating ??
+        (session.authenticated_at
+          ? await this.repo.rankings.initialRating(
+              tx,
+              session.account,
+              'ranked-duel',
+              settings.season,
+              settings.startingRating,
+            )
+          : settings.startingRating)
+      const games = session.games ?? 0
+      const duel = session.authenticated_at
+        ? { rating, rank: ratingTier(rating, games, settings) }
+        : null
+      if (!detail) return { ...guest, duel }
+      const { day, level, xp, coins, crystals, equipped, missions, login } =
+        await this.repo.accountProgress(tx, session.account)
+      return {
+        ...empty,
+        seasons: await seasonOverview(tx, at, session.account, xp),
+        duel,
+        placements: duel ? Math.min(games, settings.placementMatches) : 0,
+        player: session.label ? card(session) : null,
+        progress: { day, level, xp, coins, crystals, equipped, missions, login },
+      }
+    })
   }
   async me(owner: string): Promise<SocialMe> {
     await ensurePlayer(this.sql, owner)
@@ -146,7 +204,7 @@ export class Profiles {
         !(p.visibility === 'friends' && (await friends(this.sql, owner, p.account))))
     )
       throw missing()
-    const settings = this.repo.rankings.settings
+    const { rules: settings } = await this.repo.rankings.displayRules(this.sql)
     const [profile, likes, recent, standing] = await Promise.all([
       this.repo.publicStats(p.account),
       this

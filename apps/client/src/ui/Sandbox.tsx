@@ -25,6 +25,7 @@ import { SandboxTools } from './SandboxTools'
 import { Leaderboard, Minimap } from './Survey'
 import type { PresentationSettings } from '../game/preferences'
 import type { ArenaAudio } from '../audio/arena-audio'
+import './season-theme.css'
 
 export function Sandbox({
   onExit,
@@ -377,6 +378,32 @@ export function Sandbox({
         <div className="field-notification" role="status">
           {state.notice}
         </div>
+        {online?.seasonEvent && (
+          <>
+            <div
+              className={'season-theme season-theme-' + online.seasonEvent.theme}
+              aria-hidden="true"
+            />
+            {playing && !showMatch && (
+              <p className="season-announcement" role="status">
+                {(online.seasonAnnouncedUntil ?? 0) > performance.now() ? (
+                  online.seasonEvent.announcement
+                ) : (
+                  <b>{online.seasonEvent.name}</b>
+                )}
+              </p>
+            )}
+          </>
+        )}
+        {playing && !showMatch && !!online?.missions?.length && (
+          <ul className="mission-toasts" aria-live="polite" aria-label="Mission notices">
+            {online.missions.map((m) => (
+              <li className="mission-toast" key={m.id}>
+                <b>Mission complete</b> {m.name}
+              </li>
+            ))}
+          </ul>
+        )}
         {engine !== 'ready' && (
           <div className="arena-notice" role="status">
             {engine === 'loading' ? 'Opening arena…' : 'The arena renderer could not start.'}
@@ -386,6 +413,7 @@ export function Sandbox({
           <MatchPanel
             match={match}
             owner={session.world.player.id}
+            victory={session.appearances.get(session.world.player.id)?.victory}
             seconds={matchSeconds}
             waveSeconds={
               online?.team?.respawnTick != null

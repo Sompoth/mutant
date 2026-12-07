@@ -3,6 +3,8 @@ import {
   worldEventConfig as timing,
   worldEventKinds,
   worldEventRules as rules,
+  voidMoteRules,
+  type SeasonalArenaRules,
   type WorldEventKind,
 } from '@mutant-io/game-config'
 import type { Arena } from './arena.js'
@@ -79,6 +81,8 @@ export class WorldEvents {
   private spawned = 0
   private drops = new Map<number, number>()
   private speeds = new Map<number, number>()
+  /** Scheduled seasonal rules. Null keeps the standard rotation. */
+  private feature: SeasonalArenaRules | null = null
   private participation = new Map<number, Participation & { lastExposure: number }>()
 
   constructor(
@@ -99,8 +103,27 @@ export class WorldEvents {
       ? Number.MAX_SAFE_INTEGER
       : ticksFor(
           (timing.minInterval + this.random() * (timing.maxInterval - timing.minInterval)) *
-            (this.frequency === 'frequent' ? timing.frequentIntervalScale : 1),
+            (this.frequency === 'frequent' ? timing.frequentIntervalScale : 1) *
+            (this.feature?.intervalScale ?? 1),
         )
+  }
+  /**
+   * Applies a seasonal event's arena rules from the next scheduled event on. A running event keeps
+   * its kind. Ranked and private rooms never call this, so their rotation stays balanced.
+   */
+  setFeature(feature: SeasonalArenaRules | null) {
+    if (this.frequency === 'off') return
+    this.feature = feature?.featured.length ? feature : null
+    const featured = this.feature?.featured
+    if (featured && !featured.includes(this.nextKind)) this.nextKind = featured[0]!
+  }
+  get featured() {
+    return this.feature
+  }
+  private following(kind: WorldEventKind) {
+    const featured = this.feature?.featured
+    if (featured?.length) return featured[(featured.indexOf(kind) + 1) % featured.length]!
+    return worldEventKinds[(worldEventKinds.indexOf(kind) + 1) % worldEventKinds.length]!
   }
   private schedule(tick: number, id: number): WorldEventState {
     this.nextAnnouncement = Math.max(tick + 1, this.nextAnnouncement || tick + this.interval())
@@ -156,7 +179,7 @@ export class WorldEvents {
     this.participation.clear()
     this.spawned = 0
     this.nextAnnouncement = arena.tick + this.interval()
-    this.nextKind = worldEventKinds[(worldEventKinds.indexOf(kind) + 1) % worldEventKinds.length]!
+    this.nextKind = this.following(kind)
     this.controller = undefined
     this.held = 0
     const until = arena.tick + ticksFor(timing.announcement)
@@ -236,6 +259,33 @@ export class WorldEvents {
       eventRunning(this.state)
     )
       this.rain(arena)
+    else if (
+      this.state.kind === 'black-hole' &&
+      this.feature?.voidMotes &&
+      eventRunning(this.state)
+    )
+      this.motes(arena)
+  }
+  /** Valuable motes scattered through a black hole's pull ring, through the ordinary drop path. */
+  private motes(arena: Arena) {
+    const m = voidMoteRules,
+      center = this.state.center!
+    for (const [id, expires] of this.drops) if (arena.tick >= expires) arena.expireEventFood(id)
+    if (arena.tick < this.nextWave) return
+    this.nextWave = arena.tick + ticksFor(m.waveSeconds)
+    const count = Math.min(m.waveCount, m.maxLive - this.drops.size, m.maxSpawned - this.spawned)
+    for (let i = 0; i < count; i++) {
+      const a = this.random() * 2 * Math.PI,
+        r = Math.sqrt(
+          m.innerRadius ** 2 + this.random() * (m.outerRadius ** 2 - m.innerRadius ** 2),
+        )
+      const food = arena.addFood(
+        { x: center.x + r * Math.cos(a), y: center.y + r * Math.sin(a) },
+        this.state.id,
+      )
+      this.drops.set(food.id, arena.tick + ticksFor(m.lifetime))
+      this.spawned++
+    }
   }
   private occupants(arena: Arena, center: Point, radius: number) {
     const owners = new Set<number>()

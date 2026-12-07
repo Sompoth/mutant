@@ -211,11 +211,12 @@ describe('seasonal ranked authority', () => {
     expect(
       await queue.ratings.profile(a.account, a.binding, 'ranked-survival', 'west'),
     ).toMatchObject({ wins: 0, rating: 1000, eligible: true })
+    // Changing a running process's bootstrap identifier cannot override the persisted calendar.
     const other = new SeasonalRatings(db.sql, { ...rankedDefaults, season: 'next' })
     expect(await other.profile(b.account, b.binding, 'ranked-duel', 'west')).toMatchObject({
-      rating: 1000,
-      placements: 0,
-      history: [],
+      season: 'season-1',
+      rating: 1020,
+      placements: 1,
     })
     await Promise.all([queuePlayer(queue, a), queuePlayer(queue, b)])
     await queue.dispatch()

@@ -165,8 +165,9 @@ test('four independent clients form a party and solo Duo, share pellets and ally
     await post(mate, 'group/accept', { kind: 'party', group: social.offers[0].id })
     await Promise.all(
       tabs.map(async (p) => {
+        await expect(button(p, 'My account')).toBeVisible()
         await button(p, 'Duo Battle').click()
-        await button(p, 'Find Duo Battle').click()
+        await button(p, 'Find Duo Match').click()
       }),
     )
     await Promise.all(

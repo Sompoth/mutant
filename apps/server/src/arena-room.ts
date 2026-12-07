@@ -1,8 +1,9 @@
 import { ArenaLife, EventCredits } from './progression/arena-life.js'
+import { MissionWatch } from './progression/mission-watch.js'
 import type { ProgressionService } from './progression/service.js'
-import type { Admission } from './progression/contracts.js'
+import type { Admission, ProgressRepository } from './progression/contracts.js'
 import type { Appearance } from '@mutant-io/game-config'
-import type { SaveStatus } from '@mutant-io/shared'
+import type { SaveStatus, SeasonEventNotice } from '@mutant-io/shared'
 import type { RankedQueue, RankedAllocation } from './ranked/queue.js'
 import { MatchLifecycle } from './match-lifecycle.js'
 import { randomInt, randomUUID } from 'node:crypto'
@@ -80,6 +81,7 @@ import {
 import { LobbyDirectory, grantLifetimeMs } from './lobby.js'
 import { Bounties, type BountySettings } from './bounties.js'
 import { every } from './room-timer.js'
+import { SeatAnalytics } from './analytics/seat.js'
 import { InterestView } from './room-snapshot.js'
 import { BotPopulation, shieldSpawn } from './bots/population.js'
 
@@ -108,6 +110,7 @@ export interface ArenaRoomOptions {
   teamWarsScoreLimit?: number
   teamWarsTeams?: number
   teamWarsSize?: number
+  practiceDuelEnabled?: boolean
   rankedDuelEnabled?: boolean
   unratedDuelEnabled?: boolean
   previewModes?: readonly CompetitiveMode[]
@@ -116,6 +119,8 @@ export interface ArenaRoomOptions {
   onSnapshotBatch?: (durationMs: number) => void
   onTick?: (durationMs: number, world: Arena) => void
 }
+/** How often a public Endless room re-reads the event schedule, in milliseconds. */
+const seasonalRefreshMs = 30_000
 export function publicWorld(
   seed = randomInt(0x100000000),
   frequency?: EventFrequency,
@@ -139,6 +144,10 @@ interface Seat {
   admission?: Admission
   expelled?: boolean
   life?: ArenaLife
+  /** Product analytics for this account's session in the room. */
+  analytics?: SeatAnalytics
+  /** Completion notices for this life. In memory only. */
+  missions?: MissionWatch
   progress: SaveStatus
   sentProgress?: SaveStatus
   sentLooks: Map<number, Appearance>
@@ -245,6 +254,8 @@ export function arenaRoom(
     private privateRules?: ReturnType<LobbyDirectory['claimCreation']>
     private banned = new Set<string>()
     private hostId: string | undefined
+    /** Live seasonal event in a public Endless room. Presentation and arena rotation only. */
+    private season: SeasonEventNotice | null = null
     static override async onAuth(_token: string, options: unknown) {
       if (finiteMode) {
         if (
@@ -314,9 +325,9 @@ export function arenaRoom(
             : (this.privateRules?.capacity ?? options.capacity ?? mode.maxPlayers)
       this.bots = new BotPopulation(
         this.arena,
-        finiteMode || this.privateRules?.bots === false
-          ? 0
-          : Math.min(this.maxClients, options.populationTarget ?? botConfig.targetPopulation),
+        mode.opponents === 'private-fill' && this.privateRules?.bots
+          ? Math.min(this.maxClients, options.populationTarget ?? botConfig.targetPopulation)
+          : 0,
         options.botDifficulty ?? botConfig.defaultDifficulty,
         this.privateRules?.protectionSeconds ?? options.protectionSeconds,
       )
@@ -328,6 +339,18 @@ export function arenaRoom(
           region: lobby.region,
           humans: [...this.seats.values()].filter((s) => s.link).length,
           bots: this.bots.living,
+          ...(modeId === 'endless' &&
+          this.arena.worldEvents.state.kind &&
+          (this.arena.worldEvents.state.phase === 'announced' ||
+            this.arena.worldEvents.state.phase === 'active' ||
+            this.arena.worldEvents.state.phase === 'ending')
+            ? {
+                event: {
+                  kind: this.arena.worldEvents.state.kind,
+                  phase: this.arena.worldEvents.state.phase,
+                },
+              }
+            : {}),
           capacity: this.maxClients,
           full: this.locked || this.seats.size >= this.maxClients,
         }),
@@ -487,6 +510,7 @@ export function arenaRoom(
         const s = this.seat(client)
         if (!s || s.ready || value !== ARENA_PROTOCOL) return
         s.ready = true
+        if (this.season) client.send('season-event', this.season)
         if (this.territory) this.connectedTerritoryOwners.add(s.player.id)
         this.match?.connected(s.player.id, true)
         if (this.allocation && this.match)
@@ -575,6 +599,7 @@ export function arenaRoom(
           return
         if (this.arena.respawn(s.player.id)) {
           this.protect(s)
+          s.analytics?.respawned(this.arena)
           this.beginLife(s)
           s.botCellsEaten = 0
           s.view.baseline = true
@@ -605,6 +630,22 @@ export function arenaRoom(
           }
         }),
       )
+      // Public Endless rooms follow the server's event schedule. Ranked and private rooms never do.
+      const schedule = progression?.repo.activeArenaEvent
+      if (modeId === 'endless' && !privateArena && schedule) {
+        let reading = false
+        const refresh = () => {
+          if (reading) return
+          reading = true
+          schedule
+            .call(progression!.repo)
+            .then((event) => this.applySeason(event))
+            .catch(() => {})
+            .finally(() => (reading = false))
+        }
+        refresh()
+        this.timers.push(every(seasonalRefreshMs, refresh))
+      }
       this.timers.push(
         every(net.standingsMs, () => {
           const now = Date.now()
@@ -614,6 +655,17 @@ export function arenaRoom(
           this.publishStandings()
         }),
       )
+    }
+    private applySeason(
+      event: Awaited<ReturnType<NonNullable<ProgressRepository['activeArenaEvent']>>>,
+    ) {
+      if ((event?.id ?? null) === (this.season?.id ?? null)) return
+      // The rotation changes from the next scheduled arena event. A running event keeps its kind.
+      this.arena.worldEvents.setFeature(event?.arena ?? null)
+      this.season = event
+        ? { id: event.id, name: event.name, theme: event.theme, announcement: event.announcement }
+        : null
+      for (const s of this.seats.values()) if (s.ready) s.link?.send('season-event', this.season)
     }
     private syncMatch() {
       const match = this.match
@@ -741,6 +793,7 @@ export function arenaRoom(
           progression.outbox.enqueue({
             season: this.allocation.season,
             endedAtMs: Date.now(),
+            playedTicks: result.playedTicks,
             resultReason: result.reason,
             ...(result.departure ? { departure: result.departure } : {}),
             kind: teams ? 'duo' : 'duel',
@@ -902,6 +955,7 @@ export function arenaRoom(
     }
     override onDispose() {
       for (const cancel of this.timers.splice(0)) cancel()
+      for (const s of this.seats.values()) s.analytics?.end(this.arena, s.player)
       this.unsubscribe?.()
       lobby.remove(this.roomId)
       if (this.match) {
@@ -1015,7 +1069,7 @@ export function arenaRoom(
           if (s.ack) s.held++
         }
       }
-      if ((!this.match || mode.duel === 'ai') && this.seats.size) {
+      if ((this.bots.target > 0 || mode.opponents === 'practice-ai') && this.seats.size) {
         const born = this.bots.control(
           [...this.seats.values()].map((s) => s.player),
           this.commands,
@@ -1074,16 +1128,43 @@ export function arenaRoom(
             if (seat.player.id === e.owner) seat.botCellsEaten++
         }
       for (const s of this.seats.values()) {
+        s.analytics?.observe(this.arena, s.player, (id) => this.bots.members.has(id))
         if (s.life && !s.life.finished) {
           if (s.ready)
             s.life.observe(this.arena, s.player, (id) => {
               if (this.bots.members.has(id)) return 'bot'
               for (const victim of this.seats.values()) {
-                if (victim.player.id === id && victim.admission?.account === s.admission?.account)
-                  return 'same-account'
+                if (victim.player.id === id && victim.admission)
+                  return victim.admission.account === s.admission?.account
+                    ? 'same-account'
+                    : victim.admission.account
               }
               return 'human'
             })
+          if (
+            s.missions &&
+            s.life &&
+            !s.life.finished &&
+            this.arena.tick % simulationConfig.ticksPerSecond === 0
+          ) {
+            for (const name of s.missions.check(s.life.progress(s.player))) {
+              if (this.writable(s)) s.link?.send('mission', { name })
+              if (s.admission)
+                progression?.repo.analytics?.record({
+                  name: 'mission_completed',
+                  account: s.admission.account,
+                  detail: name,
+                  key:
+                    'mission_completed/' +
+                    s.admission.account +
+                    '/' +
+                    name +
+                    '/' +
+                    new Date().toISOString().slice(0, 10),
+                })
+            }
+            if (s.missions.empty) delete s.missions
+          }
           if (s.player.diedAt !== null) this.finishLife(s)
         }
         if (s.ready) {
@@ -1126,8 +1207,21 @@ export function arenaRoom(
             )
         },
         mode.rewards === 'private-history' ? 'private' : 'public',
+        progression?.repo.clock,
       )
       s.progress = mode.rewards === 'private-history' ? 'practice' : 'tracking'
+      delete s.missions
+      const life = s.life,
+        baseline =
+          mode.rewards === 'public-life'
+            ? progression?.repo.missionBaseline?.(s.admission.account)
+            : undefined
+      // One read per life. A failed read only loses the notices.
+      void baseline
+        ?.then((list) => {
+          if (s.life === life && !life.finished && list.length) s.missions = new MissionWatch(list)
+        })
+        .catch(() => {})
     }
     private finishLife(s: Seat) {
       const life = s.life,
@@ -1140,6 +1234,8 @@ export function arenaRoom(
     }
     private releaseAdmission(s: Seat) {
       this.finishLife(s)
+      s.analytics?.end(this.arena, s.player)
+      delete s.analytics
       if (this.allocation && this.match?.underway) {
         this.match.leave(s.player.id)
         this.syncMatch()
@@ -1299,7 +1395,7 @@ export function arenaRoom(
       if (side) this.arena.teams.set(player.id, side)
       if (grant?.host) this.hostId = client.sessionId
       this.seats.set(client.sessionId, s)
-      if (mode.duel === 'ai' && this.match && !this.bots.members.size) {
+      if (mode.opponents === 'practice-ai' && this.match && !this.bots.members.size) {
         const opponent = this.bots.addDuelOpponent()
         this.match.admit(opponent.id, 'Practice AI', undefined, false, null, true)
         this.match.connected(opponent.id, true)
@@ -1307,6 +1403,9 @@ export function arenaRoom(
       if (privateArena) this.refreshHost()
       if (ops) ops.counts.joins++
       if (admission) this.looks.set(player.id, admission.appearance)
+      const collector = progression?.repo.analytics
+      if (admission && collector)
+        s.analytics = new SeatAnalytics(collector, admission.account, modeId, this.arena)
       this.beginLife(s)
       this.protect(s)
       this.spawnCue(s.player)
@@ -1434,6 +1533,7 @@ export function arenaRoom(
         } else this.match.leave(s.player.id, consented ? 'left' : 'grace-expired')
       }
       this.finishLife(s)
+      s.analytics?.end(this.arena, s.player)
       this.looks.delete(s.player.id)
       this.arena.removePlayer(s.player.id)
       this.seats.delete(client.sessionId)

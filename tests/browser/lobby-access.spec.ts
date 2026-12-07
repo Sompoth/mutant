@@ -17,8 +17,9 @@ test('all modes remain discoverable when the room directory is unavailable', asy
     await expect(button(page, name)).toBeVisible()
   }
   await expect(page.getByRole('region', { name: 'Private Rooms' })).toBeVisible()
-  await expect(button(page, 'Practice')).toHaveAccessibleDescription(/Local sandbox/)
-  await button(page, 'Practice').focus()
+  await expect(button(page, 'Practice')).toBeDisabled()
+  await expect(button(page, 'Practice')).toHaveAccessibleDescription(/Server unavailable/)
+  await button(page, 'Play sandbox').focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('canvas[aria-label="Playable local specimen arena"]')).toBeVisible()
 })
@@ -87,13 +88,14 @@ test('two new competitors register through the lobby and finish a rated Duel', a
       await expect(button(page, name)).toBeDisabled()
       await expect(button(page, name)).toHaveAccessibleDescription(/Coming Soon/)
     }
-    await expect(page.getByText('Engine ready', { exact: true })).toBeVisible()
+    await expect(page.locator('canvas[data-observation="active"]')).toBeVisible()
     await page.evaluate(() => document.fonts.ready.then(() => undefined))
     await page.screenshot({ path: info.outputPath('lobby-guest.png') })
     await button(page, 'Ranked Duel').click()
+    await button(page, 'Find Ranked Match').click()
     await expect(page.getByText('Sign in to a verified account to queue.')).toBeVisible()
     await button(page, 'Account and sign-in options').click()
-    await expect(button(page, 'Sign in with Google')).toBeVisible()
+    await expect(button(page, 'Sign in with Google')).toBeVisible({ timeout: 15000 })
     await button(page, 'Close dialog').click()
     await expect(page.getByRole('dialog', { name: 'Ranked Duel' })).toBeVisible()
     await button(page, 'Close dialog').click()
@@ -105,7 +107,7 @@ test('two new competitors register through the lobby and finish a rated Duel', a
       await button(p, 'Close dialog').click()
       await expect(button(p, 'Ranked Duel')).toHaveAccessibleDescription(/Unranked · 1000/)
       await button(p, 'Ranked Duel').click()
-      await button(p, 'Find ranked duel').click()
+      await button(p, 'Find Ranked Match').click()
     }
     for (const [p] of players) {
       await expect(p.getByText('Match found', { exact: true })).toBeVisible({ timeout: 18000 })

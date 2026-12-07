@@ -20,6 +20,8 @@ import { GuestError } from '../network/account'
 import { FieldDialog } from './FieldDialog'
 import { Icon } from './Icons'
 const clock = (s: number) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+/** Season IDs are slugs such as `second-culture`. Show them as words. */
+const seasonLabel = (id: string) => id.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 const delta = (change: RatingChange) => {
   const d = change.after - change.before
   return (d > 0 ? '+' : '') + d
@@ -32,7 +34,9 @@ export default function RankedLobby({
   mode,
   changeMode,
   initialTab,
+  autoFind = false,
 }: {
+  autoFind?: boolean
   initialTab: 'record' | 'ladder'
   changeMode: (mode: import('@mutant-io/shared').QueueMode) => void
   mode: import('@mutant-io/shared').QueueMode
@@ -152,25 +156,34 @@ export default function RankedLobby({
       })
     return () => c.abort()
   }, [tab, page, scope, season, mode])
-  async function act(work: () => Promise<QueueView>, exit = false) {
-    if (active.current) return
-    active.current = true
-    revision.current++
-    setBusy(true)
-    setError('')
-    try {
-      const q = await work()
-      if (mounted.current) {
-        apply(q)
-        if (exit && !q.entry) close()
+  const act = useCallback(
+    async (work: () => Promise<QueueView>, exit = false) => {
+      if (active.current) return
+      active.current = true
+      revision.current++
+      setBusy(true)
+      setError('')
+      try {
+        const q = await work()
+        if (mounted.current) {
+          apply(q)
+          if (exit && !q.entry) close()
+        }
+      } catch (e) {
+        if (mounted.current) setError((e as Error).message)
+      } finally {
+        active.current = false
+        if (mounted.current) setBusy(false)
       }
-    } catch (e) {
-      if (mounted.current) setError((e as Error).message)
-    } finally {
-      active.current = false
-      if (mounted.current) setBusy(false)
-    }
-  }
+    },
+    [apply, close],
+  )
+  const findRequested = useRef(autoFind)
+  useEffect(() => {
+    if (!findRequested.current || !queue || !profile) return
+    findRequested.current = false
+    if (profile.eligible && queue.phase === 'idle') void act(() => joinQueue(mode))
+  }, [queue, profile, mode, act])
   const dismiss = () => {
     if (active.current) return
     if (queue?.phase === 'ready' || queue?.phase === 'waiting')
@@ -203,7 +216,7 @@ export default function RankedLobby({
               </span>
               <div>
                 <small>
-                  {profile.season} · {profile.region}
+                  {seasonLabel(profile.season)} · {profile.region}
                 </small>
                 <h3>{profile.rank}</h3>
               </div>

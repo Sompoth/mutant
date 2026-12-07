@@ -1,3 +1,4 @@
+import { changeBalance } from '../src/progression/ledger.js'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { testDatabase } from './database.js'
@@ -24,7 +25,9 @@ it('verifies ownership in the original browser, rotates sessions and preserves t
     other = await db.repo.session(),
     id = await db.repo.authenticate(guest),
     otherId = await db.repo.authenticate(other)
-  await db.repo.grantCrystals(id)
+  await db.sql.begin((tx) =>
+    changeBalance(tx, id, 'crystals', 25, 'migration-fixture', 'original-wallet'),
+  )
   await db.repo.record({
     id: randomUUID(),
     account: id,
@@ -45,7 +48,10 @@ it('verifies ownership in the original browser, rotates sessions and preserves t
   await expect(auth.finish('verify', otherId, other, link, pw)).rejects.toThrow()
   const upgraded = await auth.finish('verify', id, guest, link, pw)
   expect(upgraded.account).toBe(id)
-  expect(await db.repo.profile(id)).toEqual(before)
+  expect(await db.repo.profile(id)).toEqual({
+    ...before,
+    seasons: { ...before.seasons, serverTime: expect.any(String) },
+  })
   await expect(db.repo.authenticate(guest)).rejects.toThrow()
   await expect(auth.finish('verify', id, upgraded.cookie, link, pw)).rejects.toThrow()
   await expect(auth.login(otherId, other, 'pilot@test.invalid', 'wrong')).rejects.toThrow(

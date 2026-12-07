@@ -7,6 +7,7 @@ import { ArenaPeer } from './peer.js'
 import { randomUUID } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import {
+  genesisSeason,
   rankedDefaults,
   survivalMode,
   survivalRules,
@@ -261,7 +262,11 @@ it('admits exactly the signed solo field, rejects a forged placement list and se
     expect(await db.sql`select * from competitive_history`).toHaveLength(0)
     await Promise.all(Array.from({ length: 4 }, () => db.repo.recordDuel(receipt)))
     expect(await db.sql`select * from competitive_history where match_id=${id}`).toHaveLength(8)
-    expect((await db.repo.profile(ps[0]!.account)).xp).toBe(survivalRules.dailyPlacementXp)
+    const awards = genesisSeason(new Date()).rules.ranked
+    const rankedWin = awards.completionXp + awards.victoryXp
+    expect((await db.repo.profile(ps[0]!.account)).xp).toBe(
+      survivalRules.dailyPlacementXp + rankedWin,
+    )
     expect(
       (await queue.ratings.profile(ps[0]!.account, ps[0]!.binding, 'ranked-survival', 'local'))
         .history[0]?.placement,
@@ -302,7 +307,7 @@ it('admits exactly the signed solo field, rejects a forged placement list and se
     expect(
       await db.sql`select * from competitive_history where match_id=${id} and reason='reversal'`,
     ).toHaveLength(8)
-    expect((await db.repo.profile(ps[0]!.account)).xp).toBe(0)
+    expect((await db.repo.profile(ps[0]!.account)).xp).toBe(rankedWin)
   } finally {
     await queue.close()
     await db.close()
@@ -386,6 +391,9 @@ it('preserves a disconnected Survival body through reconnect, expires its remain
     expect(world.entities.has(body)).toBe(true)
     await resumed.interrupt()
     await wait(() => expect(observe.match?.survival?.remaining).toBe(7))
+    // Leave updates occupancy immediately. The next authoritative tick assigns tied placements.
+    const departureTick = world.tick
+    await wait(() => expect(world.tick).toBeGreaterThan(departureTick))
     expect(world.entities.has(body)).toBe(false)
     expect(results).toHaveLength(0)
     await server.multiplayer.gracefullyShutdown(false)

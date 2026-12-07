@@ -1,5 +1,6 @@
 import type { GuestProfile } from '@mutant-io/shared'
 import { trackPlaytest } from './playtest'
+import { applyAnalyticsSignals } from './analytics'
 
 export class GuestError extends Error {
   constructor(
@@ -9,7 +10,7 @@ export class GuestError extends Error {
     super(message)
   }
 }
-async function request<T>(action: string, data?: Record<string, string>): Promise<T> {
+async function request<T>(action: string, data?: Record<string, string | number>): Promise<T> {
   const response = await fetch('/arena-net/account/' + action, {
     credentials: 'same-origin',
     cache: 'no-store',
@@ -33,6 +34,7 @@ async function request<T>(action: string, data?: Record<string, string>): Promis
   return result as T
 }
 let opening: Promise<unknown> | undefined
+let signalled = false
 export async function session() {
   if (!opening) {
     const renew = () => request('session', {})
@@ -43,6 +45,10 @@ export async function session() {
     })
   }
   await opening
+  if (!signalled) {
+    signalled = true
+    void applyAnalyticsSignals()
+  }
 }
 export async function readProfile() {
   await session()
@@ -73,4 +79,59 @@ export async function accountAction(action: string, data: Record<string, string>
   if (action === 'buy') trackPlaytest('coin_purchase')
   return result
 }
+export const readSeasonArchive = (before?: string) =>
+  request<import('@mutant-io/shared').SeasonArchive>(
+    'seasons' + (before ? '?before=' + encodeURIComponent(before) : ''),
+  )
 export const logoutGuest = () => request('logout', {})
+type PassResult = import('@mutant-io/shared').PassClaimResult
+export async function readBattlePass(season?: string) {
+  await session()
+  return request<import('@mutant-io/shared').BattlePassView>(
+    'battle-pass' + (season ? '?season=' + encodeURIComponent(season) : ''),
+  )
+}
+export const claimPassReward = (season: string, tier: number, track: 'free' | 'premium') =>
+  request<PassResult>('pass-claim', { season, tier: String(tier), track })
+export const claimAllPassRewards = (season: string) =>
+  request<PassResult>('pass-claim-all', { season })
+/** Available only when the server runs with BATTLE_PASS_DEV_GRANTS outside production. */
+export const grantDevelopmentPremium = (season: string) =>
+  request<import('@mutant-io/shared').BattlePassView>('dev/premium-pass', { season })
+type MissionBoard = import('@mutant-io/shared').MissionBoard
+type MissionResult = { board: MissionBoard; claimed: number }
+export async function readMissions() {
+  await session()
+  return request<MissionBoard>('missions')
+}
+/** Claims carry only the mission key. The server decides progress and the date. */
+export const claimMissionReward = (key: string) => request<MissionResult>('mission-claim', { key })
+export const claimAllMissionRewards = () => request<MissionResult>('mission-claim-all', {})
+export const claimLoginReward = () => request<MissionResult>('login-claim', {})
+type SeasonalEventBoard = import('@mutant-io/shared').SeasonalEventBoard
+export async function readSeasonalEvents() {
+  await session()
+  return request<SeasonalEventBoard>('events')
+}
+/** Claims name only the event and reward. Progress comes from the server's receipts. */
+export const claimSeasonalEventReward = (event: string, reward: string | null) =>
+  request<{ board: SeasonalEventBoard; claimed: number }>(
+    'event-claim',
+    reward === null ? { event } : { event, reward },
+  )
+type ShopView = import('@mutant-io/shared').ShopView
+export async function readShop() {
+  await session()
+  return request<ShopView>('shop')
+}
+/** Sends the price the player confirmed. The server refuses the purchase if it has changed. */
+export async function buyCosmetic(item: string, price: number, currency: 'coins' | 'crystals') {
+  const result = await request<GuestProfile>('buy', { item, price, currency })
+  trackPlaytest('coin_purchase')
+  return result
+}
+export const equipCosmetic = (item: string, unequip: boolean) =>
+  request<GuestProfile>(unequip ? 'unequip' : 'equip', { item })
+/** Available only when the server runs with BATTLE_PASS_DEV_GRANTS outside production. */
+export const simulateDevelopmentPurchase = (product: string) =>
+  request<ShopView>('dev/simulate-purchase', { product })

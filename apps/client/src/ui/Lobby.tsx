@@ -1,33 +1,50 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  lazy,
+  Suspense,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import {
   defaultPrivateSettings,
   lobbyLimits,
   validCode,
   type DirectoryView,
   type Launch,
-  type LobbyAccount,
+  type LobbyOverview,
   type QueueMode,
 } from '@mutant-io/shared'
 import { gameModes, speciesChoices, speciesRules } from '@mutant-io/game-config'
 import { usesLabel } from '../game/arena-hud'
 import type { PresentationSettings } from '../game/preferences'
 import { loadDirectory, prepareEntry, type ArenaEntry } from '../network/lobby'
-import { Collection } from './Collection'
 import { FieldDialog } from './FieldDialog'
 import type { FieldSection } from './FieldBook'
 import { ModeSelection } from './ModeSelection'
-import { Icon, type IconName } from './Icons'
+import { modeChoice, type LobbyMode } from '../game/lobby-modes'
+import { Icon } from './Icons'
+import { LobbyNavigation } from './LobbyNavigation'
+import { LobbyRail, ProgressDetails, type ProgressPanel } from './LobbyRail'
 
-type Panel = 'Public rooms' | 'Create private room' | 'Join room' | 'Collection' | 'How to play'
-const socialLinks = [
-  ['Friends', 'people', 'Friends'],
-  ['Rankings', 'trophy', 'Leaderboards'],
-  ['History', 'history', 'Match history'],
-  ['Collection', 'box', 'Collection'],
-  ['Profile', 'person', 'Player profile'],
-  ['Party', 'endless', 'Party management'],
-  ['Clans', 'flag', 'Clans'],
-] as const satisfies readonly (readonly [string, IconName, string])[]
+const SeasonDetails = lazy(() =>
+  import('./SeasonDetails').then((m) => ({ default: m.SeasonDetails })),
+)
+const Collection = lazy(() => import('./Collection').then((m) => ({ default: m.Collection })))
+const BattlePass = lazy(() => import('./BattlePass').then((m) => ({ default: m.BattlePass })))
+const Missions = lazy(() => import('./Missions').then((m) => ({ default: m.Missions })))
+const Shop = lazy(() => import('./Shop').then((m) => ({ default: m.Shop })))
+const SeasonalEvents = lazy(() =>
+  import('./SeasonalEvents').then((m) => ({ default: m.SeasonalEvents })),
+)
+type Panel =
+  | 'Private Rooms'
+  | 'Public rooms'
+  | 'Create private room'
+  | 'Join room'
+  | 'How to play'
+  | ProgressPanel
 export function Lobby({
   settings,
   online,
@@ -35,16 +52,27 @@ export function Lobby({
   tutorial,
   ranked,
   account,
+  showGuestName,
   fieldSection,
+  preview,
+  modalOpen,
+  onOverlay,
+  refreshAccount,
 }: {
-  account: LobbyAccount | null
+  account: LobbyOverview | null
+  showGuestName: boolean
   fieldSection: (section: FieldSection) => void
   settings: PresentationSettings
   online: (entry: ArenaEntry) => void
   practice: () => void
   tutorial: () => void
-  ranked: (mode: QueueMode, tab?: 'record' | 'ladder') => void
+  ranked: (mode: QueueMode, tab?: 'record' | 'ladder' | 'queue') => void
+  preview: (customize: () => void) => ReactNode
+  modalOpen: boolean
+  onOverlay: (open: boolean) => void
+  refreshAccount: () => void
 }) {
+  const [selected, select] = useState<LobbyMode>('endless')
   const { nickname } = useSyncExternalStore(settings.subscribe, settings.get)
   const [code, setCode] = useState(
     () => new URL(location.href).searchParams.get('room')?.trim().toUpperCase() ?? '',
@@ -59,9 +87,14 @@ export function Lobby({
     [error, setError] = useState('')
   const pending = useRef<AbortController | null>(null)
   useEffect(() => {
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
+    let request: AbortController | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
     async function refresh() {
+      clearTimeout(timer)
+      request?.abort()
+      if (document.hidden) return
+      const controller = new AbortController()
+      request = controller
       try {
         const view = await loadDirectory(controller.signal)
         if (!controller.signal.aborted) setDirectory(view)
@@ -71,12 +104,17 @@ export function Lobby({
       if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), 4000)
     }
     void refresh()
+    document.addEventListener('visibilitychange', refresh)
     return () => {
-      controller.abort()
       clearTimeout(timer)
+      request?.abort()
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [])
   useEffect(() => () => pending.current?.abort(), [])
+  useEffect(() => {
+    onOverlay(!!panel)
+  }, [panel, onOverlay])
   function openPanel(next: Panel) {
     setError('')
     setPanel(next)
@@ -87,6 +125,11 @@ export function Lobby({
     setBusy(false)
     setError('')
     setPanel(null)
+    if (
+      panel &&
+      ['Collection', 'Shop', 'Missions', 'Achievements', 'Login rewards'].includes(panel)
+    )
+      refreshAccount()
   }
   async function enter(launch: Launch) {
     if (pending.current) return
@@ -107,7 +150,7 @@ export function Lobby({
       }
     }
   }
-  const guest = (
+  const guest = showGuestName && (
     <label className="guest-field">
       Guest name
       <input
@@ -119,68 +162,129 @@ export function Lobby({
       />
     </label>
   )
+  const choice = modeChoice(selected, directory, account)
+  function launchSelected() {
+    const intent = choice.intent
+    if (!intent || busy) return
+    setError('')
+    if (intent.kind === 'ranked') ranked(intent.mode, 'queue')
+    else if (intent.kind === 'competitive') void enter(intent)
+    else if (intent.kind === 'private') openPanel('Private Rooms')
+    else if (intent.kind === 'quick') void enter(intent)
+  }
   return (
     <>
-      <div className="lobby-entry mode-console">
-        <ModeSelection
-          directory={directory}
-          account={account}
-          busy={busy}
-          quick={() => void enter({ kind: 'quick' })}
-          preview={(mode) => void enter({ kind: 'competitive', mode })}
-          ranked={ranked}
-          sandbox={practice}
+      <div className="lobby-deck" inert={modalOpen} aria-hidden={modalOpen || undefined}>
+        <div className="lobby-scroll">
+          <div className="lobby-columns">
+            <header className="observation-heading">
+              <span className="habitat">
+                <i /> Primordial Basin
+              </span>
+              <h1>Observation Field</h1>
+            </header>
+            <section className="launch-column" aria-label="Game launch">
+              <ModeSelection
+                openPrivate={(create) => {
+                  select('private')
+                  openPanel(create ? 'Create private room' : 'Join room')
+                }}
+                selected={selected}
+                select={(id) => {
+                  select(id)
+                  setError('')
+                }}
+                busy={busy}
+                account={account}
+                directory={directory}
+              />
+              <form
+                className="mode-launch"
+                onSubmit={(ev) => {
+                  ev.preventDefault()
+                  launchSelected()
+                }}
+              >
+                {selected === 'endless' && guest}
+                <button className="lobby-primary" type="submit" disabled={busy || !choice.intent}>
+                  {busy ? 'Joining…' : choice.cta}
+                  <Icon name="arrow" size={18} />
+                </button>
+              </form>
+              {!panel && error && <p role="alert">{error}</p>}
+              <nav className="utility-links" aria-label="Arena lobby">
+                <button onClick={() => openPanel('Public rooms')}>Public rooms</button>
+                <button onClick={practice}>Play sandbox</button>
+                <button onClick={() => openPanel('How to play')}>How to play</button>
+              </nav>
+            </section>
+            {preview(() => openPanel('Collection'))}
+            <LobbyRail account={account} directory={directory} open={openPanel} />
+          </div>
+        </div>
+        <LobbyNavigation
+          open={openPanel}
+          field={fieldSection}
+          rankings={() => ranked('ranked-duel', 'ladder')}
         />
-        <section className="private-strip" aria-label="Private Rooms">
-          <Icon name="lock" size={16} />
-          <strong>Private Rooms</strong>
-          <button aria-label="Create private room" onClick={() => openPanel('Create private room')}>
-            Create
-          </button>
-          <button aria-label="Join room" onClick={() => openPanel('Join room')}>
-            Join
-          </button>
-        </section>
-        <form
-          className="quick-entry"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void enter({ kind: 'quick' })
-          }}
-        >
-          {guest}
-          <button className="lobby-primary" disabled={busy} type="submit">
-            Quick Play <span aria-hidden="true">→</span>
-          </button>
-        </form>
-        <nav className="arena-shortcuts" aria-label="Arena lobby">
-          <button onClick={() => openPanel('Public rooms')}>Public rooms</button>
-          <button onClick={practice}>Play sandbox</button>
-          <button onClick={() => openPanel('How to play')}>How to play</button>
-        </nav>
-        <nav className="player-shortcuts" aria-label="Player hub">
-          {socialLinks.map(([label, icon, accessible]) => (
-            <button
-              key={label}
-              aria-label={accessible}
-              title={
-                label === 'Clans' && account && !account.clans ? 'Clans · Coming Soon' : accessible
-              }
-              onClick={() => {
-                if (label === 'Rankings') ranked('ranked-duel', 'ladder')
-                else if (label === 'Collection') openPanel(label)
-                else fieldSection(label)
-              }}
-            >
-              <Icon name={icon} size={17} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
-        {!panel && error && <p role="alert">{error}</p>}
       </div>
       {panel && (
         <FieldDialog title={panel} close={close}>
+          {panel === 'Private Rooms' && (
+            <section aria-label="Private Rooms">
+              <p>Host a private arena or enter a six-character invitation code.</p>
+              <div className="private-actions">
+                <button className="lobby-primary" onClick={() => openPanel('Create private room')}>
+                  Create private room
+                </button>
+                <button className="practice-entry" onClick={() => openPanel('Join room')}>
+                  Join room
+                </button>
+              </div>
+            </section>
+          )}
+          {panel === 'Seasons' && (
+            <Suspense fallback={<p>Loading season…</p>}>
+              <SeasonDetails
+                account={account}
+                refresh={refreshAccount}
+                openRanked={() => {
+                  close()
+                  ranked('ranked-duel', 'ladder')
+                }}
+              />
+            </Suspense>
+          )}
+          {panel === 'Battle Pass' && (
+            <Suspense fallback={<p role="status">Loading Battle Pass…</p>}>
+              <BattlePass refresh={refreshAccount} />
+            </Suspense>
+          )}
+          {(panel === 'Missions' || panel === 'Achievements' || panel === 'Login rewards') && (
+            <Suspense fallback={<p role="status">Loading missions…</p>}>
+              <Missions
+                initialTab={panel === 'Missions' ? 'Daily' : panel}
+                refresh={refreshAccount}
+              />
+            </Suspense>
+          )}
+          {panel === 'Featured events' && (
+            <>
+              <Suspense fallback={<p role="status">Loading events…</p>}>
+                <SeasonalEvents
+                  summaries={account?.seasonalEvents ?? []}
+                  serverTime={account?.serverTime ?? null}
+                  refresh={refreshAccount}
+                  play={(mode) => {
+                    // Event cards only enable modes the server reports as playable.
+                    select(mode === 'practice-duel' ? 'practice' : mode)
+                    close()
+                  }}
+                />
+              </Suspense>
+              <ProgressDetails panel={panel} directory={directory} />
+            </>
+          )}
           {panel === 'Public rooms' && (
             <>
               {directory?.rankedQueue && (
@@ -435,30 +539,39 @@ export function Lobby({
               </button>
             </form>
           )}
+          {panel === 'Shop' && (
+            <Suspense fallback={<p role="status">Loading shop…</p>}>
+              <Shop refresh={refreshAccount} />
+            </Suspense>
+          )}
           {panel === 'Collection' && (
             <>
-              <Collection />
-              <details>
-                <summary>Ability packs</summary>
-                <p>Ability packs are purchased with mass and last for one life.</p>
-                <div className="collection-list">
-                  {speciesChoices.map((id) => {
-                    const r = speciesRules[id]
-                    return (
-                      <div className={'collection-row ' + id} key={id}>
-                        <i className="species-art" />
-                        <div>
-                          <strong>{r.ability.name}</strong>
-                          <small>
-                            {r.unlockMass} peak · {r.ability.cost} mass ·{' '}
-                            {usesLabel(r.ability.charges)} · {r.ability.duration}s
-                          </small>
+              <Suspense fallback={<p role="status">Loading player collection…</p>}>
+                <Collection registered={!!account?.duel} initialTab="Inventory" />
+              </Suspense>
+              {
+                <details>
+                  <summary>Ability packs</summary>
+                  <p>Ability packs are purchased with mass and last for one life.</p>
+                  <div className="collection-list">
+                    {speciesChoices.map((id) => {
+                      const r = speciesRules[id]
+                      return (
+                        <div className={'collection-row ' + id} key={id}>
+                          <i className="species-art" />
+                          <div>
+                            <strong>{r.ability.name}</strong>
+                            <small>
+                              {r.unlockMass} peak · {r.ability.cost} mass ·{' '}
+                              {usesLabel(r.ability.charges)} · {r.ability.duration}s
+                            </small>
+                          </div>
                         </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </details>
+                      )
+                    })}
+                  </div>
+                </details>
+              }
             </>
           )}
           {panel === 'How to play' && (

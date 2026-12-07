@@ -780,6 +780,15 @@
   font-size: 12px;
   min-height: 43px;
 }
+.settings-dialog fieldset p {
+  margin: 4px 0 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #afc1cb;
+}
+.settings-dialog fieldset a {
+  color: #a7e8dd;
+}
 .settings-dialog select {
   padding: 6px 8px;
   border: 1px solid #495b73;
@@ -2114,4 +2123,146 @@
   .arena-hud:has(.survival-status) .collision-toggle label {
     white-space: normal;
   }
+}
+.sample-banner {
+  background:
+    repeating-linear-gradient(
+      100deg,
+      color-mix(in srgb, var(--accent) 26%, transparent) 0 9px,
+      transparent 9px 21px
+    ),
+    linear-gradient(120deg, #101925, color-mix(in srgb, var(--accent) 30%, #101925));
+}
+.sample-victory b {
+  font-size: 36px;
+}
+.cosmetic-preview.animated.sample-emote b {
+  animation: preview-bob 1.6s ease-in-out infinite;
+}
+.cosmetic-preview.animated.sample-badge b,
+.cosmetic-preview.animated.sample-victory b {
+  animation: preview-glow 2.2s ease-in-out infinite;
+}
+.cosmetic-preview.animated.sample-banner {
+  background-size:
+    200% 100%,
+    100% 100%;
+  animation: preview-banner 6s linear infinite;
+}
+@keyframes preview-bob {
+  50% {
+    transform: translateY(-5px) rotate(-6deg);
+  }
+}
+@keyframes preview-glow {
+  50% {
+    transform: scale(1.12);
+    text-shadow: 0 0 18px var(--accent);
+  }
+}
+@keyframes preview-banner {
+  to {
+    background-position:
+      -42px 0,
+      0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cosmetic-preview.animated b,
+  .cosmetic-preview.animated.sample-banner {
+    animation: none;
+  }
+}
+.profile-hero.profile-banner {
+  background:
+    repeating-linear-gradient(
+      100deg,
+      color-mix(in srgb, var(--banner) 20%, transparent) 0 10px,
+      transparent 10px 24px
+    ),
+    linear-gradient(110deg, #101925, color-mix(in srgb, var(--banner) 30%, #101925));
+  border-radius: 8px;
+}
+.profile-badge {
+  color: #e5d7b2;
+}
+.victory-flourish {
+  width: 120px;
+  margin: 6px auto 0;
+}
+.victory-flourish .cosmetic-preview {
+  height: 84px;
+}
+/* In-game completion notices stack above the field notification, clear of the HUD and the player. */
+.mission-toasts {
+  position: absolute;
+  left: 50%;
+  bottom: 137px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 32px));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.arena-hud:has(.counter-tools) .mission-toasts {
+  bottom: 197px;
+}
+.mission-toast {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid #80efd066;
+  border-radius: 20px;
+  background: #0b1620df;
+  color: #e8f1f5;
+  font-size: 12px;
+  text-shadow: 0 1px 4px #000;
+  animation: mission-toast 5s ease forwards;
+}
+.mission-toast b {
+  color: var(--mint, #80efd0);
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (max-width: 800px), (pointer: coarse) {
+  /* Left-aligned and narrowed so the minimap on the right stays uncovered. */
+  .mission-toasts {
+    left: var(--field-left, 12px);
+    bottom: 162px;
+    transform: none;
+    justify-items: start;
+    max-width: calc(100vw - 136px);
+  }
+  .mission-toast {
+    font-size: 10px;
+  }
+}
+@keyframes mission-toast {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  8%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mission-toast {
+    animation: none;
+  }
+}
+[data-motion='reduced'] .mission-toast {
+  animation: none;
 }

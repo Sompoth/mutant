@@ -1,4 +1,5 @@
 import { cosmeticsById, type Cosmetic } from '@mutant-io/game-config'
+import { paintPattern } from './cosmetic-patterns'
 
 /** Coordinates use the specimen radius as one unit, for both the shop preview and arena renderer. */
 export interface MarkBrush {
@@ -7,6 +8,12 @@ export interface MarkBrush {
 }
 export function paintItem(brush: MarkBrush, item: Cosmetic, time: number, spawnAge = 0.5) {
   const v = item.variant
+  if (item.pattern && item.pattern !== 'glyph') {
+    // One-shot effects draw only during their 0 to 1 lifetime.
+    const timed = item.slot === 'spawn' || item.slot === 'elimination'
+    if (timed && (spawnAge < 0 || spawnAge >= 1)) return
+    if (paintPattern(brush, item.pattern, time, spawnAge)) return
+  }
   if (item.slot === 'skin') {
     for (let i = -1; i <= 1; i++) {
       if (v === 1)
@@ -57,6 +64,23 @@ export function paintItem(brush: MarkBrush, item: Cosmetic, time: number, spawnA
       pts.push(Math.cos(a) * d, Math.sin(a) * d)
     }
     brush.line(pts, 0.05, 0.92 - spawnAge * 0.72)
+  } else if (item.slot === 'elimination' && spawnAge >= 0 && spawnAge < 1) {
+    // A burst that expands from the absorbed rival and fades within one second.
+    const count = v === 1 ? 12 : 7,
+      fade = 0.92 - spawnAge * 0.82
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + (v === 2 ? 0.3 + spawnAge : 0),
+        inner = 0.35 + spawnAge * 0.95,
+        outer = inner + (v === 1 ? 0.2 : 0.5)
+      if (v === 1)
+        brush.dot(Math.cos(a) * outer, Math.sin(a) * outer, 0.03 + 0.07 * (1 - spawnAge), fade)
+      else
+        brush.line(
+          [Math.cos(a) * inner, Math.sin(a) * inner, Math.cos(a) * outer, Math.sin(a) * outer],
+          0.07,
+          fade,
+        )
+    }
   }
 }
 export function glyphFor(id?: string) {

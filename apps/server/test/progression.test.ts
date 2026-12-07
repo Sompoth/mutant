@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readdir } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { progressionRules } from '@mutant-io/game-config'
+import { earnedDesigns, progressionRules, shopDesigns } from '@mutant-io/game-config'
 import { testDatabase } from './database.js'
 import type { LifeReceipt } from '../src/progression/contracts.js'
 import { PostgresProgress } from '../src/progression/postgres.js'
@@ -94,13 +94,9 @@ describe('PostgreSQL progression', () => {
     await expect(db.repo.admit(t2.ticket)).rejects.toThrow(/expired/)
     expect((await fetch(base + 'profile', { headers: { cookie } })).status).toBe(401)
     const next = await guest()
-    const later = new PostgresProgress(
-      db.sql,
-      false,
-      () => new Date(time.getTime() + 31 * 86400000),
-    )
+    const later = new PostgresProgress(db.sql, () => new Date(time.getTime() + 31 * 86400000))
     await expect(later.authenticate(next.secret)).rejects.toThrow(/expired/)
-    await expect(later.grantCrystals(next.account)).rejects.toThrow(/Unknown/)
+    expect((await post('development-crystals', {}, 'mutant_guest=' + next.secret)).status).toBe(404)
   })
   it('deduplicates life and mission rewards, tracks bots and records, and resets on UTC midnight', async () => {
     const { account } = await guest(),
@@ -124,18 +120,20 @@ describe('PostgreSQL progression', () => {
     expect(p.xp).toBe(61)
     expect(p.coins).toBe(15)
     expect(p.achievements).toEqual(expect.arrayContaining(['forager', 'escape']))
-    expect(p.missions.find((m) => m.id === 'hunt')?.progress).toBe(0)
-    expect(p.missions.find((m) => m.id === 'adapt')?.progress).toBe(2)
-    await expect(db.repo.claim(account, p.day, 'hunt')).rejects.toThrow(/progress/)
+    // A first-day account receives three easy missions. This life completes at least one.
+    expect(p.missions.map((m) => m.difficulty)).toEqual(['easy', 'easy', 'easy'])
+    const done = p.missions.find((m) => m.state === 'complete')!,
+      open = p.missions.find((m) => m.state === 'active')
+    if (open) await expect(db.repo.claim(account, p.day, open.mission)).rejects.toThrow(/progress/)
     await Promise.all([
-      db.repo.claim(account, p.day, 'survive'),
-      db.repo.claim(account, p.day, 'survive'),
+      db.repo.claim(account, p.day, done.mission),
+      db.repo.claimMission(account, done.key),
     ])
-    expect((await db.repo.profile(account)).coins).toBe(27)
+    expect((await db.repo.profile(account)).coins).toBe(15 + done.coins)
     time = new Date('2026-02-04T00:00:01Z')
     const day2 = await db.repo.profile(account)
-    expect(day2.missions.every((m) => !m.claimed && m.progress === 0)).toBe(true)
-    await expect(db.repo.claim(account, p.day, 'survive')).rejects.toThrow(/changed/)
+    expect(day2.missions.every((m) => m.state === 'active' && m.progress === 0)).toBe(true)
+    await expect(db.repo.claim(account, p.day, done.mission)).rejects.toThrow(/changed/)
     await db.repo.record(receipt)
     expect((await db.repo.profile(account)).stats.lives).toBe(1)
     await db.repo.record(life(account, { humans: 1000, bots: 0 }))
@@ -163,15 +161,24 @@ describe('PostgreSQL progression', () => {
     expect((await db.repo.profile(other.account)).owned).toEqual(['field-scout'])
     await expect(db.repo.equip(other.account, bought, false)).rejects.toThrow(/Own this/)
     await db.repo.equip(account, bought, true)
-    await Promise.all([db.repo.grantCrystals(account), db.repo.grantCrystals(account)])
-    expect((await db.repo.profile(account)).crystals).toBe(progressionRules.devCrystals)
+    expect((await db.repo.profile(account)).crystals).toBe(0)
     await expect(
       db.sql`update currency_ledger set amount=amount where account=${account}`,
     ).rejects.toThrow(/append only/)
     expect(await reconcile(db.sql)).toHaveLength(0)
     await Promise.all([migrate(db.sql), migrate(db.sql)])
     expect(await db.sql`select version from schema_versions where version=8`).toHaveLength(1)
-    expect(await db.sql`select id from cosmetic_catalog`).toHaveLength(12)
+    // Twelve original designs, plus the Stage 10.5 storefront in its own currencies.
+    expect(await db.sql`select id from cosmetic_catalog where currency='coins'`).toHaveLength(
+      12 + shopDesigns.filter((d) => d.currency !== 'crystals').length,
+    )
+    expect(await db.sql`select id from cosmetic_catalog where currency='crystals'`).toHaveLength(
+      shopDesigns.filter((d) => d.currency === 'crystals').length,
+    )
+    // Battle Pass designs and the event and ranked designs that are only earned, never bought.
+    expect(await db.sql`select id from cosmetic_catalog where currency='pass'`).toHaveLength(
+      18 + earnedDesigns.length,
+    )
   })
   it('recovers a durably queued life after a real failed transaction, including an ambiguous replay', async () => {
     const { account } = await guest(),

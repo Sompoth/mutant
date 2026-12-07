@@ -80,6 +80,10 @@ The event denominators are consenting visits within the same cohort. Count `land
 
 The endpoint reports internal and public cohorts separately. Browser automation and links with `?playtest=internal` select the internal cohort. Server bots produce operational load and zero visit events. Headless SDK guests affect operational connection counts. Browser-reported analytics are directional and never award progression. Multi-device identity, revenue and day-specific retention require separate evidence.
 
+### Product analytics
+
+Stage 10.7 adds account-linked product analytics and retention in PostgreSQL. Migration 17 is additive. Set `ANALYTICS_OWNER_EMAILS` to the operator's verified account email in the host environment, then open `/admin.html` in a browser signed in to that account. Without it, the dashboard and its routes answer 404. Mark the operator's own devices as test traffic with `pnpm analytics:cohort ACCOUNT_UUID internal`, or by opening the game once with `?playtest=internal`. Replace the contact placeholder in `apps/client/privacy.html` before release. [Definitions](analytics.md)
+
 ## Backups, recovery and rollback
 
 Before replacing a live version, arrange a quiet period. Run `sh "/opt/mutant-io/releases/$RELEASE/backup.sh"`. It stops the game gracefully, writes a custom PostgreSQL dump and pending receipt archive to a private timestamped directory, checks the dump catalog, records checksums, and starts the game again. Copy the backup and password to independent protected storage. Keep the Caddy data volume across routine releases. Treat any off-host copy of its private keys as secrets.
@@ -146,3 +150,15 @@ After activation verify the release marker, both image labels, HTTPS readiness, 
 The Stage 8 production image revision is `9b1d728546b4d9c621824677e298f078e6b69f16`. During a rollback window let in-progress matches finish where possible, close new ranked admissions and preserve a fresh database and receipt backup before changing the writer. Drain pending competitive receipts with the Stage 9 writer. Stage 8 cannot replay those receipts. Restore the prior release environment values and use the previous release's `activate.sh`. The Stage 9 database additions can stay in place for an application-only rollback. Confirm public readiness, reconnect an ordinary guest and reconcile the currency ledger. If a database restore is required, restore the coordinated archive into a new database and receipt volume and verify it before switching the active service. Restoring a snapshot changes the visible state to its checkpoint time.
 
 The approved Stage 9 release `7dac7073833103256e819b28468a23d3d67d50ec` activated on December 4, 2026 at 06:19 Pacific. Its coordinated Stage 8 rollback checkpoint is `/opt/mutant-io/backups/20261204T141837Z-RTjNWa`. That directory contains the verified PostgreSQL dump, receipt archive, previous image revision and protected environment. The prior image revision is also tagged locally as `rollback/pre-stage9-competitive`. Production uses schema 11. Rated public acceptance awaits an operator-configured verification provider and two eligible players. [Production results](../COMPETITIVE_MULTIPLAYER_REPORT.md)
+
+## Stage 10 progression and economy
+
+Stage 10 migrates the progression schema from 11 to 17: seasons (12), Battle Pass (13), missions and achievements (14), shop and storefront (15), seasonal events and ranked season rewards (16) and product analytics (17). Every step adds tables, nullable columns or defaulted columns, or widens the `cosmetic_catalog` currency check. Nothing existing is dropped or rewritten. On a seeded schema-11 copy with 40 accounts, the upgrade took 578 ms and left all 579 existing rows in 33 tables unchanged. The ledger had no mismatches. Run `tests/deployment/migration-preservation.ts` against a snapshot to repeat the check.
+
+Before activation run `deploy/online-backup.sh` for a database checkpoint, and record its directory. `activate.sh` then migrates before starting the new server. Keep `production.env`. Add `ANALYTICS_OWNER_EMAILS` if the dashboard should have an owner. `BATTLE_PASS_DEV_GRANTS` must stay unset: the server refuses to start with it in production.
+
+### Stage 10 rollback
+
+For an application rollback, close new ranked admissions, let the receipt outbox drain and run the previous release's `activate.sh`. The schema stays at 17. The previous release's migration only adds missing versions. A rehearsal ran the schema-11 release's repository against a migrated schema. It started, read existing profiles, recorded a life, bought and equipped a coin design, created a guest and reconciled with no mismatches. The Stage 10 release then read the same data and also reconciled. Stage 10 rows stay stored. The older client lists only designs in its own catalog and draws only its four known slots, so new designs and the nucleus, banner, elimination and victory slots are ignored until the Stage 10 release returns. Battle Pass, missions, the shop and analytics are unavailable meanwhile.
+
+Restore the pre-activation checkpoint into a new database only when data written after activation must be discarded. Follow the recovery procedure above, verify the restored ledger and keep the displaced volume.

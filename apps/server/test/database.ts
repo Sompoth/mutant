@@ -14,7 +14,7 @@ export async function testDatabase(now?: () => Date, rankedSettings?: RankedSett
   const admin = connectDatabase(url)
   await admin`create schema ${admin(schema)}`
   const sql = connectDatabase(url, schema)
-  const repo = new PostgresProgress(sql, true, now, rankedSettings)
+  const repo = new PostgresProgress(sql, now, rankedSettings)
   const directory = await mkdtemp(join(tmpdir(), 'mutant-receipts-'))
   const service = new ProgressionService(repo, directory, false)
   await repo.ready()
@@ -31,4 +31,24 @@ export async function testDatabase(now?: () => Date, rankedSettings?: RankedSett
       await rm(directory, { recursive: true, force: true })
     },
   }
+}
+
+/** Removes exactly what migration 15 adds, so upgrade tests can start from version 14. */
+/** Removes exactly what migration 16 added, so an upgrade test can start from an older schema. */
+export async function dropEventSchema(sql: import('postgres').Sql) {
+  const { earnedDesigns } = await import('@mutant-io/game-config')
+  await sql`drop table seasonal_event_claims, seasonal_events, ranked_season_rewards, ranked_season_settlements`
+  await sql`alter table life_receipts drop column gold, drop column boss_hits, drop column void_seconds`
+  await sql`delete from cosmetic_catalog where id in ${sql(earnedDesigns.map((d) => d.id))}`
+  await sql`delete from schema_versions where version=16`
+}
+/** Removes migrations 16 and 15. */
+export async function dropShopSchema(sql: import('postgres').Sql) {
+  const { shopDesigns } = await import('@mutant-io/game-config')
+  await dropEventSchema(sql)
+  await sql`drop table storefront_collections, balance_adjustments, purchase_refunds, cosmetic_purchases`
+  await sql`delete from cosmetic_catalog where id in ${sql(shopDesigns.map((d) => d.id))}`
+  await sql`alter table cosmetic_catalog drop constraint cosmetic_catalog_currency_check`
+  await sql`alter table cosmetic_catalog add constraint cosmetic_catalog_currency_check check (currency in ('coins','pass'))`
+  await sql`delete from schema_versions where version=15`
 }

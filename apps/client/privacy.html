@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#080e15" />
+    <link rel="icon" type="image/svg+xml" href="/mutant-mark.svg" />
+    <title>MUTANT.IO · Privacy policy</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        background: #080e15;
+        color: #e7eef5;
+        font:
+          16px/1.6 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 32px 20px 64px;
+      }
+      a {
+        color: #8fd0ff;
+      }
+      h1 {
+        font-size: 28px;
+      }
+      h2 {
+        font-size: 20px;
+        margin-top: 32px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 6px 8px;
+        border-bottom: 1px solid #22303f;
+      }
+      .placeholder {
+        border: 1px solid #a9822b;
+        background: #2a2213;
+        padding: 8px 12px;
+        border-radius: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy policy</h1>
+      <p>
+        Last updated 6 December 2026. This page describes what MUTANT.IO stores, why, and for how
+        long.
+      </p>
+
+      <h2>What the game stores</h2>
+      <table>
+        <tr>
+          <th scope="row">Guest account</th>
+          <td>
+            A random account ID, the display name you choose, your progress, currencies, cosmetics,
+            missions and Battle Pass state. No email or real name is needed to play.
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Session cookie</th>
+          <td>
+            <code>mutant_guest</code> holds a random secret that keeps you signed in for 30 days. It
+            is Secure, HttpOnly and SameSite=Lax. The server stores only a one-way digest of it.
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Registered account</th>
+          <td>
+            If you register, your email address and either an Argon2 password hash or your Google
+            account subject ID. Google access tokens are not stored.
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Gameplay records</th>
+          <td>
+            Summaries of each public life (duration, mass, defeats, rewards), ranked ratings and
+            match history. Private-room lives are stored separately and award nothing.
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Social features</th>
+          <td>
+            Your handle, profile visibility, friends, blocks, party and clan memberships, and
+            reports you file or receive.
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Abuse protection</th>
+          <td>
+            Rate limits key on a one-way digest of your network address or account. Each key expires
+            when its limit window ends. Web server logs omit request details, headers and addresses.
+          </td>
+        </tr>
+      </table>
+
+      <h2>Product analytics</h2>
+      <p>
+        To understand which parts of the game work, the server records a small set of events against
+        your account ID. These are: opening the Missions, Battle Pass or Shop screen and previewing
+        a design (each counted once per page load), joining and leaving a room, milestones such as
+        your first food, split, evolution, absorption and death, respawns, ranked queue entries,
+        mission completions, Battle Pass tiers, equipped designs, friend and party invitations,
+        sign-in method and the first day you were active. Each event holds a name, a time, the game
+        mode and, where relevant, a mission name, design ID or count.
+      </p>
+      <p>
+        Analytics events never contain passwords, sign-in tokens, email addresses, network
+        addresses, chat, names you type or device fingerprints. Purchases and rewards are counted
+        from records the game already keeps for your balance.
+      </p>
+      <p>
+        If you sign in to an existing account from a guest session, we link that guest's analytics
+        to the account so one person counts once. Computer-controlled organisms and the offline
+        sandbox record nothing. Test accounts are reported separately from players.
+      </p>
+      <p>
+        Only the operator can view the analytics dashboard, which shows totals and percentages
+        rather than individual players. We do not sell analytics or share them with advertisers or
+        other analytics providers. They are stored in the game's own database.
+      </p>
+
+      <h2>Your choices</h2>
+      <ul>
+        <li>
+          <strong>Turn analytics off</strong> in Settings → Privacy. This deletes the events already
+          recorded for your account and stops new ones.
+        </li>
+        <li>
+          <strong>Browser privacy signals.</strong> If your browser sends Do Not Track or Global
+          Privacy Control, the game turns analytics off for your account and sends no screen events.
+        </li>
+        <li>
+          <strong>Anonymous playtest activity</strong> is a separate setting and is off unless you
+          turn it on. It sends a random visit ID, the screens reached and visible time, with no
+          account link.
+        </li>
+        <li>
+          <strong>Delete your account</strong> from Account settings. This removes your sign-in
+          details, sessions, social profile, cosmetics and analytics events. Records needed to keep
+          other players' history and currency totals consistent are retained without your profile.
+        </li>
+      </ul>
+
+      <h2>How long we keep data</h2>
+      <table>
+        <tr>
+          <th scope="row">Analytics events</th>
+          <td>400 days, then deleted automatically.</td>
+        </tr>
+        <tr>
+          <th scope="row">Server performance samples</th>
+          <td>
+            90 days. These contain room and player counts, timings and memory use, never accounts.
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Anonymous playtest visits</th>
+          <td>30 days.</td>
+        </tr>
+        <tr>
+          <th scope="row">Sessions</th>
+          <td>30 days after your last visit, or until you sign out.</td>
+        </tr>
+        <tr>
+          <th scope="row">Account and progress</th>
+          <td>Until you delete the account.</td>
+        </tr>
+      </table>
+
+      <h2>Contact</h2>
+      <p class="placeholder" id="contact">
+        Operator contact details will be published here before this policy goes live.
+      </p>
+
+      <p><a href="/">Return to the game</a></p>
+    </main>
+  </body>
+</html>

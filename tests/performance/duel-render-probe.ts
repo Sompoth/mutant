@@ -435,22 +435,27 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
         pendingDraws.push(entry)
         if (probe.fieldFeedback.length > 128) probe.fieldFeedback.shift()
       }
-      if (
-        event.kind !== 'consume' ||
-        event.provisional ||
-        event.owner !== probe.owner ||
-        event.sourceId === undefined ||
-        event.victimOwner === undefined
-      )
-        return
-      probe.consumes.push({
-        tick: live.world.arena.tick,
-        attacker: event.cellId,
-        victim: event.sourceId,
-        victimOwner: event.victimOwner,
-        radius: event.radius,
-      })
-      if (probe.consumes.length > 64) probe.consumes.shift()
+    })
+    // Confirmed receipts are read from the frames the browser receives. A consume the client
+    // already predicted is confirmed silently and never reaches onFeedback a second time.
+    live.room.onMessage('frame', (frame) => {
+      for (const event of frame.events ?? []) {
+        if (
+          event.kind !== 'consume' ||
+          event.owner !== probe.owner ||
+          event.sourceId === undefined ||
+          event.victimOwner === undefined
+        )
+          continue
+        probe.consumes.push({
+          tick: frame.tick,
+          attacker: event.cellId,
+          victim: event.sourceId,
+          victimOwner: event.victimOwner,
+          radius: event.radius,
+        })
+        if (probe.consumes.length > 64) probe.consumes.shift()
+      }
     })
     canvas.setAttribute('data-profile', '')
     let hit: string | null = null

@@ -58,6 +58,10 @@ export class Operations {
     }, 5000)
     this.loopTimer.unref()
   }
+  /** Event-loop p95 of the last complete five-second window, for persisted server samples. */
+  get loopP95Ms() {
+    return this.lastLoop?.p95Ms ?? null
+  }
   close() {
     clearInterval(this.loopTimer)
     this.loop.disable()

@@ -242,7 +242,7 @@ try {
       }
       const [a, b] = tabs as [Page, Page]
       await a.goto(origin.origin + '/?playtest=internal')
-      await expect(a.getByText('Engine ready', { exact: true })).toBeVisible({ timeout: 45000 })
+      await expect(a.locator('canvas[data-observation="active"]')).toBeVisible({ timeout: 45000 })
       await a.getByLabel('Guest name').fill('Profile host')
       await a.getByRole('button', { name: 'Create private room' }).click()
       await a.getByLabel('AI opponents').uncheck()

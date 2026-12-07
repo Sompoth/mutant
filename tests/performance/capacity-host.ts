@@ -14,6 +14,50 @@ const { createGameServer } = (await import(
 const { publicWorld } = (await import(
   pathToFileURL(resolve(source, 'arena-room.ts')).href
 )) as typeof Room
+/**
+ * PROFILE_PROGRESSION=1 gives the room the PostgreSQL progression adapter in an isolated schema,
+ * so seats run with accounts, receipts, missions, analytics and the economy, as in production.
+ */
+const progression = process.env.PROFILE_PROGRESSION === '1' ? await durableProgression() : undefined
+async function durableProgression() {
+  const { connectDatabase, localDatabase } = await import(
+    pathToFileURL(resolve(source, 'progression/schema.ts')).href
+  )
+  const { PostgresProgress } = await import(
+    pathToFileURL(resolve(source, 'progression/postgres.ts')).href
+  )
+  const { ProgressionService } = await import(
+    pathToFileURL(resolve(source, 'progression/service.ts')).href
+  )
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { randomUUID } = await import('node:crypto')
+  const url = process.env.TEST_DATABASE_URL || localDatabase
+  const schema = 'capacity_' + randomUUID().replaceAll('-', '')
+  const admin = connectDatabase(url)
+  await admin`create schema ${admin(schema)}`
+  const sql = connectDatabase(url, schema)
+  const repo = new PostgresProgress(sql)
+  await repo.ready()
+  const directory = await mkdtemp(join(tmpdir(), 'mutant-capacity-'))
+  const service = new ProgressionService(repo, directory, false)
+  return {
+    service,
+    async ticket() {
+      const secret = await repo.session()
+      return repo.ticket(await repo.authenticate(secret), secret) as Promise<string>
+    },
+    async close() {
+      await service.outbox.close()
+      await repo.analytics?.close()
+      await sql.end()
+      await admin`drop schema ${admin(schema)} cascade`
+      await admin.end()
+      await rm(directory, { recursive: true, force: true })
+    },
+  }
+}
 const ticks: number[] = [],
   batches: number[] = []
 const sockets = new Set<Socket>()
@@ -23,6 +67,7 @@ let closedIn = 0,
   latest: Arena | undefined
 const game = createGameServer({
   handleSignals: false,
+  ...(progression ? { progression: progression.service } : {}),
   arena: {
     createWorld: () => publicWorld(1701),
     onTick: (ms, world) => {
@@ -58,7 +103,10 @@ let start = 0,
 const round = (v: number) => +v.toFixed(2)
 const p95 = (a: number[]) => round([...a].sort((a, b) => a - b)[Math.ceil(0.95 * a.length) - 1]!)
 process.on('message', (message: string) => {
-  if (message === 'start') {
+  if (message === 'credential') {
+    if (!progression) throw Error('Credentials need PROFILE_PROGRESSION=1')
+    void progression.ticket().then((ticket) => process.send!({ kind: 'credential', ticket }))
+  } else if (message === 'start') {
     ticks.length = batches.length = 0
     first = bytes()
     cpu = process.cpuUsage()
@@ -97,7 +145,10 @@ process.on('message', (message: string) => {
     })
   } else if (message === 'close') {
     for (const s of sockets) s.destroy()
-    void game.multiplayer.gracefullyShutdown(false).finally(() => process.disconnect())
+    void game.multiplayer
+      .gracefullyShutdown(false)
+      .then(() => progression?.close())
+      .finally(() => process.disconnect())
   }
 })
 await game.multiplayer.listen(0, '127.0.0.1')

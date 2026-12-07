@@ -1,3 +1,4 @@
+import { changeBalance } from '../src/progression/ledger.js'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -59,7 +60,7 @@ try {
   const connect = (db: string) =>
     connectDatabase('postgresql://mutant:' + password + '@127.0.0.1:' + port + '/' + db)
   const sql = connect('mutant'),
-    repo = new PostgresProgress(sql, true)
+    repo = new PostgresProgress(sql)
   let link = ''
   const config = {
     origin: 'http://localhost',
@@ -106,7 +107,20 @@ try {
       const [v] = await sql`select max(version)::int as v from schema_versions`
       assert.equal(v!.v, 5)
       owner = await repo.authenticate(guest)
-      assert.deepEqual(await repo.profile(owner), before.profile)
+      const upgraded = await repo.profile(owner)
+      const original = before.profile as typeof upgraded
+      for (const key of [
+        'xp',
+        'level',
+        'coins',
+        'crystals',
+        'owned',
+        'equipped',
+        'achievements',
+        'stats',
+        'missions',
+      ] as const)
+        assert.deepEqual(upgraded[key], original[key])
       const [current] = await sql`select max(version)::int as v from schema_versions`
       console.log('Verified migration of populated release schema 5 to schema ' + current!.v + '.')
     } else {
@@ -125,10 +139,13 @@ try {
         events: 1,
         species: ['titan'],
       })
-      await repo.grantCrystals(owner)
+      await sql.begin((tx) =>
+        changeBalance(tx, owner, 'crystals', 25, 'migration-fixture', 'original-wallet'),
+      )
       await repo.buy(owner, 'tidal-ink')
       await repo.equip(owner, 'tidal-ink', false)
-      await repo.claim(owner, (await repo.profile(owner)).day, 'survive')
+      const done = (await repo.profile(owner)).missions.find((m) => m.state === 'complete')
+      if (done) await repo.claimMission(owner, done.key)
     }
     await auth.email('verify', owner, guest, 'fixture@example.test')
     session = (await auth.finish('verify', owner, guest, link, 'isolated fixture password')).cookie
@@ -180,7 +197,7 @@ try {
   )
   for (const target of ['mutant', 'restored']) {
     const db = connect(target),
-      stored = new PostgresProgress(db, true)
+      stored = new PostgresProgress(db)
     try {
       assert.equal(await stored.authenticate(session), owner)
       const info = await new Profiles(stored, config).me(owner)
@@ -194,7 +211,12 @@ try {
       assert.equal((await groups.list(owner, 'clan'))?.tag, 'REST')
       assert.equal(info.registered, true)
       assert.equal(info.username, 'restoredpilot')
-      assert.equal(JSON.stringify(await stored.profile(owner)), snapshot)
+      const restored = await stored.profile(owner),
+        saved = JSON.parse(snapshot)
+      assert.deepEqual(restored, {
+        ...saved,
+        seasons: { ...saved.seasons, serverTime: restored.seasons?.serverTime },
+      })
       assert.equal((await reconcile(db)).length, 0)
       const [counts] =
         await db`select (select count(*)::int from schema_versions) migrations,(select count(*)::int from inventory) items,(select count(*)::int from life_receipts) lives,(select count(*)::int from identities) identities`

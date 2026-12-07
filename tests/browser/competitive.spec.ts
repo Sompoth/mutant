@@ -243,20 +243,33 @@ test('two human clients play all three rounds, reconnect, draw on mass and queue
     async function enter(tab: Page, name: string) {
       // The browser's own cookie jar carries the verified session into ordinary matchmaking.
       const email = name.toLowerCase() + '@example.test'
-      const post = async (path: string, data: Record<string, string>) => {
+      const post = async (path: string, data: Record<string, string | boolean>) => {
         const response = await tab.request.post(host.origin + '/arena-net/' + path, {
           data,
           headers: { 'X-Mutant-Request': '1' },
         })
-        expect(response.ok(), 'Account fixture ' + path).toBe(true)
+        expect(response.ok(), 'Account fixture ' + path + ' returned ' + response.status()).toBe(
+          true,
+        )
       }
       await post('account/session', {})
       await post('social/auth/register', { email })
       await expect.poll(() => mailbox.has(email)).toBe(true)
       const token = new URLSearchParams(new URL(mailbox.get(email)!).hash.slice(1)).get('verify')!
       await post('social/auth/verify', { token, password: 'temporary duel fixture password' })
+      const me = await tab.request.get(host.origin + '/arena-net/social/me')
+      expect(me.status()).toBe(200)
+      await post('social/profile', {
+        username: name.toLowerCase() + 'pilot',
+        label: name,
+        avatar: 'protoform',
+        visibility: 'public',
+        show_presence: false,
+        accept_requests: true,
+      })
       await tab.goto(host.origin)
-      await tab.getByLabel('Guest name').fill(name)
+      await expect(tab.getByRole('button', { name: 'My account' })).toContainText(name)
+      await expect(tab.getByLabel('Guest name')).toHaveCount(0)
       await tab.getByRole('button', { name: 'Public rooms' }).click()
       await tab.getByRole('button', { name: 'Join Unrated Duel', exact: true }).click()
     }

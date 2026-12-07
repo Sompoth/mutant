@@ -74,10 +74,10 @@ try {
     const account = await db.repo.authenticate(cookie.value)
     await p.goto(host.origin)
     await button(p, 'Ranked Duel').click()
-    await expect(p.getByLabel('Skill rating')).toHaveText('1000')
+    await expect(button(p, 'Ranked Duel')).toHaveAccessibleDescription(/1000/)
     accounts.push(account)
   }
-  await Promise.all(tabs.map((p) => button(p, 'Find ranked duel').click()))
+  await Promise.all(tabs.map((p) => button(p, 'Find Ranked Match').click()))
   await Promise.all(tabs.map((p) => expect(button(p, 'Accept match')).toBeVisible()))
   await Promise.all(tabs.map((p) => button(p, 'Accept match').click()))
   await Promise.all(

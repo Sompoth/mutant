@@ -1,12 +1,25 @@
-import { duelRank, gameModes } from '@mutant-io/game-config'
+import { cosmeticsById, duelRank, gameModes } from '@mutant-io/game-config'
 import type { MatchState } from '@mutant-io/shared'
 import { teamColor } from '../game/team-colors'
 import { Icon } from './Icons'
+import { CosmeticPreview } from './CosmeticPreview'
+
+/** The local player's equipped victory animation. Presentation only. */
+function VictoryFlourish({ item }: { item: string | undefined }) {
+  const design = item ? cosmeticsById.get(item) : undefined
+  if (design?.slot !== 'victory') return null
+  return (
+    <div className="victory-flourish" aria-label={design.name + ' victory animation'} role="img">
+      <CosmeticPreview item={design} animated />
+    </div>
+  )
+}
 
 interface PanelProps {
   match: MatchState
   owner: number
   seconds: number
+  victory?: string | undefined
   waveSeconds?: number | undefined
   confirm(ready: boolean): void
   exit(): void
@@ -50,6 +63,7 @@ export function MatchPanel(props: PanelProps) {
     >
       <div className="eyebrow">{rules.name}</div>
       <h2 aria-live="polite">{title}</h2>
+      {title === 'Victory' && <VictoryFlourish item={props.victory} />}
       {!result && match.phase !== 'active' && rules.teamSize > 1 && (
         <p>
           {match.mode === 'duo-battle'
@@ -177,7 +191,7 @@ export function MatchPanel(props: PanelProps) {
   )
 }
 
-function DuelPanel({ match, owner, seconds, confirm, exit, playAgain }: PanelProps) {
+function DuelPanel({ match, owner, seconds, confirm, exit, playAgain, victory }: PanelProps) {
   const own = match.seats.find((s) => s.owner === owner)
   const result = match.result,
     last = match.rounds.at(-1)
@@ -222,6 +236,7 @@ function DuelPanel({ match, owner, seconds, confirm, exit, playAgain }: PanelPro
           · {result ? 'Final result' : 'Round ' + match.round + ' of ' + match.maxRounds}
         </div>
         <h2 aria-live="polite">{title}</h2>
+        {result && outcome === 'win' && <VictoryFlourish item={victory} />}
       </header>
       <ul className="duel-roster" aria-label="Duel competitors">
         {match.seats.map((s) => (

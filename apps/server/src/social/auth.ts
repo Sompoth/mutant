@@ -7,6 +7,7 @@ import nodemailer from 'nodemailer'
 import type { Sql, TransactionSql } from 'postgres'
 import { progressionRules } from '@mutant-io/game-config'
 import { AccountError } from '../progression/contracts.js'
+import { aliasGuest, forgetAnalytics, once, recordInTransaction } from '../analytics/collector.js'
 
 const invalid = () =>
   new AccountError(400, 'This account link expired or belongs to another browser.')
@@ -148,6 +149,8 @@ async function lockedSession(tx: TransactionSql, account: string, secret: string
   return row
 }
 async function issue(tx: TransactionSql, account: string, previous: string, revokeAll: boolean) {
+  // A guest signing in to another account: attribute the guest's earlier activity to it.
+  await aliasGuest(tx, digest(previous), account)
   await tx`delete from guest_sessions where digest=${digest(previous)} or (account=${account} and ${revokeAll})`
   const raw = token()
   await tx`insert into guest_sessions(digest,account,expires_at,authenticated_at) values
@@ -243,6 +246,12 @@ export class Identities {
         const added =
           await tx`insert into identities(account,email,password_hash) values(${account},${c.email},${encoded}) on conflict do nothing returning account`
         if (!added.length) throw conflict()
+        await recordInTransaction(tx, {
+          name: 'account_registered',
+          account,
+          key: once('account_registered', account),
+          detail: 'email',
+        })
       } else {
         const changed =
           await tx`update identities set password_hash=${encoded} where account=${c.account} and email=${c.email} and password_hash is not null returning account`
@@ -288,6 +297,7 @@ export class Identities {
       await tx`delete from auth_challenges where expires_at<=now() or (session_digest=${digest(secret)} and purpose like 'google-%')`
       await tx`insert into auth_challenges(digest,account,purpose,session_digest,verifier,expires_at)
         values(${digest(state)},${account},${'google-' + intent},${digest(secret)},${verifier},now()+interval '5 minutes')`
+      await recordInTransaction(tx, { name: 'google_sign_in_started', account, detail: intent })
     })
     return { url: this.config.google.url(state, verifier) }
   }
@@ -302,12 +312,18 @@ export class Identities {
       const session = await lockedSession(tx, c.account, secret)
       const [existing] =
         await tx`select account from identities where google_sub=${user.sub} for update`
-      if (c.purpose === 'google-login' && existing)
+      if (c.purpose === 'google-login' && existing) {
+        await recordInTransaction(tx, {
+          name: 'google_sign_in_completed',
+          account: existing.account,
+          detail: 'existing',
+        })
         return {
           cookie: await issue(tx, existing.account, secret, false),
           account: String(existing.account),
           all: false,
         }
+      }
       if (existing && existing.account !== c.account) throw conflict()
       const [current] = await tx`select * from identities where account=${c.account} for update`
       if (current) {
@@ -319,10 +335,26 @@ export class Identities {
         )
           throw conflict()
         await tx`update identities set google_sub=${user.sub} where account=${c.account}`
+        await recordInTransaction(tx, {
+          name: 'google_sign_in_completed',
+          account: c.account,
+          detail: 'linked',
+        })
       } else {
         const rows =
           await tx`insert into identities(account,email,google_sub) values(${c.account},${user.email},${user.sub}) on conflict do nothing returning account`
         if (!rows.length) throw conflict()
+        await recordInTransaction(tx, {
+          name: 'google_sign_in_completed',
+          account: c.account,
+          detail: 'new',
+        })
+        await recordInTransaction(tx, {
+          name: 'account_registered',
+          account: c.account,
+          key: once('account_registered', c.account),
+          detail: 'google',
+        })
       }
       return {
         cookie: await issue(tx, c.account, secret, true),
@@ -356,6 +388,8 @@ export class Identities {
       await tx`delete from identities where account=${account}`
       await tx`delete from auth_challenges where account=${account}`
       await tx`delete from guest_sessions where account=${account}`
+      // Product analytics are personal data of the account: remove them with it.
+      await forgetAnalytics(tx, account)
       await tx`update profiles set closed_at=now() where id=${account}`
     })
   }

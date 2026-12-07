@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import { dailyMissions } from '@mutant-io/game-config'
 import type { GuestProfile } from '@mutant-io/shared'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
 
@@ -90,20 +89,23 @@ while (Date.now() < deadline) {
   for (let i = 0; i < 40 && (await profile()).stats.lives === before.stats.lives; i++)
     await delay(100)
   let current = await profile()
-  for (const mission of dailyMissions) {
-    const state = current.missions.find((m) => m.id === mission.id)
-    if (!state || state.claimed || state.progress < mission.target) continue
-    const claim = { day: current.day, mission: mission.id }
+  for (const mission of current.missions) {
+    if (mission.state !== 'complete') continue
+    const claim = { day: current.day, mission: mission.mission }
     await request('claim', claim)
     const rewarded = await profile()
     assert.equal(rewarded.coins, current.coins + mission.coins)
     assert.equal(rewarded.xp, current.xp + mission.xp)
-    assert.equal(rewarded.missions.find((m) => m.id === mission.id)?.claimed, true)
+    assert.equal(rewarded.missions.find((m) => m.key === mission.key)?.state, 'claimed')
     await request('claim', claim)
-    assert.deepEqual(await profile(), rewarded)
+    const restored = await profile()
+    assert.deepEqual(restored, {
+      ...rewarded,
+      seasons: { ...rewarded.seasons, serverTime: restored.seasons?.serverTime },
+    })
     console.info(
       JSON.stringify({
-        verifiedMission: mission.id,
+        verifiedMission: mission.key,
         coins: mission.coins,
         xp: mission.xp,
         duplicatePaid: false,

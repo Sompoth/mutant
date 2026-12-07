@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { achievements, cosmeticsById, progressionRules, speciesRules } from '@mutant-io/game-config'
 import type { FieldProfile, HistoryPage, HistoryRow, SocialMe } from '@mutant-io/shared'
 import { field } from '../../network/social'
@@ -134,6 +134,8 @@ export function Profile({
       ? speciesRules[data.favorite as keyof typeof speciesRules].name
       : null
   const skin = data?.equipped.skin ? cosmeticsById.get(data.equipped.skin) : undefined
+  const banner = data?.equipped.banner ? cosmeticsById.get(data.equipped.banner) : undefined
+  const badge = data?.equipped.badge ? cosmeticsById.get(data.equipped.badge) : undefined
   return (
     <section className="social-section">
       {!self && <button onClick={own}>Back to my profile</button>}
@@ -143,7 +145,13 @@ export function Profile({
         <p>Loading profile…</p>
       ) : (
         <>
-          <div className={'profile-hero avatar-' + data.player.avatar}>
+          <div
+            className={
+              'profile-hero avatar-' + data.player.avatar + (banner ? ' profile-banner' : '')
+            }
+            style={banner ? ({ '--banner': banner.color } as CSSProperties) : undefined}
+            title={banner ? banner.name + ' banner' : undefined}
+          >
             <i className="field-avatar" role="img" aria-label={data.player.avatar + ' avatar'} />
             <div>
               <h3>{data.player.label}</h3>
@@ -151,7 +159,15 @@ export function Profile({
                 {data.player.username ? '@' + data.player.username : 'Unclaimed username'} · Level{' '}
                 {data.level}
               </p>
-              <small>{skin?.name ?? 'Base organism'}</small>
+              <small>
+                {skin?.name ?? 'Base organism'}
+                {badge && (
+                  <span className="profile-badge" title={badge.name}>
+                    {' · '}
+                    {badge.glyph} {badge.name}
+                  </span>
+                )}
+              </small>
               {skin && <CosmeticPreview item={skin} />}
             </div>
           </div>

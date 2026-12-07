@@ -34,6 +34,7 @@ describe('server configuration', () => {
       graceSeconds: 2,
       duelReconnectSeconds: 8,
       duelRoundSeconds: 120,
+      practiceDuelEnabled: true,
       rankedDuelEnabled: true,
       unratedDuelEnabled: false,
       survivalEnabled: false,
@@ -51,6 +52,8 @@ describe('server configuration', () => {
       botDiagnostics: false,
       eventTools: false,
     })
+    expect(readArenaOptions({ PRACTICE_DUEL_ENABLED: 'false' }).practiceDuelEnabled).toBe(false)
+    expect(() => readArenaOptions({ PRACTICE_DUEL_ENABLED: 'on' })).toThrow('PRACTICE_DUEL_ENABLED')
     expect(() => readArenaOptions({ TEAM_WARS_TEAM_COUNT: '5' })).toThrow('TEAM_WARS_TEAM_COUNT')
     expect(() => readArenaOptions({ DUO_BATTLE_ENABLED: 'on' })).toThrow('DUO_BATTLE_ENABLED')
     expect(

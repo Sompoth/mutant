@@ -15,6 +15,7 @@ export interface GameModeRules {
   readonly survival?: SurvivalSchedule
   readonly territoryTarget?: number
   readonly symmetricField?: boolean
+  readonly opponents: 'humans' | 'private-fill' | 'practice-ai'
   readonly duel?: 'human' | 'ai'
   readonly name: string
   readonly minPlayers: number
@@ -37,6 +38,7 @@ export interface GameModeRules {
 }
 
 const endless: GameModeRules = {
+  opponents: 'humans',
   name: 'Endless Arena',
   minPlayers: 1,
   maxPlayers: networkConfig.capacity,
@@ -148,6 +150,7 @@ export const gameModes: Readonly<Record<GameMode, Readonly<GameModeRules>>> = Ob
   private: Object.freeze({
     ...endless,
     name: 'Private Arena',
+    opponents: 'private-fill',
     rewards: 'private-history',
     spectators: 'private-opt-in',
   } as const),
@@ -161,6 +164,7 @@ export const gameModes: Readonly<Record<GameMode, Readonly<GameModeRules>>> = Ob
   'practice-duel': Object.freeze({
     ...duel,
     name: 'Practice Duel (AI)',
+    opponents: 'practice-ai',
     duel: 'ai',
     ranked: false,
   } as const),

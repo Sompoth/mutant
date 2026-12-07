@@ -1,0 +1,457 @@
+.lobby-dialog:has(.battle-pass) {
+  width: min(1180px, calc(100vw - 28px));
+}
+.battle-pass {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.battle-pass p {
+  margin: 0;
+}
+.pass-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: 16px;
+  align-items: end;
+  min-height: 150px;
+  padding: 18px;
+  border: 1px solid #8a7cc455;
+  border-radius: 10px;
+  overflow: hidden;
+  isolation: isolate;
+}
+.pass-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+.pass-art-cell {
+  animation: pass-drift 9s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.pass-art-orbits {
+  animation: pass-orbit 40s linear infinite;
+  transform-origin: 230px 70px;
+}
+@keyframes pass-drift {
+  50% {
+    transform: translate(6px, -5px) scale(1.06);
+  }
+}
+@keyframes pass-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.pass-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #0b131fe6 10%, #0b131f70 60%, #0b131fcc);
+}
+.pass-kicker {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: #c9b8f2;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.pass-hero h3 {
+  margin: 4px 0;
+  font: 600 clamp(34px, 4vw, 52px) / 1 var(--display, sans-serif);
+  color: #f3ecff;
+}
+.pass-clock {
+  color: #c8d6dc;
+  font-size: 13px;
+}
+.pass-standing {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #0d1622d9;
+  border: 1px solid #3b4d5f;
+}
+.pass-standing strong {
+  font: 600 30px/1 var(--display, sans-serif);
+  color: #fff2c9;
+}
+.pass-standing strong small {
+  font-size: 18px;
+  color: #a9b6c3;
+}
+.pass-standing small {
+  display: block;
+  color: #b3c3cf;
+  font-size: 12px;
+}
+.pass-standing progress {
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  margin: 8px 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: #24323f;
+  overflow: hidden;
+}
+.pass-standing progress::-webkit-progress-bar {
+  background: #24323f;
+}
+.pass-standing progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #75cfaf, #ffd27f);
+}
+.pass-standing progress::-moz-progress-bar {
+  background: linear-gradient(90deg, #75cfaf, #ffd27f);
+}
+.pass-seasons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pass-seasons button {
+  display: grid;
+  text-align: left;
+  padding: 7px 12px;
+  border-radius: 6px;
+  border: 1px solid #485a6b;
+  background: #132030;
+  color: #dfe9ee;
+}
+.pass-seasons button[aria-pressed='true'] {
+  border-color: #b9a2f0;
+  background: #231f3c;
+}
+.pass-seasons small {
+  color: #a8b6c3;
+  font-size: 11px;
+  text-transform: capitalize;
+}
+.pass-actions {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+}
+.pass-premium {
+  flex: 1;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px dashed #8a7cc4;
+  background: #1a1830;
+  color: #d9ccff;
+}
+.pass-premium.owned {
+  border-style: solid;
+  border-color: #e7c676;
+  background: linear-gradient(110deg, #2c2418, #1d1a30);
+  color: #ffe3a3;
+}
+.pass-premium > div {
+  flex: 1;
+  min-width: 180px;
+}
+.pass-premium strong,
+.pass-premium small {
+  display: block;
+}
+.pass-premium small {
+  color: #b9b1d6;
+  font-size: 12px;
+}
+.pass-premium .practice-entry {
+  width: auto;
+}
+.pass-claim-all {
+  width: auto;
+  min-width: 190px;
+  justify-content: center;
+}
+.pass-pager {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #c3d1da;
+  font-size: 13px;
+}
+.pass-pager button[aria-label='Previous tiers'] svg {
+  transform: scaleX(-1);
+}
+.pass-pager .practice-entry {
+  width: auto;
+  margin-left: auto;
+  padding: 6px 12px;
+}
+.pass-board {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+.pass-lanes {
+  display: grid;
+  grid-template-rows: 40px 1fr 1fr;
+  gap: 6px;
+  color: #a9b9c6;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.pass-lanes span {
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: #121d2a;
+}
+.pass-lanes span:last-child {
+  color: #e7c676;
+  background: #221d30;
+}
+.pass-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 128px;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  scrollbar-color: #5b6f80 transparent;
+}
+.pass-track:focus-visible {
+  outline: 2px solid #b2ffdf;
+  outline-offset: 2px;
+}
+.pass-tier {
+  display: grid;
+  grid-template-rows: 40px 1fr 1fr;
+  gap: 6px;
+  scroll-snap-align: start;
+}
+.pass-tier-number {
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: #121d2a;
+  color: #9fb0bf;
+  font: 600 18px/1 var(--display, sans-serif);
+}
+.pass-tier-number small {
+  font: 400 10px/1 sans-serif;
+  color: #7f909e;
+}
+.pass-tier.reached .pass-tier-number {
+  background: #1d3a33;
+  color: #c9fbe6;
+}
+.pass-tier.next .pass-tier-number {
+  outline: 1px solid #ffd27f;
+  color: #ffe7b0;
+}
+.pass-reward {
+  position: relative;
+  display: grid;
+  border-radius: 8px;
+  border: 1px solid #344656;
+  background: #101a26;
+  min-height: 150px;
+}
+.pass-reward.track-premium {
+  border-color: #5c4e2c;
+  background: linear-gradient(170deg, #1e1a14, #141320);
+}
+.pass-reward-face {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.pass-reward-face .cosmetic-preview,
+.pass-currency {
+  height: 66px;
+  margin: 0;
+}
+.pass-currency {
+  display: grid;
+  place-items: center;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 4px;
+  background: radial-gradient(ellipse, #2a2a1c, #121a25 80%);
+  color: #f3d27c;
+}
+.pass-currency b {
+  font: 600 22px/1 var(--display, sans-serif);
+}
+.currency-crystals {
+  color: #a8d8ff;
+  background: radial-gradient(ellipse, #1a2a40, #121a25 80%);
+}
+.pass-reward-name {
+  font-size: 12px;
+  color: #e3ecf1;
+  line-height: 1.2;
+}
+.pass-reward-state {
+  display: inline-flex;
+  gap: 4px;
+  justify-content: center;
+  align-items: center;
+  font-size: 10px;
+  color: #93a4b2;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.pass-claim {
+  margin: 0 6px 6px;
+  padding: 6px;
+  border-radius: 5px;
+  border: 0;
+  background: #75cfaf;
+  color: #06201a;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pass-claim:disabled {
+  opacity: 0.6;
+}
+.pass-reward.state-locked .pass-reward-face > :first-child,
+.pass-reward.state-premium-required .pass-reward-face > :first-child,
+.pass-reward.state-expired .pass-reward-face > :first-child {
+  filter: grayscale(0.75) brightness(0.62);
+}
+.pass-reward.state-eligible {
+  border-color: #75cfaf;
+  box-shadow:
+    0 0 0 1px #75cfaf55,
+    0 0 16px #75cfaf33;
+  animation: pass-ready 2.4s ease-in-out infinite;
+}
+.pass-reward.state-eligible .pass-reward-state {
+  color: #9ff0cf;
+}
+.pass-reward.state-claimed .pass-reward-state {
+  color: #d9c9ff;
+}
+.pass-reward.state-premium-required .pass-reward-state {
+  color: #e7c676;
+}
+.pass-reward.state-expired .pass-reward-state {
+  color: #d48f8f;
+}
+@keyframes pass-ready {
+  50% {
+    box-shadow:
+      0 0 0 1px #75cfaf99,
+      0 0 22px #75cfaf55;
+  }
+}
+.pass-detail {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #4b5f72;
+  background: #0f1925;
+}
+.pass-detail > .cosmetic-preview,
+.pass-detail > .pass-currency {
+  height: 120px;
+}
+.pass-detail strong {
+  display: block;
+  font: 600 24px/1.1 var(--display, sans-serif);
+  color: #f1f6f8;
+}
+.pass-detail small {
+  color: #a8b9c6;
+}
+.pass-detail p {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #cbd8df;
+}
+.pass-detail-state.state-eligible {
+  color: #9ff0cf;
+}
+.pass-duplicate {
+  color: #f0d08f;
+}
+.pass-cosmetic-note {
+  font-size: 11px;
+  color: #8fa0ad;
+}
+.pass-detail-actions {
+  display: grid;
+  gap: 8px;
+}
+.pass-detail-actions button {
+  width: auto;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .pass-hero {
+    grid-template-columns: 1fr;
+    padding: 14px;
+  }
+  .pass-actions {
+    flex-direction: column;
+  }
+  .pass-claim-all {
+    width: 100%;
+  }
+  .pass-board {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+  .pass-lanes span {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: 10px;
+  }
+  .pass-lanes span:first-child {
+    writing-mode: horizontal-tb;
+    transform: none;
+    font-size: 0;
+  }
+  .pass-track {
+    grid-auto-columns: 112px;
+  }
+  .pass-detail {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  .pass-detail > .cosmetic-preview,
+  .pass-detail > .pass-currency {
+    height: 96px;
+  }
+  .pass-detail-actions {
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pass-art-cell,
+  .pass-art-orbits,
+  .pass-reward.state-eligible {
+    animation: none;
+  }
+}

@@ -17,12 +17,12 @@ it('keeps human seats available, distinguishes AI victims and sends only subscri
     const address = game.httpServer.address()
     if (!address || typeof address === 'string') throw Error('Missing listener')
     const endpoint = 'ws://127.0.0.1:' + address.port
-    const observer = await ArenaPeer.join(endpoint, 'Biologist')
+    const observer = await ArenaPeer.privateWithBots(endpoint, 'Biologist', 6)
     peers.push(observer)
     await vi.waitFor(() => expect(observer.standings).toMatchObject({ connected: 1, bots: 5 }), {
       timeout: 4000,
     })
-    const visitor = await ArenaPeer.join(endpoint, 'Guest', observer.room.roomId)
+    const visitor = await observer.invite(endpoint, 'Guest')
     peers.push(visitor)
     const unsubscribed: BotObservation[][] = [],
       samples: { rows: BotObservation[]; visible: Set<number> }[] = []
@@ -85,3 +85,37 @@ it('keeps human seats available, distinguishes AI victims and sends only subscri
     await game.multiplayer.gracefullyShutdown(false)
   }
 }, 16000)
+
+it('keeps Endless human-only with a high population target through arrivals and departures', async () => {
+  const world = new Arena(1001, 0)
+  const game = createGameServer({
+    handleSignals: false,
+    arena: { populationTarget: 40, createWorld: () => world },
+  })
+  const peers: ArenaPeer[] = []
+  try {
+    await game.multiplayer.listen(0, '127.0.0.1')
+    const addr = game.httpServer.address()
+    if (!addr || typeof addr === 'string') throw Error('Missing listener')
+    const endpoint = 'ws://127.0.0.1:' + addr.port
+    const first = await ArenaPeer.join(endpoint, 'One')
+    peers.push(first)
+    const second = await ArenaPeer.join(endpoint, 'Two', first.room.roomId)
+    peers.push(second)
+    await vi.waitFor(() => expect(first.standings.connected).toBe(2))
+    const tick = world.tick
+    await vi.waitFor(
+      () => expect(world.tick).toBeGreaterThan(tick + 3 * botConfig.populationIntervalTicks),
+      { timeout: 5000 },
+    )
+    expect(first.standings.bots).toBe(0)
+    expect(second.standings.rows.every((r) => !r.bot)).toBe(true)
+    expect(world.players.size).toBe(2)
+    await second.leave()
+    await vi.waitFor(() => expect(first.standings.connected).toBe(1))
+    expect(first.standings.bots).toBe(0)
+  } finally {
+    await Promise.all(peers.map((p) => p.leave()))
+    await game.multiplayer.gracefullyShutdown(false)
+  }
+}, 10000)

@@ -2,6 +2,15 @@ import { readFileSync } from 'node:fs'
 import postgres, { type Sql } from 'postgres'
 import { cosmeticCatalog } from '@mutant-io/game-config'
 
+import { backfillAchievements, missionSchema } from './missions.js'
+import { initialSeason, scheduleSeason } from './season-calendar.js'
+import { seasonSchema } from './season-schema.js'
+import { battlePassSchema, seedPassCatalog } from './battle-pass.js'
+import { seedStorefront, shopSchema } from './shop.js'
+import { seasonalEventSchema, seedSeasonalEvents } from './seasonal-events.js'
+import { rankedRewardSchema } from '../ranked/season-rewards.js'
+import { analyticsSchema } from '../analytics/collector.js'
+import { readRankedSettings } from '../ranked/config.js'
 import { rankedSchema } from '../ranked/schema.js'
 import { socialMigrations } from '../social/schema.js'
 
@@ -68,7 +77,11 @@ create table mission_claims (
   account uuid not null references profiles, day date not null, mission text not null,
   xp integer not null, primary key(account,day,mission)
 );`
-export async function migrate(sql: Sql) {
+export async function migrate(
+  sql: Sql,
+  clock = () => new Date(),
+  genesisId = readRankedSettings().season,
+) {
   await sql.begin(async (tx) => {
     // Keep the established public lock during rolling upgrades. Independent schemas migrate separately.
     await tx`select pg_advisory_xact_lock(case when current_schema() = 'public' then 64926081::bigint
@@ -77,7 +90,8 @@ export async function migrate(sql: Sql) {
     const versions = await tx<{ version: number }[]>`select version from schema_versions`
     if (!versions.some((row) => row.version === 1)) {
       await tx.unsafe(initial)
-      for (const item of cosmeticCatalog) {
+      // Version 13 seeds Battle Pass designs and version 15 the storefront designs.
+      for (const item of cosmeticCatalog.filter((i) => !i.source && !i.pattern)) {
         await tx`insert into cosmetic_catalog(id,slot,rarity,price,currency) values
         (${item.id},${item.slot},${item.rarity},${item.price},'coins')`
       }
@@ -136,6 +150,40 @@ export async function migrate(sql: Sql) {
       await tx`create unique index survival_daily_xp on survival_awards(account,day) where not reversed`
       await tx`insert into schema_versions(version) values(11)`
     }
+    if (!versions.some((v) => v.version === 12)) {
+      await tx.unsafe(seasonSchema)
+      await scheduleSeason(tx, initialSeason(clock(), genesisId))
+      await tx`insert into schema_versions(version) values(12)`
+    }
+    if (!versions.some((v) => v.version === 13)) {
+      await tx.unsafe(battlePassSchema)
+      await seedPassCatalog(tx)
+      await tx`insert into schema_versions(version) values(13)`
+    }
+    if (!versions.some((v) => v.version === 14)) {
+      // Achievements earned before 14 are dated from the first qualifying receipt or ranked match.
+      await tx.unsafe(missionSchema)
+      await backfillAchievements(tx)
+      await tx`insert into schema_versions(version) values(14)`
+    }
+    if (!versions.some((v) => v.version === 15)) {
+      // Balances and inventory carry over. Earlier coin purchases gain a purchase record.
+      await tx.unsafe(shopSchema)
+      await seedStorefront(tx, clock())
+      await tx`insert into schema_versions(version) values(15)`
+    }
+    if (!versions.some((v) => v.version === 16)) {
+      // Stage 10.6: scheduled seasonal events, their claims and end-of-season ranked rewards.
+      await tx.unsafe(seasonalEventSchema)
+      await tx.unsafe(rankedRewardSchema)
+      await seedSeasonalEvents(tx, clock())
+      await tx`insert into schema_versions(version) values(16)`
+    }
+    if (!versions.some((v) => v.version === 17)) {
+      // Stage 10.7: product analytics. Earlier records stay where they are and are read in place.
+      await tx.unsafe(analyticsSchema)
+      await tx`insert into schema_versions(version) values(17)`
+    }
   })
 }
 export async function reconcile(sql: Sql) {
@@ -145,4 +193,33 @@ export async function reconcile(sql: Sql) {
     from profiles p left join currency_ledger l on p.id=l.account group by p.id
     having p.coins<>coalesce(sum(amount) filter(where currency='coins'),0)
         or p.crystals<>coalesce(sum(amount) filter(where currency='crystals'),0)`
+}
+
+export async function reconcileSeasonXp(sql: Sql) {
+  return sql`with journal as (select account,season,sum(seasonal) xp,sum(pass) pass_xp from xp_events where season is not null group by account,season)
+    select account,season,coalesce(p.xp,0) cached_xp,coalesce(j.xp,0) ledger_xp,coalesce(p.pass_xp,0) cached_pass,coalesce(j.pass_xp,0) ledger_pass
+    from player_seasons p full join journal j using(account,season)
+    where coalesce(p.xp,0)<>coalesce(j.xp,0) or coalesce(p.pass_xp,0)<>coalesce(j.pass_xp,0)`
+}
+
+/** Each mission reward and login reward matches its ledger entry. */
+export async function reconcileMissionRewards(sql: Sql) {
+  return sql`select * from (
+    select r.account,'mission' kind,r.kind||'/'||r.period||'/'||r.mission source,r.coins,
+      (select coalesce(sum(amount),0)::int from currency_ledger l where l.account=r.account and l.currency='coins' and l.reason='mission'
+        and l.source_event=r.kind||'/'||r.period||'/'||r.mission) ledger from mission_rewards r
+    union all select c.account,'login',c.day::text,c.coins,
+      (select coalesce(sum(amount),0)::int from currency_ledger l where l.account=c.account and l.currency='coins' and l.reason='login-reward'
+        and l.source_event=c.day::text) from login_claims c) x where coins<>ledger`
+}
+
+/** Each claim's currency matches its ledger entries and each granted design is in the inventory. */
+export async function reconcilePassClaims(sql: Sql) {
+  return sql`select * from (select c.account,c.season,c.tier,c.track,c.coins,c.crystals,
+    (select coalesce(sum(amount),0)::int from currency_ledger l where l.account=c.account and l.currency='coins'
+      and l.reason='battle-pass' and l.source_event=c.season||'/'||c.tier||'/'||c.track) ledger_coins,
+    (select coalesce(sum(amount),0)::int from currency_ledger l where l.account=c.account and l.currency='crystals'
+      and l.reason='battle-pass' and l.source_event=c.season||'/'||c.tier||'/'||c.track) ledger_crystals,
+    c.item is null or c.outcome<>'granted' or exists(select 1 from inventory i where i.account=c.account and i.item=c.item) owned
+    from pass_claims c) r where coins<>ledger_coins or crystals<>ledger_crystals or not owned`
 }

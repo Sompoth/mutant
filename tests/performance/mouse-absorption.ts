@@ -193,12 +193,28 @@ try {
         const [a, b] = await Promise.all(contexts.map((c) => c.newPage()))
         assert(a && b)
         const ids: number[] = []
+        let invitation: string | undefined
         for (const [i, page] of [a, b].entries()) {
           page.on('pageerror', (e) => console.error(e.message))
-          await page.goto(site.origin, { waitUntil: 'domcontentloaded', timeout: 60000 })
-          await page.getByLabel('Guest name').fill('Trace ' + i)
-          await page.getByRole('button', { name: 'Quick Play' }).click()
+          await page.goto(invitation ?? site.origin, {
+            waitUntil: 'domcontentloaded',
+            timeout: 60000,
+          })
+          if (!invitation) {
+            await page.getByLabel('Guest name').fill('Trace ' + i)
+            await page.getByRole('button', { name: 'Create private room' }).click()
+            await page.getByRole('button', { name: 'Create arena' }).click()
+          } else {
+            const invite = page.getByRole('dialog', { name: 'Join room' })
+            await invite.getByLabel('Guest name').fill('Trace ' + i)
+            await invite.getByRole('button', { name: 'Join arena' }).click()
+          }
           await expect(page.getByLabel('Owned cells')).toHaveText('1', { timeout: 25000 })
+          if (i === 0) {
+            await page.getByRole('button', { name: 'Room & invite' }).click()
+            invitation = await page.getByLabel('Invitation link').inputValue()
+            await page.getByRole('button', { name: 'Close dialog' }).click()
+          }
           ids.push(await observeDraws(page))
         }
         await expect(a.getByLabel('Connected players')).toHaveText('2', { timeout: 15000 })

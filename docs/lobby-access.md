@@ -1,5 +1,13 @@
 # Lobby access and Ranked Duel
 
+## Stage 10.1 local preview
+
+Select a game mode in the Observation Field and then use its primary action. **Endless Arena → Quick Play** joins other humans or opens an empty public room. **Practice → Start Practice → Ready to play** starts a separate unrated duel against the server AI. **Play sandbox** opens the local training environment without a connection. Hosts can enable AI in an invited private room.
+
+A local rated 1v1 needs PostgreSQL, two verified accounts and the server flag `RANKED_DUEL_ENABLED=true`. Each player signs in on a separate browser profile, selects **Ranked Duel** and presses **Find Ranked Match**. Each accepts the ready check when the server pairs them. The lobby uses the server's mode flags and the current account's permissions. Season placements, currency, daily missions and the equipped organism use the saved account. Shop opens the catalog and Collection opens owned cosmetics.
+
+This section describes the local Stage 10.1 candidate. The earlier production observations below are dated records. The [lobby upgrade report](../LOBBY_UI_UPGRADE_REPORT.md) contains the release screenshots and local verification.
+
 ## What the public lobby was serving
 
 On December 4, 2026 a fresh Chromium session opened the public HTTPS site. The compact lobby displayed Quick Play, the room utilities, sandbox and collection. A Ranked Duel link appeared after the directory request completed. The navigation never rendered disabled modes. A player had to recognize **Field network**, open it and choose **Account** to find sign-in or registration. Its small-screen header showed only an icon. The ranked guest action opened the default profile tab.

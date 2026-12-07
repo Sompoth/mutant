@@ -10,6 +10,9 @@ import {
 } from '@mutant-io/game-config'
 import type { RankedMode, RankedProfile, RankedBoard } from '@mutant-io/shared'
 import { AccountError, type CompetitiveReceipt } from '../progression/contracts.js'
+import { seasonAt, seasonById, type SeasonDb } from '../progression/season-calendar.js'
+import { awardXp, rankedXp, reverseMatchXp } from '../progression/season-progress.js'
+import { unlockAchievements } from '../progression/missions.js'
 import { readRankedSettings } from './config.js'
 
 export const uuid = (v: unknown): v is string =>
@@ -44,14 +47,38 @@ export class SeasonalRatings {
   constructor(
     readonly sql: Sql,
     readonly settings: RankedSettings = readRankedSettings(),
+    readonly now = () => new Date(),
   ) {}
+  async calendarRules(db: SeasonDb) {
+    const season = await seasonAt(db, this.now())
+    return season ? { ...this.settings, season: season.id } : null
+  }
+  async displayRules(db: SeasonDb) {
+    const active = await this.calendarRules(db)
+    if (active) return { rules: active, active: true }
+    const [past] =
+      await db`select id from seasons where ends_at<=${this.now()} order by ends_at desc limit 1`
+    return { rules: { ...this.settings, season: past?.id ?? this.settings.season }, active: false }
+  }
+  async initialRating(
+    db: SeasonDb,
+    account: string,
+    mode: RankedMode,
+    season: string,
+    starting: number,
+  ) {
+    const [r] =
+      await db`select prior.rating, (s.definition->'rules'->'ranked'->>'carryPercent')::int carry
+      from seasons s cross join lateral (select r.rating from competitive_ratings r join seasons prev on prev.id=r.season where r.account=${account} and r.mode=${mode} and r.wins+r.losses+r.draws>0 and prev.ends_at<=s.starts_at order by prev.ends_at desc limit 1) prior where s.id=${season}`
+    return r ? starting + Math.round(((r.rating - starting) * r.carry) / 100) : starting
+  }
   async profile(
     account: string,
     binding: string,
     mode: RankedMode,
     region: string,
   ): Promise<RankedProfile> {
-    const s = this.settings
+    const { rules: s, active } = await this.displayRules(this.sql)
     const [rows, history, denial] = await this.sql.begin(
       'isolation level repeatable read read only',
       (tx) =>
@@ -66,7 +93,12 @@ export class SeasonalRatings {
           eligibility(tx, account, binding, mode),
         ]),
     )
-    const row = rows[0] ?? { rating: s.startingRating, wins: 0, losses: 0, draws: 0 }
+    const row = rows[0] ?? {
+      rating: await this.initialRating(this.sql, account, mode, s.season, s.startingRating),
+      wins: 0,
+      losses: 0,
+      draws: 0,
+    }
     const n = games(row),
       rank = ratingTier(row.rating, n, s),
       next = s.rankFloors.findIndex((f) => row.rating < f)
@@ -93,8 +125,8 @@ export class SeasonalRatings {
         fromTier: h.from_tier,
         toTier: h.to_tier,
       })),
-      eligible: !denial,
-      eligibility: denial,
+      eligible: active && !denial,
+      eligibility: active ? denial : 'The ranked season is closed.',
     }
   }
   async board(
@@ -103,7 +135,7 @@ export class SeasonalRatings {
     page: number,
     scope: 'public' | 'friends',
   ): Promise<RankedBoard> {
-    const s = this.settings,
+    const { rules: s } = await this.displayRules(this.sql),
       offset = (page - 1) * s.pageSize
     const rows = await this
       .sql`select r.rating,r.wins,r.losses,r.draws,p.label,p.username from competitive_ratings r join social_players p on p.account=r.account join profiles a on a.id=r.account
@@ -222,8 +254,14 @@ export class SeasonalRatings {
         sides = teams
       }
       const accounts = sides.flat()
-      await tx`select id from profiles where id in ${tx(accounts)} order by id for update`
-      await tx`insert into competitive_ratings(account,mode,season,rating) select id,${m.mode},${m.season},${s.startingRating} from profiles where id in ${tx(accounts)} on conflict do nothing`
+      const owners =
+        await tx`select id,closed_at from profiles where id in ${tx(accounts)} order by id for update`
+      const closed = new Set(owners.filter((p) => p.closed_at).map((p) => p.id))
+      const season = await seasonById(tx, m.season)
+      for (const account of accounts) {
+        const initial = await this.initialRating(tx, account, m.mode, m.season, s.startingRating)
+        await tx`insert into competitive_ratings(account,mode,season,rating) values(${account},${m.mode},${m.season},coalesce((select rating from ranked_queue where account=${account} and match_id=${m.id}),${initial})) on conflict do nothing`
+      }
       const rows = await tx<
         (Standing & { account: string })[]
       >`select account,rating,wins,losses,draws from competitive_ratings where mode=${m.mode} and season=${m.season} and account in ${tx(accounts)} order by account for update`
@@ -261,20 +299,47 @@ export class SeasonalRatings {
           await tx`update survival_seats set place=${place} where match_id=${m.id} and account=${row.account}`
           if (
             receipt.resultReason === 'elimination' &&
+            !closed.has(row.account) &&
             !forfeits.has(row.account) &&
             receipt.playedTicks >=
               survivalRules.rewardMinimumSeconds * simulationConfig.ticksPerSecond &&
             receipt.endedAtMs - new Date(m.played_at).getTime() >=
               survivalRules.rewardMinimumSeconds * 1000 &&
             place + tied / 2 <= field.length / 4
-          )
-            await tx`insert into survival_awards(match_id,account,day,xp) values(${m.id},${row.account},${new Date(receipt.endedAtMs).toISOString().slice(0, 10)},${survivalRules.dailyPlacementXp}) on conflict do nothing`
+          ) {
+            const added =
+              await tx`insert into survival_awards(match_id,account,day,xp) values(${m.id},${row.account},${new Date(receipt.endedAtMs).toISOString().slice(0, 10)},${survivalRules.dailyPlacementXp}) on conflict do nothing returning xp`
+            if (added.length)
+              await awardXp(
+                tx,
+                row.account,
+                season,
+                'survival-placement',
+                m.id,
+                new Date(receipt.endedAtMs),
+                survivalRules.dailyPlacementXp,
+              )
+          }
         }
+        if (
+          season &&
+          !closed.has(row.account) &&
+          (receipt.resultReason === 'elimination' || receipt.resultReason === 'time-limit') &&
+          !forfeits.has(row.account) &&
+          Number.isSafeInteger(receipt.playedTicks) &&
+          (receipt.playedTicks ?? 0) >=
+            season.rules.ranked.minimumSeconds * simulationConfig.ticksPerSecond &&
+          receipt.endedAtMs! - new Date(m.played_at).getTime() >=
+            season.rules.ranked.minimumSeconds * 1000
+        )
+          await rankedXp(tx, row.account, season, m.id, score === 1, new Date(receipt.endedAtMs!))
         const reason = score === 1 ? 'win' : score === 0 ? 'loss' : 'draw',
           after = row.rating + delta
         await tx`update competitive_ratings set rating=${after}, wins=wins+${Number(score === 1)}, losses=losses+${Number(score === 0)},draws=draws+${Number(score === 0.5)} where mode=${m.mode} and season=${m.season} and account=${row.account}`
         await tx`insert into competitive_history(match_id,account,mode,season,reason,before_rating,after_rating,from_tier,to_tier,k)
          values(${m.id},${row.account},${m.mode},${m.season},${reason},${row.rating},${after},${ratingTier(row.rating, games(row), s)},${ratingTier(after, games(row) + 1, s)},${k})`
+        if (!closed.has(row.account))
+          await unlockAchievements(tx, row.account, m.id, new Date(receipt.endedAtMs!))
       }
       await tx`update ranked_matches set phase='completed',ended_at=${new Date(receipt.endedAtMs!)},result_reason=${receipt.resultReason ?? null},departure=${receipt.kind === 'survival' ? null : (receipt.departure ?? null)} where id=${m.id}`
       await tx`delete from ranked_queue where match_id=${m.id}`
@@ -294,6 +359,7 @@ export class SeasonalRatings {
         const rows =
           await tx`select h.*,r.rating,r.wins+r.losses+r.draws as games from competitive_history h join competitive_ratings r using(account,mode,season) where h.match_id=${id} and h.reason<>'reversal' order by h.account for update of r`
         for (const r of rows) {
+          await reverseMatchXp(tx, r.account, id, this.now())
           const after = r.rating - (r.after_rating - r.before_rating),
             s = m.rules as RankedSettings
           await tx`update competitive_ratings set rating=${after},wins=wins-${Number(r.reason === 'win')},losses=losses-${Number(r.reason === 'loss')},draws=draws-${Number(r.reason === 'draw')} where account=${r.account} and mode=${r.mode} and season=${r.season}`

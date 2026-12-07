@@ -34,6 +34,9 @@ export function readArenaOptions(
     networkConfig.maxLagCompensationMs,
     0,
   )
+  const practiceDuel = env.PRACTICE_DUEL_ENABLED
+  if (practiceDuel !== undefined && practiceDuel !== 'true' && practiceDuel !== 'false')
+    throw Error('PRACTICE_DUEL_ENABLED must be true or false.')
   const duelEnabled = env.RANKED_DUEL_ENABLED
   if (duelEnabled !== undefined && duelEnabled !== 'true' && duelEnabled !== 'false')
     throw Error('RANKED_DUEL_ENABLED must be true or false.')
@@ -76,6 +79,7 @@ export function readArenaOptions(
     teamWarsScoreLimit: setting('TEAM_WARS_SCORE_LIMIT', teamRules.scoreLimit, 1000),
     teamWarsTeams: setting('TEAM_WARS_TEAM_COUNT', teamRules.warsTeamCount, teamRules.maxTeams, 2),
     teamWarsSize: setting('TEAM_WARS_TEAM_SIZE', teamRules.warsTeamSize, teamRules.maxTeamSize, 2),
+    practiceDuelEnabled: practiceDuel !== 'false',
     rankedDuelEnabled: duelEnabled === 'true',
     unratedDuelEnabled: unratedDuel === 'true',
     duelRoundSeconds: setting(
@@ -97,6 +101,15 @@ export function readArenaOptions(
     snapshotHz: setting('SNAPSHOT_HZ', networkConfig.snapshotHz, simulationConfig.ticksPerSecond),
     lagCompensationMs: rewindEnabled === 'false' ? 0 : rewindMs,
   }
+}
+/** Premium Battle Pass fixtures for local testing. Refused outright when NODE_ENV is production. */
+export function readDevelopmentGrants(env: NodeJS.ProcessEnv) {
+  const value = env.BATTLE_PASS_DEV_GRANTS
+  if (value === undefined || value === 'false') return false
+  if (value !== 'true') throw Error('BATTLE_PASS_DEV_GRANTS must be true or false.')
+  if (env.NODE_ENV === 'production')
+    throw Error('BATTLE_PASS_DEV_GRANTS cannot be enabled in production.')
+  return true
 }
 export interface ServerConfig {
   readonly host: string

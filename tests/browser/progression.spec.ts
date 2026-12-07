@@ -26,11 +26,22 @@ test('earns a cosmetic, confirms the purchase, returns and shows its emote to an
   let returning: BrowserContext | undefined
   const collect = () => page.getByRole('button', { name: 'Collection', exact: true }).click()
   const close = () => page.getByRole('button', { name: 'Close dialog' }).click()
+  // Purchases happen in the Shop. The Collection lists owned designs and equips them.
+  const shop = async (target = page) => {
+    await target.getByRole('button', { name: 'Shop', exact: true }).click()
+    const dialog = target.getByRole('dialog', { name: 'Shop' })
+    await dialog
+      .getByRole('region', { name: 'Catalog' })
+      .getByRole('button', { name: /^Hello Spore, Common Emote/ })
+      .click()
+    return dialog
+  }
   try {
     await page.goto(origin)
-    await collect()
-    await expect(page.getByLabel('Coin balance')).toHaveText('0 coins')
-    await expect(page.getByRole('button', { name: 'Buy Hello Spore' })).toBeDisabled()
+    let dialog = await shop()
+    await expect(dialog.getByLabel('Currency balances')).toContainText('0 coins')
+    await expect(dialog.getByRole('button', { name: 'Buy for 10 coins' })).toBeDisabled()
+    await expect(dialog.getByText('You need 10 coins more.')).toBeVisible()
     await close()
     await page.getByRole('button', { name: 'Quick Play' }).click()
     await expect(page.getByLabel('Owned cells')).toHaveText('1')
@@ -42,16 +53,20 @@ test('earns a cosmetic, confirms the purchase, returns and shows its emote to an
     await expect
       .poll(async () => (await database.sql`select count(*)::int as n from life_receipts`)[0]?.n)
       .toBe(1)
+    dialog = await shop()
+    const wallet = dialog.locator('.shop-wallet .currency-coins b')
+    await expect(wallet).toHaveText(/^\d+$/)
+    const initial = parseInt((await wallet.textContent())!, 10)
+    await dialog.getByRole('button', { name: 'Buy for 10 coins' }).click()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(wallet).toHaveText(String(initial))
+    await dialog.getByRole('button', { name: 'Buy for 10 coins' }).click()
+    await dialog.getByRole('button', { name: 'Confirm purchase' }).click()
+    await expect(wallet).toHaveText(String(initial - 10))
+    await close()
+    const afterPurchase = initial === 11 ? '1 coin' : initial - 10 + ' coins'
     await collect()
     const coins = page.getByLabel('Coin balance')
-    await expect(coins).toHaveText(/\d+ coins/)
-    const initial = parseInt((await coins.textContent())!, 10)
-    await page.getByRole('button', { name: 'Buy Hello Spore' }).click()
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await expect(coins).toHaveText(initial + ' coins')
-    await page.getByRole('button', { name: 'Buy Hello Spore' }).click()
-    await page.getByRole('button', { name: 'Confirm purchase' }).click()
-    const afterPurchase = initial === 11 ? '1 coin' : initial - 10 + ' coins'
     await expect(coins).toHaveText(afterPurchase)
     await page.getByRole('button', { name: 'Equip Hello Spore', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Unequip Hello Spore' })).toBeVisible()
@@ -83,9 +98,9 @@ test('earns a cosmetic, confirms the purchase, returns and shows its emote to an
     await resumed.getByRole('button', { name: 'Quick Play' }).click()
     await expect(resumed.getByLabel('Owned cells')).toHaveText('1')
     await remote.goto(origin)
-    await remote.getByRole('button', { name: 'Collection', exact: true }).click()
-    await expect(remote.getByLabel('Coin balance')).toHaveText('0 coins')
-    await expect(remote.getByRole('button', { name: 'Buy Hello Spore' })).toBeDisabled()
+    const remoteShop = await shop(remote)
+    await expect(remoteShop.getByLabel('Currency balances')).toContainText('0 coins')
+    await expect(remoteShop.getByRole('button', { name: 'Buy for 10 coins' })).toBeDisabled()
     await remote.getByRole('button', { name: 'Close dialog' }).click()
     await remote.getByRole('button', { name: 'Quick Play' }).click()
     await expect(remote.getByLabel('Connected players')).toHaveText('2')

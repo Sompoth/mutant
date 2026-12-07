@@ -67,7 +67,7 @@ try {
   ] as const) {
     const started = performance.now()
     await page.goto(origin.origin + '/?playtest=internal')
-    await expect(page.getByText('Engine ready', { exact: true })).toBeVisible({ timeout: 45000 })
+    await expect(page.locator('canvas[data-observation="active"]')).toBeVisible({ timeout: 45000 })
     engineReadyMs[label] = Math.round(performance.now() - started)
     await expect(page.getByText('Server online', { exact: true })).toBeVisible()
     await shot(page, label + '-lobby')

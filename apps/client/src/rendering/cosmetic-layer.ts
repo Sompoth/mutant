@@ -1,6 +1,31 @@
 import type { Graphics } from 'pixi.js'
 import { cosmeticsById, type Appearance } from '@mutant-io/game-config'
-import { paintItem } from './cosmetic-marks'
+import { paintItem, type MarkBrush } from './cosmetic-marks'
+
+function brushAt(g: Graphics, color: string, x: number, y: number, r: number): MarkBrush {
+  return {
+    line(pts, width, alpha) {
+      g.moveTo(x + pts[0]! * r, y + pts[1]! * r)
+      for (let i = 2; i < pts.length; i += 2) g.lineTo(x + pts[i]! * r, y + pts[i + 1]! * r)
+      g.stroke({ color, width: Math.max(0.65, width * r), alpha })
+    },
+    dot(a, b, size, alpha) {
+      g.circle(x + a * r, y + b * r, size * r).fill({ color, alpha })
+    },
+  }
+}
+/** The eliminator's equipped effect where a rival's last cell was absorbed. `age` runs from 0 to 1. */
+export function drawElimination(
+  g: Graphics,
+  item: string,
+  x: number,
+  y: number,
+  r: number,
+  age: number,
+) {
+  const design = cosmeticsById.get(item)
+  if (design?.slot === 'elimination') paintItem(brushAt(g, design.color, x, y, r), design, 0, age)
+}
 
 export function drawCosmetics(
   g: Graphics,
@@ -14,7 +39,8 @@ export function drawCosmetics(
   age: number,
   reduced: boolean,
 ) {
-  for (const slot of ['skin', 'membrane', 'trail', 'spawn'] as const) {
+  // The nucleus sits over the skin pattern. Every slot keeps inside its documented footprint.
+  for (const slot of ['skin', 'nucleus', 'membrane', 'trail', 'spawn'] as const) {
     const id = look[slot],
       item = id && cosmeticsById.get(id)
     if (

@@ -179,7 +179,16 @@ try {
       }
       const room = (await pages[0]!.getByLabel('Room ID').textContent())!
       for (let i = pages.length; i < count; i++)
-        peers.push(await ArenaPeer.join(endpoint.replace('http', 'ws'), 'Load ' + i, room))
+        peers.push(
+          await ArenaPeer.join(
+            endpoint.replace('http', 'ws'),
+            'Load ' + i,
+            room,
+            process.env.PROFILE_PROGRESSION === '1'
+              ? String((await reply(child, 'credential', 'credential')).ticket)
+              : undefined,
+          ),
+        )
       for (const p of pages) {
         await expect(p.getByLabel('Room ID')).toHaveText(room)
         await expect(p.getByLabel('Connected players')).toHaveText(String(count), {

@@ -2,6 +2,7 @@ import type { Sql, TransactionSql } from 'postgres'
 import { randomUUID } from 'node:crypto'
 import type { Presence } from '@mutant-io/shared'
 import { bad, card, denied, missing, targetFor } from './profiles.js'
+import { recordInTransaction } from '../analytics/collector.js'
 export interface RoomPresence {
   where(
     owner: string,
@@ -30,6 +31,8 @@ export class PresenceBook {
 }
 export async function notice(tx: TransactionSql, to: string, actor: string, kind: string) {
   await tx`insert into social_notices(recipient,actor,kind) values(${to},${actor},${kind})`
+  if (kind === 'friend-request' || kind.endsWith('-invite'))
+    await recordInTransaction(tx, { name: 'friend_invited', account: actor, detail: kind })
   await tx`delete from social_notices where recipient=${to} and id<coalesce((select id from social_notices where recipient=${to} order by id desc offset 79 limit 1),0)`
 }
 export async function lockPair(tx: TransactionSql, a: string, b: string) {

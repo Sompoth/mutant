@@ -70,8 +70,12 @@ test('verified competitors search, confirm, finish a rated series and see commit
       const account = await db.repo.authenticate(key)
       await db.sql`insert into competitive_ratings(account,mode,season,rating,wins,losses) values(${account},'ranked-duel','season-1',${rating},${wins},${losses})`
       await tab.goto(host.origin)
-      await tab.getByLabel('Guest name').fill('Local alias')
+      await expect(tab.getByRole('button', { name: 'My account' })).toContainText(name)
+      await expect(tab.getByLabel('Guest name')).toHaveCount(0)
       await tab.getByRole('button', { name: 'Ranked Duel', exact: true }).click()
+      await expect(tab.getByRole('button', { name: 'Find Ranked Match' })).toBeEnabled()
+      await tab.getByRole('button', { name: 'Match history' }).click()
+      await tab.getByRole('button', { name: 'Ranked Duel history' }).click()
       await expect(tab.getByLabel('Skill rating')).toHaveText(String(rating))
       return account
     }

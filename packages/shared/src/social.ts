@@ -1,5 +1,5 @@
 import type { Appearance } from '@mutant-io/game-config'
-import type { LifeStats } from './progression.js'
+import type { GuestProfile, LifeStats } from './progression.js'
 export type Privacy = 'public' | 'friends' | 'private'
 export type Presence = 'online' | 'offline' | 'in-game' | 'hidden'
 export interface PlayerCard {
@@ -11,6 +11,20 @@ export interface LobbyAccount {
   /** Present only for a currently authenticated session. */
   duel: { rank: string; rating: number } | null
   clans: boolean
+}
+export interface LobbyOverview extends LobbyAccount {
+  season: string
+  seasons?: import('./seasons.js').SeasonOverview
+  placementTarget: number
+  placements: number
+  /** Scheduled events from the last 72 hours to the next 14 days. Public, the same for every player. */
+  seasonalEvents?: import('./seasonal-events.js').SeasonalEventSummary[]
+  serverTime?: string
+  player: PlayerCard | null
+  progress: Pick<
+    GuestProfile,
+    'day' | 'level' | 'xp' | 'coins' | 'crystals' | 'equipped' | 'missions' | 'login'
+  > | null
 }
 export interface SocialMe extends PlayerCard {
   visibility: Privacy
