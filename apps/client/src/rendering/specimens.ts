@@ -1,4 +1,12 @@
-import { Container, Graphics, MeshPlane, Rectangle, Sprite, Texture } from 'pixi.js'
+import {
+  type ColorSource,
+  Container,
+  Graphics,
+  MeshPlane,
+  Rectangle,
+  Sprite,
+  Texture,
+} from 'pixi.js'
 import { graphicsPresets, type Quality } from '../game/preferences'
 
 import { anatomy, type Morphology } from './atlas-layout'
@@ -253,5 +261,32 @@ export function drawMutationMarks(
     g.moveTo(x - r * 0.54, y - r * 0.13)
       .quadraticCurveTo(x + r * 0.05, y + r * 0.65, x + r * 0.65, y - r * 0.15)
       .stroke({ color: 0xe3cdff, width: 2 / zoom, alpha: 0.8 })
+  }
+}
+
+/**
+ * The membrane edge sits exactly on the collision circle, so the art's fins and wobble never
+ * hide where a cell can eat or be eaten. A crisp rim marks the edge in every preset. Above the
+ * lowest preset, a soft glow outside the rim and a light catch on the upper left read as a
+ * glass membrane. `fade` follows the body's own opacity, so an edge never reveals more than
+ * its body does.
+ */
+export function drawMembraneEdge(
+  g: Graphics,
+  x: number,
+  y: number,
+  r: number,
+  zoom: number,
+  color: ColorSource,
+  fade: number,
+  rich: boolean,
+) {
+  if (rich) g.circle(x, y, r + 2.5 / zoom).stroke({ color, width: 5 / zoom, alpha: 0.12 * fade })
+  g.circle(x, y, r).stroke({ color, width: 1.6 / zoom, alpha: 0.78 * fade })
+  if (rich && r * zoom > 14) {
+    const inset = r - 3.5 / zoom
+    g.moveTo(x + inset * Math.cos(-2.45), y + inset * Math.sin(-2.45))
+      .arc(x, y, inset, -2.45, -1.55)
+      .stroke({ color: 0xffffff, width: 2 / zoom, alpha: 0.32 * fade, cap: 'round' })
   }
 }

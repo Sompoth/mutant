@@ -11,7 +11,7 @@ import {
 import { Container, Graphics, Sprite } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
-import { Organism, drawMutationMarks, type Morphology } from './specimens'
+import { Organism, drawMembraneEdge, drawMutationMarks, type Morphology } from './specimens'
 import { makeLabelArt, SpecimenLabel } from './specimen-label'
 import { glyphFor } from './cosmetic-marks'
 import { drawCosmetics, drawElimination } from './cosmetic-layer'
@@ -372,9 +372,23 @@ export async function mountArena(
         view.body.node.position.set(px, py)
         drawMutationMarks(overlay, kind, px, py, e.radius, zoom)
         const side = e.kind === 'cell' ? arena.teams.get(e.owner) : undefined
+        const ability = activeAbility(player, abilityTick)
+        const effect = ability?.effect
+        const revealed = effect === 'phase' && (player?.revealedUntil ?? 0) > arena.tick
+        const fade = effect === 'phase' && !revealed ? 0.32 : 1
+        view.body.node.alpha = fade
+        drawMembraneEdge(
+          overlay,
+          px,
+          py,
+          e.radius,
+          zoom,
+          side ? teamColor(side) : e.kind === 'hazard' ? 0xffbf7a : own ? 0x8fffd8 : 0xd2b8ff,
+          fade,
+          settings.get().quality !== 'low',
+        )
         if (side) {
           const color = teamColor(side)
-          overlay.circle(px, py, e.radius + 3 / zoom).stroke({ color, width: 2 / zoom, alpha: 0.9 })
           if (!own && side === arena.teams.get(session.world.player.id)) {
             const top = py - e.radius - 8 / zoom
             overlay
@@ -385,10 +399,6 @@ export async function mountArena(
               .fill(color)
           }
         }
-        const ability = activeAbility(player, abilityTick)
-        const effect = ability?.effect
-        const revealed = effect === 'phase' && (player?.revealedUntil ?? 0) > arena.tick
-        view.body.node.alpha = effect === 'phase' && !revealed ? 0.32 : 1
         if (revealed) overlay.circle(px, py, e.radius + 5).stroke({ width: 2.5, color: 0xe2adff })
         const look = e.kind === 'cell' ? session.appearances.get(e.owner) : undefined
         if (look && e.kind === 'cell' && !effect) {
