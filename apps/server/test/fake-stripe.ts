@@ -273,6 +273,41 @@ export class FakeStripe {
         },
       ]
     }
+    if ((m = /^\/v1\/payment_intents\/([^/]+)$/.exec(path)) && req.method === 'GET') {
+      const session = [...this.sessions.values()].find((s) => s.payment_intent === m![1])
+      if (!session) return error(404, 'invalid_request_error', 'No such payment intent.')
+      const charge = {
+        id: 'ch_fake' + m[1]!.slice(7),
+        object: 'charge',
+        livemode: false,
+        receipt_url: 'https://pay.stripe.com/receipts/payment/fake_' + m[1],
+      }
+      const expand = [...url.searchParams].some(
+        ([k, v]) => k.startsWith('expand') && v === 'latest_charge',
+      )
+      return [
+        200,
+        {
+          id: m[1],
+          object: 'payment_intent',
+          livemode: false,
+          status: 'succeeded',
+          amount: session.amount_total,
+          currency: session.currency,
+          latest_charge: expand ? charge : charge.id,
+        },
+      ]
+    }
+    if ((m = /^\/v1\/invoices\/([^/]+)$/.exec(path)) && req.method === 'GET')
+      return [
+        200,
+        {
+          id: m[1],
+          object: 'invoice',
+          livemode: false,
+          hosted_invoice_url: 'https://invoice.stripe.com/i/fake_' + m[1],
+        },
+      ]
     if ((m = /^\/v1\/prices\/([^/]+)$/.exec(path)) && req.method === 'GET') {
       const p = this.prices.get(m[1]!)
       return p ? [200, p] : error(404, 'invalid_request_error', 'No such price.')

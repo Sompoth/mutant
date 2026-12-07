@@ -19,6 +19,10 @@ export interface CommercialOfferView {
 export interface PaymentCatalog {
   enabled: boolean
   mode: 'sandbox' | 'live' | null
+  /** A verified account is signed in, so checkout can open. */
+  signedIn: boolean
+  /** Where players ask for purchase help, when configured. */
+  supportEmail: string | null
   offers: CommercialOfferView[]
 }
 export interface OrderStatus {
@@ -39,6 +43,24 @@ export interface OrderStatus {
   cancelled: boolean
   amountMinor: number
   currency: string
+}
+
+/** One order in the account's purchase history. Only the signed-in account's own orders are listed. */
+export interface PurchaseRecord extends OrderStatus {
+  createdAt: string
+  paidAt: string | null
+  fulfillment: 'delivered' | 'pending' | 'revoked' | 'none'
+  fulfilledAt: string | null
+  refund: 'none' | 'pending' | 'partial' | 'full'
+  refundedMinor: number
+  receipt: boolean
+}
+export interface PurchaseHistoryPage {
+  mode: 'sandbox' | 'live'
+  supportEmail: string | null
+  orders: PurchaseRecord[]
+  /** Cursor for the next, older page. */
+  more: string | null
 }
 
 /** Hosted Checkout lives here. Any other address from the server is refused. */
@@ -91,6 +113,24 @@ export const readOrder = (order: string) =>
   request<OrderStatus>('orders/' + encodeURIComponent(order))
 export const cancelOrder = (order: string) =>
   request<OrderStatus>('orders/' + encodeURIComponent(order) + '/cancel', {})
+
+export const readPurchaseHistory = (before?: string) =>
+  request<PurchaseHistoryPage>('orders' + (before ? '?before=' + encodeURIComponent(before) : ''))
+
+/** Stripe serves receipts from these origins only. */
+const receiptOrigins = ['https://pay.stripe.com', 'https://invoice.stripe.com']
+/** The provider's receipt page for one of the account's paid orders, or null when there is none yet. */
+export async function readReceipt(order: string) {
+  const { url } = await request<{ url: string | null }>(
+    'orders/' + encodeURIComponent(order) + '/receipt',
+  )
+  if (url && !receiptOrigins.includes(new URL(url).origin))
+    throw new GuestError(503, 'The receipt address was not recognized.')
+  return url
+}
+
+/** A short, readable order reference for support conversations. */
+export const orderReference = (id: string) => id.slice(0, 8).toUpperCase()
 
 /** The order named by a Checkout return URL, if the page was opened from one. */
 export function purchaseReturn(href = location.href) {

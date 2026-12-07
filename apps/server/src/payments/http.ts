@@ -6,12 +6,48 @@ import { digest } from '../progression/tokens.js'
 import { rateLimit } from '../social/auth.js'
 import { RetryLater, type PaymentStore } from './orders.js'
 import { WebhookSignatureError } from './stripe-provider.js'
+import { validEmail } from '../admin/schema.js'
 
 /** Stripe events are a few kilobytes. Anything larger is refused before verification. */
 const maxWebhookBytes = 64 * 1024
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const orderPath =
-  /^\/payments\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(cancel))?$/
+  /^\/payments\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(cancel|receipt))?$/
+
+export interface PaymentAccess {
+  /**
+   * Who may see and use this deployment's payments. `everyone` normally; `testers` keeps sandbox
+   * offers, orders and history from ordinary players, so a sandbox on a public host is invisible.
+   */
+  audience: 'everyone' | 'testers'
+  /** True for accounts allowed to test a `testers` deployment (operators). */
+  tester: (req: IncomingMessage) => Promise<boolean>
+  /** Shown to players for purchase help. Null when no address is configured. */
+  supportEmail: string | null
+}
+/**
+ * PAYMENT_SANDBOX_AUDIENCE: `everyone` or `testers`. Unset, a production server shows a sandbox only
+ * to testers, so test purchases never appear to ordinary players on a public deployment.
+ */
+export function readPaymentAudience(env: NodeJS.ProcessEnv): PaymentAccess['audience'] {
+  const value = env.PAYMENT_SANDBOX_AUDIENCE?.trim()
+  if (!value) return env.NODE_ENV === 'production' ? 'testers' : 'everyone'
+  if (value !== 'everyone' && value !== 'testers')
+    throw Error('PAYMENT_SANDBOX_AUDIENCE must be everyone or testers.')
+  return value
+}
+/** SUPPORT_EMAIL: the address players contact about purchases. Optional. */
+export function readSupportEmail(env: NodeJS.ProcessEnv) {
+  const value = env.SUPPORT_EMAIL?.trim()
+  if (!value) return null
+  if (!validEmail(value)) throw Error('SUPPORT_EMAIL must be an email address.')
+  return value
+}
+const everyone: PaymentAccess = {
+  audience: 'everyone',
+  tester: async () => false,
+  supportEmail: null,
+}
 
 /**
  * `/payments/*`. With payments disabled, the catalog still lists proposed prices as unavailable and
@@ -22,7 +58,15 @@ export class PaymentsHttp {
     readonly sql: Sql,
     readonly store: PaymentStore | null,
     readonly log: (event: string, fields: Record<string, string | number>) => void = () => {},
+    readonly access: PaymentAccess = everyone,
   ) {}
+
+  /** The store, if this request may use it. Webhooks never pass through here. */
+  private async storeFor(req: IncomingMessage) {
+    if (!this.store) return null
+    if (this.access.audience === 'everyone') return this.store
+    return (await this.access.tester(req).catch(() => false)) ? this.store : null
+  }
 
   async handle(path: string, req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Content-Type', 'application/json')
@@ -37,11 +81,37 @@ export class PaymentsHttp {
         res.end(JSON.stringify({ received: true, outcome: await this.webhook(req, this.store) }))
         return
       }
+      const store = await this.storeFor(req)
+      if (!store) throw new AccountError(404, 'Payments are not available.')
+      if (req.method === 'GET' && path === '/payments/orders') {
+        const account = await this.purchaser(req)
+        await rateLimit(this.sql, 'order-history', account, 120, 600)
+        const raw = new URL(req.url ?? '', 'http://local').searchParams.get('before')
+        const before = raw ? new Date(raw) : null
+        if (before && Number.isNaN(before.getTime()))
+          throw new AccountError(400, 'Invalid history cursor.')
+        const orders = await store.history(account, before)
+        res.end(
+          JSON.stringify({
+            mode: store.mode,
+            supportEmail: this.access.supportEmail,
+            orders,
+            more: orders.length === 25 ? orders.at(-1)!.createdAt : null,
+          }),
+        )
+        return
+      }
       const order = orderPath.exec(path)
       if (order && req.method === 'GET' && !order[2]) {
         const account = await this.purchaser(req)
         await rateLimit(this.sql, 'order-status', account, 240, 600)
-        res.end(JSON.stringify(await this.store.status(account, order[1]!)))
+        res.end(JSON.stringify(await store.status(account, order[1]!)))
+        return
+      }
+      if (order && req.method === 'GET' && order[2] === 'receipt') {
+        const account = await this.purchaser(req)
+        await rateLimit(this.sql, 'order-receipt', account, 30, 600)
+        res.end(JSON.stringify({ url: await store.receipt(account, order[1]!) }))
         return
       }
       if (order && req.method === 'POST' && order[2] === 'cancel') {
@@ -49,7 +119,7 @@ export class PaymentsHttp {
         if (Object.keys(data).length) throw new AccountError(400, 'Invalid cancel request.')
         const account = await this.purchaser(req)
         await rateLimit(this.sql, 'checkout-cancel', account, 30, 600)
-        res.end(JSON.stringify(await this.store.cancel(account, order[1]!)))
+        res.end(JSON.stringify(await store.cancel(account, order[1]!)))
         return
       }
       if (req.method === 'POST' && path === '/payments/checkout') {
@@ -70,13 +140,13 @@ export class PaymentsHttp {
           throw new AccountError(400, 'Invalid checkout request.')
         const account = await this.purchaser(req)
         await rateLimit(this.sql, 'checkout', account, 10, 600)
-        const checkout = await this.store.checkout(
+        const checkout = await store.checkout(
           account,
           data.offer,
           typeof data.season === 'string' ? data.season : null,
           typeof data.requestId === 'string' ? data.requestId : null,
         )
-        this.log('checkout_opened', { offer: data.offer, mode: this.store.mode })
+        this.log('checkout_opened', { offer: data.offer, mode: store.mode })
         res.end(JSON.stringify(checkout))
         return
       }
@@ -120,14 +190,18 @@ export class PaymentsHttp {
   }
 
   private async catalog(req: IncomingMessage) {
-    if (this.store) {
-      const offers = await this.store.catalog()
-      // A signed-in purchaser also learns which limited offers they already hold.
-      const account = await this.purchaser(req).catch(() => null)
-      const owned = account ? await this.store.ownedOffers(account) : new Set<string>()
+    const store = await this.storeFor(req)
+    // A signed-in purchaser also learns which limited offers they already hold.
+    const account = await this.purchaser(req).catch(() => null)
+    const supportEmail = this.access.supportEmail
+    if (store) {
+      const offers = await store.catalog()
+      const owned = account ? await store.ownedOffers(account) : new Set<string>()
       return {
         enabled: true,
-        mode: this.store.mode,
+        mode: store.mode,
+        signedIn: !!account,
+        supportEmail,
         offers: offers.map((o) => ({ ...o, owned: owned.has(o.id) })),
       }
     }
@@ -135,6 +209,8 @@ export class PaymentsHttp {
     return {
       enabled: false,
       mode: null,
+      signedIn: !!account,
+      supportEmail,
       offers: rows.map((r) => ({
         id: String(r.id),
         name: String(r.name),

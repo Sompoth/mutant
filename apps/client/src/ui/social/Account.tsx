@@ -10,7 +10,9 @@ export function Account({
   consumed,
   initialMode,
   signedOut,
+  purchaseHistory,
 }: {
+  purchaseHistory?: (() => void) | undefined
   signedOut: () => void
   initialMode: 'login' | 'register'
   me: SocialMe
@@ -135,6 +137,9 @@ export function Account({
             </p>
           )}
         </>
+      )}
+      {me.registered && purchaseHistory && (
+        <button onClick={purchaseHistory}>Purchase history</button>
       )}
       {me.registered && (
         <button

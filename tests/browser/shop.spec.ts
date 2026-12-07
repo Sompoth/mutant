@@ -73,7 +73,7 @@ test('browses, previews, buys with confirmation, refuses short balances and equi
     ).toHaveCount(0)
     const offers = dialog.getByRole('region', { name: 'Premium offers' })
     await expect(offers.getByText('Not yet available').first()).toBeVisible()
-    await expect(offers.getByRole('button')).toHaveCount(0)
+    await expect(offers.getByRole('button', { name: /^Buy / })).toHaveCount(0)
 
     // Filters by category and rarity.
     await dialog.getByLabel('Rarity').selectOption('Mythic')

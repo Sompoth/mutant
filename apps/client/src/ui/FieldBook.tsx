@@ -25,7 +25,10 @@ export default function FieldBook({
   accountLink,
   initialSection,
   rankedHistory,
+  purchaseHistory,
 }: {
+  /** Opens the account's purchase history in the lobby. Absent in an arena. */
+  purchaseHistory?: (() => void) | undefined
   close: () => void
   join: (e: FieldEntry) => void
   initialSection: FieldSection | 'Register'
@@ -224,6 +227,7 @@ export default function FieldBook({
                 initialMode={initialSection === 'Register' ? 'register' : 'login'}
                 consumed={() => setLink(null)}
                 signedOut={resetSession}
+                purchaseHistory={purchaseHistory}
               />
             ) : tab === 'Inbox' ? (
               <Inbox state={state} perform={perform} join={join} />

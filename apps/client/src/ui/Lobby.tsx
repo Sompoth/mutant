@@ -41,6 +41,9 @@ const Shop = lazy(() => import('./Shop').then((m) => ({ default: m.Shop })))
 const PurchaseStatus = lazy(() =>
   import('./PurchaseStatus').then((m) => ({ default: m.PurchaseStatus })),
 )
+const PurchaseHistory = lazy(() =>
+  import('./PurchaseHistory').then((m) => ({ default: m.PurchaseHistory })),
+)
 const SeasonalEvents = lazy(() =>
   import('./SeasonalEvents').then((m) => ({ default: m.SeasonalEvents })),
 )
@@ -51,6 +54,7 @@ type Panel =
   | 'Join room'
   | 'How to play'
   | 'Purchase status'
+  | 'Purchase history'
   | 'Leaderboard'
   | 'Roadmap'
   | ProgressPanel
@@ -67,7 +71,10 @@ export function Lobby({
   modalOpen,
   onOverlay,
   refreshAccount,
+  request,
 }: {
+  /** A panel another part of the app asks the lobby to open. `n` changes with each request. */
+  request?: { panel: 'Purchase history'; n: number } | null
   account: LobbyOverview | null
   showGuestName: boolean
   fieldSection: (section: FieldSection) => void
@@ -128,6 +135,9 @@ export function Lobby({
   }, [])
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
+    if (request) setPanel(request.panel)
+  }, [request])
+  useEffect(() => {
     onOverlay(!!panel)
   }, [panel, onOverlay])
   function openPanel(next: Panel) {
@@ -150,9 +160,15 @@ export function Lobby({
         'Achievements',
         'Login rewards',
         'Purchase status',
+        'Purchase history',
       ].includes(panel)
     )
       refreshAccount()
+  }
+  /** Purchases need a verified account: leave the shop for the account page. */
+  function signIn() {
+    close()
+    fieldSection('Account')
   }
   async function enter(launch: Launch) {
     if (pending.current) return
@@ -600,6 +616,11 @@ export function Lobby({
                 order={purchase.order}
                 result={purchase.result}
                 close={close}
+                onFulfilled={refreshAccount}
+                history={() => {
+                  clearPurchaseReturn()
+                  openPanel('Purchase history')
+                }}
                 shop={() => {
                   clearPurchaseReturn()
                   refreshAccount()
@@ -610,7 +631,16 @@ export function Lobby({
           )}
           {panel === 'Shop' && (
             <Suspense fallback={<p role="status">Loading shop…</p>}>
-              <Shop refresh={refreshAccount} />
+              <Shop
+                refresh={refreshAccount}
+                signIn={signIn}
+                openHistory={() => openPanel('Purchase history')}
+              />
+            </Suspense>
+          )}
+          {panel === 'Purchase history' && (
+            <Suspense fallback={<p role="status">Loading purchases…</p>}>
+              <PurchaseHistory signIn={signIn} shop={() => openPanel('Shop')} />
             </Suspense>
           )}
           {panel === 'Collection' && (

@@ -45,6 +45,9 @@ class TestProvider implements PaymentProvider {
     webhookSecret,
   })
   readonly apiVersion = Stripe.API_VERSION
+  async receiptUrl() {
+    return null
+  }
   async createCheckout(r: CheckoutRequest) {
     if (this.failCheckout) throw Error('network down')
     this.checkouts.push(r)

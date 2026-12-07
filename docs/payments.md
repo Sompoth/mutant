@@ -9,3 +9,4 @@ In short:
 - Paid access is granted through `fulfillProductIn`, the same path as every other grant, inside the transaction that records the provider event.
 - Payments are disabled unless `PAYMENTS_ENABLED=true`. Sandbox and live settings are separate variables.
 - Development purchase simulation (`BATTLE_PASS_DEV_GRANTS=true`) still works outside production only.
+- Stage 11.4 adds the premium storefront, purchase history and receipts. Players read only their own orders, in this deployment's payment mode: `GET /payments/orders` (history, newest first) and `GET /payments/orders/<id>/receipt` (Stripe's own receipt or invoice page). A sandbox is shown only to admins in production unless `PAYMENT_SANDBOX_AUDIENCE=everyone`. [Premium shop UI](../PREMIUM_SHOP_UI_REPORT.md)

@@ -31,7 +31,7 @@ import { arenaRoom, type ArenaRoomOptions } from './arena-room.js'
 import { AnalyticsHttp, readAnalyticsOwners } from './analytics/http.js'
 import { AdminHttp } from './admin/http.js'
 import { readAdminEmails } from './admin/schema.js'
-import { PaymentsHttp } from './payments/http.js'
+import { PaymentsHttp, readPaymentAudience, readSupportEmail } from './payments/http.js'
 import type { PaymentStore } from './payments/orders.js'
 
 /** How often server performance is persisted for the analytics dashboard. */
@@ -49,6 +49,13 @@ export function createGameServer(options: {
   payments?: PaymentStore | null
   /** Admin portal emails that cannot be removed in the portal. Defaults to ADMIN_EMAILS. */
   adminEmails?: ReadonlySet<string>
+  /**
+   * Who sees sandbox payments. Defaults to PAYMENT_SANDBOX_AUDIENCE, then to `testers` (admins only)
+   * when NODE_ENV is production. Live payments are always for everyone.
+   */
+  paymentAudience?: 'everyone' | 'testers'
+  /** Purchase support address shown to players. Defaults to SUPPORT_EMAIL. */
+  supportEmail?: string | null
 }) {
   const publicOrigin = configuredOrigin(process.env.PUBLIC_ORIGIN)
   const ops = options.operations
@@ -156,6 +163,17 @@ export function createGameServer(options: {
           options.progression.repo.sql,
           options.payments ?? null,
           ops ? (event, fields) => ops.log(event, fields) : undefined,
+          {
+            audience:
+              options.payments?.mode === 'sandbox'
+                ? (options.paymentAudience ?? readPaymentAudience(process.env))
+                : 'everyone',
+            tester: async (req) => !!admin && (await admin.isAdmin(req)),
+            supportEmail:
+              options.supportEmail === undefined
+                ? readSupportEmail(process.env)
+                : options.supportEmail,
+          },
         )
       : undefined
   const rules = { ...options.arena, ...(ops ? { operations: ops } : {}) }

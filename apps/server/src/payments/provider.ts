@@ -20,6 +20,11 @@ export interface PaymentProvider {
   retrievePrice(id: string): Promise<ProviderPrice>
   /** Configured webhook endpoints, to confirm that payment results can reach this deployment. */
   webhookEndpoints(): Promise<WebhookEndpointView[]>
+  /**
+   * The provider's own receipt page for a paid order: the charge receipt for a one-time payment,
+   * the hosted invoice for a subscription period. Null when the provider has none yet.
+   */
+  receiptUrl(ref: ReceiptReference): Promise<string | null>
   /** Verifies the signature over the exact raw body, then normalizes. Throws on a bad signature. */
   parseWebhook(rawBody: Buffer, signature: string | undefined): Promise<PaymentEvent>
 }
@@ -34,6 +39,23 @@ export const checkoutOrigin = 'https://checkout.stripe.com'
  * lifecycle is supported.
  */
 export const allowedPaymentMethods = ['card', 'link'] as const
+
+/** Receipts and invoices are served from these origins only. Any other address is discarded. */
+export const receiptOrigins = ['https://pay.stripe.com', 'https://invoice.stripe.com'] as const
+export function isReceiptUrl(url: string) {
+  try {
+    const parsed = new URL(url)
+    return (
+      (receiptOrigins as readonly string[]).includes(parsed.origin) && parsed.pathname.length > 1
+    )
+  } catch {
+    return false
+  }
+}
+export interface ReceiptReference {
+  paymentIntent: string | null
+  invoice: string | null
+}
 
 export interface CheckoutRequest {
   order: string

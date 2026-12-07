@@ -10,6 +10,7 @@ import {
   type PaymentEvent,
   type PaymentProvider,
   type ProviderPrice,
+  type ReceiptReference,
   type WebhookEndpointView,
 } from './provider.js'
 
@@ -114,6 +115,19 @@ export class StripeProvider implements PaymentProvider {
       unitAmount: price.unit_amount,
       interval: price.recurring?.interval ?? null,
     }
+  }
+
+  async receiptUrl(ref: ReceiptReference) {
+    if (ref.invoice) {
+      const invoice = await this.stripe.invoices.retrieve(ref.invoice)
+      return invoice.hosted_invoice_url ?? null
+    }
+    if (!ref.paymentIntent) return null
+    const intent = await this.stripe.paymentIntents.retrieve(ref.paymentIntent, {
+      expand: ['latest_charge'],
+    })
+    const charge = intent.latest_charge
+    return charge && typeof charge === 'object' ? (charge.receipt_url ?? null) : null
   }
 
   async parseWebhook(rawBody: Buffer, signature: string | undefined): Promise<PaymentEvent> {

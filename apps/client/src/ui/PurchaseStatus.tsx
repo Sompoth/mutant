@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { GuestError } from '../network/account'
-import { cancelOrder, formatMoney, readOrder, type OrderStatus } from '../network/payments'
+import {
+  cancelOrder,
+  formatMoney,
+  orderReference,
+  readOrder,
+  readPaymentCatalog,
+  type OrderStatus,
+} from '../network/payments'
+import { offerContents } from '../game/premium-catalog'
+import { CosmeticPreview } from './CosmeticPreview'
+import { Icon } from './Icons'
+import { supportLink } from './PurchaseHistory'
 import './shop.css'
 
 /** Polling stops after this long. The purchase still completes when the server confirms it. */
@@ -75,18 +86,69 @@ function describe(order: OrderStatus, returnedFromCancel: boolean, gaveUp: boole
  * Shown after Stripe returns the player to the game. The return address proves nothing; the status
  * comes from the server, which confirms the payment with Stripe before delivering anything.
  */
+/** What a delivered order added, shown once the server confirms it. */
+function Delivered({ order }: { order: OrderStatus }) {
+  const contents = offerContents(order.offer)
+  return (
+    <div className="purchase-celebration" aria-label="Added to your account">
+      <span className="purchase-burst" aria-hidden>
+        {Array.from({ length: 10 }, (_, i) => (
+          <i key={i} style={{ '--i': i } as CSSProperties} />
+        ))}
+      </span>
+      {contents.crystals > 0 && (
+        <strong className="currency-crystals purchase-gain">
+          <Icon name="crystal" size={22} />+{contents.crystals.toLocaleString('en-US')} crystals
+        </strong>
+      )}
+      {contents.items.length > 0 && (
+        <span className="purchase-items">
+          {contents.items.map((item) => (
+            <span key={item.id} className={'rarity-' + item.rarity.toLowerCase()}>
+              <CosmeticPreview item={item} animated />
+              {item.name}
+            </span>
+          ))}
+        </span>
+      )}
+      {contents.lines.map((line) => (
+        <span key={line}>{line}</span>
+      ))}
+    </div>
+  )
+}
+
 export function PurchaseStatus({
   order: id,
   result,
   shop,
   close,
+  history,
+  onFulfilled,
 }: {
   order: string
   result: 'success' | 'cancel'
   shop: () => void
   close: () => void
+  /** Opens the account's purchase history. */
+  history?: () => void
+  /** Called once when the server reports the order delivered, to refresh balances. */
+  onFulfilled?: () => void
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' })
+  const [supportEmail, setSupportEmail] = useState<string | null>(null)
+  const announced = useRef(false)
+  const fulfilled = useRef(onFulfilled)
+  fulfilled.current = onFulfilled
+  useEffect(() => {
+    let alive = true
+    readPaymentCatalog()
+      .then((c) => alive && setSupportEmail(c.supportEmail))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
   const [attempt, retry] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -100,6 +162,11 @@ export function PurchaseStatus({
         const waiting = order.status === 'open' || order.status === 'paid'
         const gaveUp = waiting && Date.now() - started > patienceMs
         setPhase({ kind: 'order', order, gaveUp })
+        // Balances refresh only after the server has delivered the purchase.
+        if (order.status === 'fulfilled' && !announced.current) {
+          announced.current = true
+          fulfilled.current?.()
+        }
         if (waiting && !gaveUp) {
           const elapsed = Date.now() - started
           timer = setTimeout(() => void poll(false), elapsed < 20_000 ? 2000 : 5000)
@@ -143,6 +210,7 @@ export function PurchaseStatus({
             {shown.title}
           </h3>
           <p role="status">{shown.text}</p>
+          {phase.order.status === 'fulfilled' && <Delivered order={phase.order} />}
           <dl>
             <dt>Item</dt>
             <dd>{phase.order.name}</dd>
@@ -150,15 +218,39 @@ export function PurchaseStatus({
             <dd>{formatMoney(phase.order.amountMinor, phase.order.currency)}</dd>
             <dt>Order</dt>
             <dd>
-              <code>{phase.order.id.slice(0, 8)}</code>
+              <code title={phase.order.id}>{orderReference(phase.order.id)}</code>
             </dd>
           </dl>
         </>
       )}
+      {(phase.kind === 'error' || (shown && shown.tone !== 'done')) && (
+        <p className="purchase-support">
+          {phase.kind === 'order' &&
+            ['failed', 'expired'].includes(phase.order.status) &&
+            'You can try again from the shop. '}
+          {supportEmail ? (
+            <>
+              Need help? <a href={supportLink(supportEmail, id)}>Contact support</a> with order
+              reference <code>{orderReference(id)}</code>.
+            </>
+          ) : (
+            <>
+              Need help? Contact support with order reference <code>{orderReference(id)}</code>.
+            </>
+          )}
+        </p>
+      )}
       <div className="purchase-actions">
         <button className="lobby-primary" onClick={shop}>
-          Return to shop
+          {phase.kind === 'order' && ['failed', 'expired'].includes(phase.order.status)
+            ? 'Try again in the shop'
+            : 'Return to shop'}
         </button>
+        {history && (
+          <button className="shop-action" onClick={history}>
+            Purchase history
+          </button>
+        )}
         {(phase.kind === 'error' || (phase.kind === 'order' && phase.gaveUp)) && (
           <button className="shop-action" onClick={() => retry((n) => n + 1)}>
             Check again

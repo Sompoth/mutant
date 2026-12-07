@@ -34,7 +34,24 @@ export function App() {
   )
   const [account, setAccount] = useState<LobbyOverview | null>()
   const [accountRevision, reviseAccount] = useState(0)
+  // A lobby panel requested from outside the lobby, such as purchase history from the account page.
+  const [lobbyRequest, requestLobby] = useState<{ panel: 'Purchase history'; n: number } | null>(
+    null,
+  )
   const [rankedTab, setRankedTab] = useState<'record' | 'ladder' | 'queue'>('record')
+  // The wallet celebrates a confirmed increase. Balances come from the server, so nothing here is
+  // optimistic: the animation follows the refreshed account after fulfillment or a reward claim.
+  const crystals = account?.progress?.crystals
+  const lastCrystals = useRef<number | undefined>(undefined)
+  const [crystalGain, setCrystalGain] = useState(0)
+  useEffect(() => {
+    const before = lastCrystals.current
+    lastCrystals.current = crystals
+    if (crystals === undefined || before === undefined || crystals <= before) return
+    setCrystalGain(crystals - before)
+    const timer = setTimeout(() => setCrystalGain(0), 2600)
+    return () => clearTimeout(timer)
+  }, [crystals])
   function visitField(section: FieldSection | 'Register') {
     sessionStorage.setItem('mutant-field-active', '1')
     openNetwork(section)
@@ -152,10 +169,16 @@ export function App() {
                 </span>
                 <span
                   title="Premium crystals"
+                  className={crystalGain ? 'wallet-gain' : undefined}
                   aria-label={'Premium crystals: ' + (account?.progress?.crystals ?? 'unavailable')}
                 >
                   <Icon name="crystal" />
                   {account?.progress?.crystals.toLocaleString() ?? '—'}
+                  {crystalGain > 0 && (
+                    <b className="wallet-delta" aria-hidden="true">
+                      +{crystalGain.toLocaleString()}
+                    </b>
+                  )}
                 </span>
               </div>
               <div className="lobby-auth">
@@ -284,6 +307,7 @@ export function App() {
           account={account}
           fieldSection={visitField}
           ranked={visitRanked}
+          request={lobbyRequest}
           onStart={(entry) => {
             audio.unlock()
             setPlaying(entry)
@@ -331,6 +355,15 @@ export function App() {
               visitRanked('ranked-duel')
             }}
             inArena={!!playing}
+            purchaseHistory={
+              playing
+                ? undefined
+                : () => {
+                    openNetwork(null)
+                    setAccountLink(null)
+                    requestLobby((r) => ({ panel: 'Purchase history', n: (r?.n ?? 0) + 1 }))
+                  }
+            }
             close={() => {
               openNetwork(null)
               setAccountLink(null)
@@ -374,7 +407,9 @@ function Observation({
   account,
   fieldSection,
   refreshAccount,
+  request,
 }: {
+  request: { panel: 'Purchase history'; n: number } | null
   modalOpen: boolean
   health: ServerHealth
   account: LobbyOverview | null | undefined
@@ -416,6 +451,7 @@ function Observation({
         modalOpen={modalOpen}
         onOverlay={setOverlay}
         refreshAccount={refreshAccount}
+        request={request}
         practice={() => onStart('local')}
         tutorial={() => onStart('tutorial')}
         preview={(customize, play) => (

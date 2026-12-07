@@ -9,7 +9,21 @@ import {
 } from '@mutant-io/game-config'
 import type { ShopItemView, ShopView, StoreCollectionView } from '@mutant-io/shared'
 import { buyCosmetic, equipCosmetic, readShop } from '../network/account'
-import { PremiumOffers } from './PremiumOffers'
+import {
+  MoneyPrice,
+  OfferAction,
+  OfferArt,
+  OfferContentsList,
+  PremiumStore,
+  useCheckout,
+  usePaymentCatalog,
+} from './PremiumStore'
+import {
+  featuredOffers,
+  offerContents,
+  sectionOf,
+  type PremiumSection,
+} from '../game/premium-catalog'
 import { CosmeticPreview } from './CosmeticPreview'
 import { OrganismPreview, type PreviewSpecies } from './OrganismPreview'
 import { Icon } from './Icons'
@@ -117,7 +131,52 @@ function ProductCard({
   )
 }
 
-export function Shop({ refresh }: { refresh?: () => void }) {
+/** In-page jump targets, in page order. */
+const jumps: { id: 'featured' | 'designs' | PremiumSection; label: string }[] = [
+  { id: 'featured', label: 'Featured' },
+  { id: 'designs', label: 'Designs' },
+  { id: 'crystals', label: 'Crystals' },
+  { id: 'starter', label: 'Starter' },
+  { id: 'bundles', label: 'Bundles' },
+  { id: 'pass', label: 'Battle Pass' },
+  { id: 'rooms', label: 'Rooms' },
+  { id: 'vip', label: 'VIP' },
+]
+
+export function Shop({
+  refresh,
+  signIn = () => {},
+  openHistory,
+}: {
+  refresh?: () => void
+  /** Leaves the shop for sign-in. Purchases need a verified account. */
+  signIn?: () => void
+  /** Opens the account's purchase history. */
+  openHistory?: () => void
+}) {
+  const { catalog, unreachable } = usePaymentCatalog()
+  const checkout = useCheckout()
+  const [previewOffer, setPreviewOffer] = useState<string | null>(null)
+  const targets = useRef(new Map<string, HTMLElement>())
+  const anchor = useCallback(
+    (id: string) => (node: HTMLElement | null) => {
+      if (node) targets.current.set(id, node)
+      else targets.current.delete(id)
+    },
+    [],
+  )
+  const heroRef = useRef<HTMLDivElement>(null)
+  const jump = (id: string) => {
+    const node = targets.current.get(id)
+    if (!node) return
+    node.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    // Keyboard users land where they jumped.
+    const focusable = node.querySelector<HTMLElement>('h3, h4')
+    if (focusable) {
+      focusable.tabIndex = -1
+      focusable.focus({ preventScroll: true })
+    }
+  }
   const [view, setView] = useState<ShopView | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [slot, setSlot] = useState<CosmeticSlot | 'all'>('all')
@@ -176,15 +235,33 @@ export function Shop({ refresh }: { refresh?: () => void }) {
     view?.items.find((i) => i.id === featured[0]) ??
     view?.items[0]
   const design = selected ? cosmeticsById.get(selected.id) : undefined
-  // Try-on: equipped designs, with the selected design replacing its slot.
+  const previewed = previewOffer
+    ? (catalog?.offers.find((o) => o.id === previewOffer) ?? null)
+    : null
+  // Try-on: equipped designs, with the selected design (or a bundle's designs) replacing their slots.
   const wearing = useMemo(() => {
     if (!view) return []
+    const trying = previewOffer ? offerContents(previewOffer).items : design ? [design] : []
+    const slots = new Set(trying.map((d) => d.slot))
     const worn = view.items
       .filter((i) => i.equipped)
       .map((i) => cosmeticsById.get(i.id)!)
-      .filter((d) => !design || d.slot !== design.slot)
-    return design ? [...worn, design] : worn
-  }, [view, design])
+      .filter((d) => !slots.has(d.slot))
+    return [...worn, ...trying]
+  }, [view, design, previewOffer])
+  const showBundle = (offer: { id: string }) => {
+    setPreviewOffer(offer.id)
+    setConfirming(false)
+    trackView('cosmetic_previewed', offer.id)
+    heroRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+  const pick = (id: string) => {
+    setSelectedId(id)
+    setPreviewOffer(null)
+    trackView('cosmetic_previewed', id)
+    setConfirming(false)
+  }
+  const featuredPremium = catalog?.enabled ? featuredOffers(catalog.offers) : []
   const shown =
     view?.items.filter((i) => {
       const d = cosmeticsById.get(i.id)
@@ -205,16 +282,45 @@ export function Shop({ refresh }: { refresh?: () => void }) {
         <span className="currency-coins">
           <Icon name="coin" size={18} />
           <b>{view ? view.coins.toLocaleString('en-US') : '—'}</b> coins
+          <em className="wallet-kind">Earned</em>
         </span>
         <span className="currency-crystals">
           <Icon name="crystal" size={18} />
           <b>{view ? view.crystals.toLocaleString('en-US') : '—'}</b> crystals
+          <em className="wallet-kind">Premium</em>
         </span>
+        {openHistory && (
+          <button className="shop-action shop-history-link" onClick={openHistory}>
+            <Icon name="history" size={15} /> Purchase history
+          </button>
+        )}
         <small>
-          Coins come from public arenas, missions and login rewards. Crystals come from premium
-          Battle Pass rewards. Every design is cosmetic only.
+          Coins are earned in public arenas, missions and login rewards; they cannot be bought.
+          Crystals come from crystal packs, bundles and premium Battle Pass rewards. Real-money
+          prices are shown in US dollars.
         </small>
+        <p className="shop-fairness">
+          <Icon name="scope" size={15} /> Cosmetic only: no design or purchase changes size, speed,
+          mass, collisions, abilities or matchmaking.
+        </p>
       </div>
+      {view && (
+        <nav className="shop-jumps" aria-label="Shop sections">
+          {jumps
+            .filter(
+              (j) =>
+                j.id === 'designs' ||
+                (j.id === 'featured'
+                  ? featured.length > 0 || featuredPremium.length > 0
+                  : !!catalog?.offers.some((o) => sectionOf(o.id) === j.id)),
+            )
+            .map((j) => (
+              <button key={j.id} onClick={() => jump(j.id)}>
+                {j.label}
+              </button>
+            ))}
+        </nav>
+      )}
       {status && (
         <p role="status" className="shop-status">
           {status}
@@ -227,8 +333,37 @@ export function Shop({ refresh }: { refresh?: () => void }) {
           Retry shop
         </button>
       )}
-      {view && selected && design && (
-        <div className="shop-hero">
+      {view && previewed && catalog && (
+        <div className="shop-hero" ref={heroRef}>
+          <OrganismPreview items={wearing} species={species} onSpecies={setSpecies} />
+          <section className="shop-detail" aria-label="Bundle preview">
+            <span className="shop-rarity premium-kind">Bundle preview</span>
+            <h3>{previewed.name}</h3>
+            <OfferArt offer={previewed.id} large />
+            <OfferContentsList offer={previewed.id} />
+            <p>
+              The organism wears every design in this bundle over your equipped look. Drag it or use
+              the arrow keys to steer the trail; spawn and elimination effects replay on their own.
+            </p>
+            <div className="shop-buy">
+              <MoneyPrice offer={previewed} />
+              <OfferAction
+                offer={previewed}
+                catalog={catalog}
+                checkout={checkout}
+                place="hero"
+                signIn={signIn}
+              />
+              {checkout.error && <p role="alert">{checkout.error}</p>}
+              <button className="shop-action" onClick={() => setPreviewOffer(null)}>
+                End preview
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {view && !previewed && selected && design && (
+        <div className="shop-hero" ref={heroRef}>
           <OrganismPreview items={wearing} species={species} onSpecies={setSpecies} />
           <section className="shop-detail" aria-label="Product details">
             <span className={'shop-rarity rarity-' + design.rarity.toLowerCase()}>
@@ -304,7 +439,9 @@ export function Shop({ refresh }: { refresh?: () => void }) {
                       You need {priceLabel(short, selected.currency)} more.{' '}
                       {selected.currency === 'coins'
                         ? 'Play public arenas, complete missions or collect login rewards to earn them.'
-                        : 'Crystals come from premium Battle Pass rewards. Crystal purchases open in a later update.'}
+                        : catalog?.enabled
+                          ? 'Crystal packs are in the premium offers below.'
+                          : 'Crystals come from premium Battle Pass rewards. Crystal purchases open in a later update.'}
                     </p>
                   )}
                 </>
@@ -313,8 +450,43 @@ export function Shop({ refresh }: { refresh?: () => void }) {
           </section>
         </div>
       )}
+      {view && featuredPremium.length > 0 && catalog && (
+        <section
+          className="shop-featured-offers"
+          aria-label="Featured offers"
+          ref={featured.length ? undefined : anchor('featured')}
+        >
+          <h3>Featured offers</h3>
+          <ul>
+            {featuredPremium.map((offer) => (
+              <li key={offer.id} className="premium-feature">
+                <OfferArt offer={offer.id} large />
+                <div>
+                  <strong>{offer.name}</strong>
+                  <OfferContentsList offer={offer.id} />
+                  <MoneyPrice offer={offer} />
+                  <div className="premium-actions">
+                    <OfferAction
+                      offer={offer}
+                      catalog={catalog}
+                      checkout={checkout}
+                      place="featured"
+                      signIn={signIn}
+                    />
+                    {offerContents(offer.id).items.length > 0 && (
+                      <button className="shop-action" onClick={() => showBundle(offer)}>
+                        Preview on organism
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {view && featured.length > 0 && (
-        <section className="shop-featured" aria-label="Featured">
+        <section className="shop-featured" aria-label="Featured" ref={anchor('featured')}>
           <h3>Featured</h3>
           <ul className="shop-grid">
             {featured.map((id) => (
@@ -323,18 +495,15 @@ export function Shop({ refresh }: { refresh?: () => void }) {
                 design={cosmeticsById.get(id)!}
                 item={view.items.find((i) => i.id === id)!}
                 selected={selected?.id === id}
-                onSelect={() => {
-                  setSelectedId(id)
-                  trackView('cosmetic_previewed', id)
-                  setConfirming(false)
-                }}
+                onSelect={() => pick(id)}
               />
             ))}
           </ul>
         </section>
       )}
       {view && (
-        <section className="shop-catalog" aria-label="Catalog">
+        <section className="shop-catalog" aria-label="Catalog" ref={anchor('designs')}>
+          <h3>Designs</h3>
           <div className="shop-collections" role="group" aria-label="Collections">
             {[
               { id: 'all', label: 'All designs' },
@@ -385,11 +554,7 @@ export function Shop({ refresh }: { refresh?: () => void }) {
                   design={cosmeticsById.get(i.id)!}
                   item={i}
                   selected={selected?.id === i.id}
-                  onSelect={() => {
-                    setSelectedId(i.id)
-                    trackView('cosmetic_previewed', i.id)
-                    setConfirming(false)
-                  }}
+                  onSelect={() => pick(i.id)}
                 />
               ))}
             </ul>
@@ -399,8 +564,15 @@ export function Shop({ refresh }: { refresh?: () => void }) {
         </section>
       )}
       {view && (
-        <PremiumOffers
+        <PremiumStore
           view={view}
+          catalog={catalog}
+          unreachable={unreachable}
+          checkout={checkout}
+          signIn={signIn}
+          preview={showBundle}
+          previewing={previewOffer}
+          anchors={anchor}
           onSimulated={(operation, name) =>
             void run(async () => {
               await operation()

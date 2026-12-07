@@ -109,6 +109,51 @@
 .lobby-wallet span + span {
   color: #c0a4f1;
 }
+.lobby-wallet span {
+  position: relative;
+}
+/* A confirmed crystal increase: the balance glows and the amount rises away. */
+.lobby-wallet .wallet-gain {
+  animation: wallet-glow 2.4s ease-out;
+}
+.wallet-delta {
+  position: absolute;
+  left: 100%;
+  top: -2px;
+  margin-left: 4px;
+  color: #d9cdff;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: wallet-rise 2.4s ease-out forwards;
+}
+@keyframes wallet-glow {
+  0%,
+  40% {
+    text-shadow: 0 0 10px #b8a6ff;
+    color: #efe9ff;
+  }
+}
+@keyframes wallet-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lobby-wallet .wallet-gain,
+  .wallet-delta {
+    animation: none;
+  }
+}
 .lobby-deck {
   position: absolute;
   inset: var(--header) 0 0;

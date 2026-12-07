@@ -85,6 +85,8 @@ The portal is at `/admin.html`. An admin signs in to the game with their admin e
 
 Payments are disabled in production. When they are enabled:
 
+- **Sandbox on the public host.** `PAYMENT_SANDBOX_AUDIENCE` defaults to `testers` in production: a sandbox catalog, checkout and purchase history are visible to admins only, and ordinary players see the shop with real-money offers unavailable. Never set it to `everyone` on the public host.
+- **Support.** `SUPPORT_EMAIL` is shown to players in the shop, on the purchase status screen and in purchase history, with the order reference. Leave it empty until a support mailbox exists.
 - **Pausing sales.** Set `PAYMENT_CHECKOUT_ENABLED=false` to stop new purchases. Keep `PAYMENTS_ENABLED=true` while any order can still be paid, refunded or disputed. With payments disabled the webhook answers 404 and Stripe gives up after three days.
 - **Recovery.** The server retries its payment inbox every 15 s, and compares open orders with Stripe every 10 minutes. To run a comparison by hand, after an outage for example:
 

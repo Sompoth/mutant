@@ -84,7 +84,7 @@ test('buys through hosted Checkout with confirmation, cancellation, pending and 
       await route.fulfill({ status: 303, headers: { location: back } })
     })
 
-    // A guest account cannot start a checkout.
+    // A guest account cannot start a checkout: it is asked to sign in instead.
     const guestKey = await db.repo.session()
     await db.repo.authenticate(guestKey)
     await page.context().addCookies([{ name: 'mutant_guest', value: guestKey, url: origin }])
@@ -100,8 +100,9 @@ test('buys through hosted Checkout with confirmation, cancellation, pending and 
     )
     const pack = offers.getByRole('listitem').filter({ hasText: '500 Crystals' }).first()
     await pack.getByRole('button', { name: 'Buy $4.99' }).click()
-    await pack.getByRole('button', { name: 'Continue to secure checkout' }).click()
-    await expect(offers.getByRole('alert')).toHaveText('Sign in to a verified account to purchase.')
+    await expect(pack.getByRole('group', { name: 'Sign in to purchase' })).toBeVisible()
+    await expect(pack.getByRole('button', { name: 'Continue to secure checkout' })).toHaveCount(0)
+    await pack.getByRole('button', { name: 'Cancel' }).click()
     expect(fake.creates).toHaveLength(0)
 
     // A verified, signed-in account.
@@ -152,7 +153,7 @@ test('buys through hosted Checkout with confirmation, cancellation, pending and 
     await capture(page, `checkout-cancelled-${isMobile ? 'mobile' : 'desktop'}.png`, info)
 
     // Back to the shop; the return parameters leave the address bar.
-    await status.getByRole('button', { name: 'Return to shop' }).click()
+    await status.getByRole('button', { name: 'Try again in the shop' }).click()
     dialog = page.getByRole('dialog', { name: 'Shop' })
     await expect(dialog).toBeVisible()
     expect(new URL(page.url()).searchParams.has('purchase')).toBe(false)
@@ -199,7 +200,7 @@ test('buys through hosted Checkout with confirmation, cancellation, pending and 
     offers = dialog.getByRole('region', { name: 'Premium offers' })
     const owned = offers.getByRole('listitem').filter({ hasText: 'Starter Bundle' })
     await expect(owned.getByText('Owned', { exact: true })).toBeVisible()
-    await expect(owned.getByRole('button')).toHaveCount(0)
+    await expect(owned.getByRole('button', { name: /^Buy / })).toHaveCount(0)
 
     // Stripe is unreachable: the player is told nothing was charged and stays in the shop.
     fake.failCreates = true

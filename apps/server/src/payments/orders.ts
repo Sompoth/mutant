@@ -10,6 +10,7 @@ import type { PaymentMode } from './config.js'
 import { checkProviderSetup, describeSetup } from './setup.js'
 import {
   checkoutOrigin,
+  isReceiptUrl,
   type CheckoutOutcome,
   type CheckoutSession,
   type CheckoutSnapshot,
@@ -59,6 +60,19 @@ export interface OrderView {
   cancelled: boolean
   amountMinor: number
   currency: string
+}
+/** One row of the account's purchase history. */
+export interface OrderHistoryEntry extends OrderView {
+  createdAt: string
+  paidAt: string | null
+  /** `delivered`: granted. `pending`: paid, not granted yet. `revoked`: taken back after a refund or chargeback. */
+  fulfillment: 'delivered' | 'pending' | 'revoked' | 'none'
+  fulfilledAt: string | null
+  /** `pending` while a refund is in progress; `partial` or `full` once it succeeds. */
+  refund: 'none' | 'pending' | 'partial' | 'full'
+  refundedMinor: number
+  /** The provider has a receipt page for this order. */
+  receipt: boolean
 }
 export interface CheckoutLink {
   order: string
@@ -221,6 +235,66 @@ export class PaymentStore {
         .sql`update payment_orders set status_reason='cancelled' where id=${id} and status='expired' and status_reason is null`
     }
     return this.view(await this.owned(account, id))
+  }
+
+  /**
+   * The account's own orders in this deployment's mode, newest first. Orders that never reached
+   * Checkout are left out; abandoned and cancelled checkouts stay listed, since the player saw them.
+   */
+  async history(account: string, before: Date | null, limit = 25): Promise<OrderHistoryEntry[]> {
+    const rows = await this.sql`select o.*,
+        (select coalesce(sum(r.amount_minor),0)::int from payment_refunds r where r.order_id=o.id and r.status='succeeded') refunded,
+        exists(select 1 from payment_refunds r where r.order_id=o.id and r.status in ('pending','requires_action')) refunding,
+        exists(select 1 from purchase_fulfillments f join entitlement_revocations v on v.source=f.entitlement where f.order_id=o.id) revoked
+      from payment_orders o
+      where o.account=${account} and o.mode=${this.mode}
+        and coalesce(o.status_reason,'') not in ('checkout unavailable','checkout never opened','superseded')
+        and o.created_at<${before ?? new Date('9999-01-01')}
+      order by o.created_at desc,o.id desc limit ${Math.max(1, Math.min(50, limit))}`
+    return rows.map((r) => {
+      const o = r as unknown as Order & Record<string, unknown>
+      const refunded = Number(r.refunded)
+      const delivered = r.fulfilled_at != null
+      return {
+        ...this.view(o),
+        createdAt: (r.created_at as Date).toISOString(),
+        paidAt: r.paid_at ? (r.paid_at as Date).toISOString() : null,
+        fulfillment: r.revoked
+          ? 'revoked'
+          : delivered
+            ? 'delivered'
+            : ['paid', 'review'].includes(String(r.status))
+              ? 'pending'
+              : 'none',
+        fulfilledAt: delivered ? (r.fulfilled_at as Date).toISOString() : null,
+        refund: r.refunding
+          ? 'pending'
+          : refunded <= 0
+            ? 'none'
+            : refunded >= Number(r.amount_minor)
+              ? 'full'
+              : 'partial',
+        refundedMinor: refunded,
+        receipt: receiptable(String(r.status), r.payment_intent != null || r.subscription != null),
+      }
+    })
+  }
+
+  /** The provider's receipt page for one of the account's paid orders, or null if it has none yet. */
+  async receipt(account: string, id: string): Promise<string | null> {
+    const order = await this.owned(account, id)
+    const [row] = await this
+      .sql`select payment_intent,(select f.invoice from purchase_fulfillments f where f.order_id=${id} and f.invoice is not null
+        order by f.fulfilled_at desc limit 1) invoice from payment_orders where id=${id}`
+    const paymentIntent = row?.payment_intent ? String(row.payment_intent) : null
+    const invoice = row?.invoice ? String(row.invoice) : null
+    if (!receiptable(order.status, !!(paymentIntent || invoice))) return null
+    try {
+      const url = await this.provider.receiptUrl({ paymentIntent, invoice })
+      return url && isReceiptUrl(url) ? url : null
+    } catch {
+      throw new AccountError(503, 'The receipt is unavailable right now. Try again shortly.')
+    }
   }
 
   /** Applies a server-side session read through the same transitions as a webhook. */
@@ -925,4 +999,9 @@ function reviveEvent(payload: SerializedEvent): PaymentEvent {
 function errorSummary(error: unknown) {
   if (!(error instanceof Error)) return 'unknown error'
   return (error.constructor.name + ': ' + error.message).slice(0, 200)
+}
+
+/** A payment was taken for these statuses, so the provider holds a receipt for it. */
+function receiptable(status: string, referenced: boolean) {
+  return referenced && !['open', 'failed', 'expired'].includes(status)
 }
