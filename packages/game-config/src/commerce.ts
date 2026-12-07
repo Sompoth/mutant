@@ -1,0 +1,83 @@
+import { battlePassDefaults } from './battle-pass.js'
+import { productsById } from './products.js'
+
+/**
+ * Real-money offers (Stage 11). These are proposed, configurable values: migration 18 seeds them
+ * into `commercial_products`, and later changes go through a versioned migration or the operator
+ * command, never through a client request. Amounts are integer minor units (cents for USD).
+ */
+export type Billing = 'one-time' | 'per-season' | 'monthly'
+/** `account`: once per account. `season`: once per account per season. `none`: unlimited. */
+export type PurchaseLimit = 'none' | 'account' | 'season'
+export interface CommercialOffer {
+  /** Stable offer ID. Orders, provider price mappings and analytics use it. */
+  id: string
+  name: string
+  /** Price in minor units of `currency`. */
+  amountMinor: number
+  /** ISO 4217, lowercase as payment providers report it. */
+  currency: 'usd'
+  billing: Billing
+  limit: PurchaseLimit
+  /** Offered when the catalog is first seeded. Operators can change it later. */
+  enabledByDefault: boolean
+}
+
+/** The offer that sells the premium Battle Pass. Its entitlement is `battle-pass.<season>`. */
+export const premiumPassOffer = 'battle-pass.premium'
+
+export const commercialOffers: readonly CommercialOffer[] = [
+  offer('bundle.starter', 'Starter Bundle', 199, 'one-time', 'account', true),
+  offer('crystals.pack-500', '500 Crystals', 499, 'one-time', 'none', true),
+  offer('crystals.pack-1200', '1,200 Crystals', 999, 'one-time', 'none', true),
+  offer('crystals.pack-2600', '2,600 Crystals', 1999, 'one-time', 'none', true),
+  offer('crystals.pack-7000', '7,000 Crystals', 4999, 'one-time', 'none', false),
+  offer(premiumPassOffer, 'Premium Battle Pass', 999, 'per-season', 'season', true),
+  offer('bundle.legendary', 'Legendary Cosmetic Bundle', 1499, 'one-time', 'account', true),
+  offer('room.customization', 'Private Room Customization', 299, 'one-time', 'account', true),
+  offer('membership.vip', 'VIP Membership', 499, 'monthly', 'account', false),
+]
+function offer(
+  id: string,
+  name: string,
+  amountMinor: number,
+  billing: Billing,
+  limit: PurchaseLimit,
+  enabledByDefault: boolean,
+): CommercialOffer {
+  return { id, name, amountMinor, currency: 'usd', billing, limit, enabledByDefault }
+}
+export const commercialOffersById = new Map(commercialOffers.map((o) => [o.id, o]))
+
+/** The product whose grant an order fulfils. Only the Battle Pass depends on the season. */
+export function entitlementProduct(offerId: string, season: string | null) {
+  if (offerId === premiumPassOffer) {
+    if (!season) throw Error('A premium Battle Pass order names its season.')
+    return battlePassDefaults.productPrefix + season
+  }
+  return offerId
+}
+
+/** Catalog integrity, checked by tests and before seeding. Returns problems, empty when valid. */
+export function commercialCatalogProblems(offers: readonly CommercialOffer[] = commercialOffers) {
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const o of offers) {
+    if (seen.has(o.id)) problems.push(o.id + ' is listed twice')
+    seen.add(o.id)
+    if (!/^[a-z0-9][a-z0-9.-]{1,59}$/.test(o.id)) problems.push(o.id + ' has an invalid ID')
+    if (!Number.isSafeInteger(o.amountMinor) || o.amountMinor < 50 || o.amountMinor > 100_000)
+      problems.push(o.id + ' needs a whole minor-unit amount between 50 and 100000')
+    if ((o.billing === 'per-season') !== (o.id === premiumPassOffer))
+      problems.push(o.id + ' billing does not match its entitlement')
+    if (o.billing === 'per-season' && o.limit !== 'season')
+      problems.push(o.id + ' must be limited to once per season')
+    if (o.id === premiumPassOffer) continue
+    const product = productsById.get(o.id)
+    if (!product) problems.push(o.id + ' has no product definition')
+    else if (product.retired) problems.push(o.id + ' is retired')
+    else if (product.oncePerAccount && o.limit !== 'account')
+      problems.push(o.id + ' is once per account in the product registry')
+  }
+  return problems
+}

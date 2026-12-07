@@ -6,6 +6,9 @@ import { ProgressionService } from './progression/service.js'
 import { Operations } from './operations.js'
 import { readServerConfig, readArenaOptions, readDevelopmentGrants } from './config.js'
 import { createGameServer } from './server.js'
+import { readPaymentConfig } from './payments/config.js'
+import { StripeProvider } from './payments/stripe-provider.js'
+import { PaymentStore } from './payments/orders.js'
 
 if (process.argv.includes('--load-env')) {
   try {
@@ -30,6 +33,27 @@ progression.outbox.onRetry = () => {
     operations.log('receipt_retry', { attempts: operations.counts.receiptRetries })
 }
 void repository.ready().catch(() => operations.log('storage_unavailable'))
+// Payments stay off unless PAYMENTS_ENABLED=true. A misconfigured key or mode stops start-up.
+const paymentConfig = readPaymentConfig(process.env)
+const payments = paymentConfig
+  ? new PaymentStore(
+      sql,
+      new StripeProvider(paymentConfig),
+      paymentConfig.priceIds,
+      paymentConfig.publicOrigin,
+    )
+  : null
+if (payments)
+  void repository
+    .ready()
+    .then(() => payments.syncPriceMappings())
+    .then(() =>
+      operations.log('payments_enabled', {
+        mode: payments.mode,
+        offers: paymentConfig!.priceIds.size,
+      }),
+    )
+    .catch(() => operations.log('payment_setup_failed'))
 // Ranked season rewards settle once ratings are final. Every process may run this: the database
 // lock and the settlement row make a second run pay nothing.
 const settleRanked = () =>
@@ -44,6 +68,7 @@ const { multiplayer, ranked } = createGameServer({
   handleSignals: true,
   operations,
   progression,
+  payments,
   arena: readArenaOptions(
     process.env,
     process.argv.includes('--load-env') || process.env.NODE_ENV === 'development',

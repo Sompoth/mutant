@@ -29,6 +29,8 @@ import {
 } from '@mutant-io/game-config'
 import { arenaRoom, type ArenaRoomOptions } from './arena-room.js'
 import { AnalyticsHttp, readAnalyticsOwners } from './analytics/http.js'
+import { PaymentsHttp } from './payments/http.js'
+import type { PaymentStore } from './payments/orders.js'
 
 /** How often server performance is persisted for the analytics dashboard. */
 const analyticsSampleMs = 5 * 60_000
@@ -41,6 +43,8 @@ export function createGameServer(options: {
   socialConfig?: IdentityConfig
   /** Owner emails for the analytics dashboard. Defaults to ANALYTICS_OWNER_EMAILS. */
   analyticsOwners?: ReadonlySet<string>
+  /** Real-money checkout. Absent or null: payments are disabled and only the catalog is listed. */
+  payments?: PaymentStore | null
 }) {
   const publicOrigin = configuredOrigin(process.env.PUBLIC_ORIGIN)
   const ops = options.operations
@@ -129,6 +133,14 @@ export function createGameServer(options: {
           options.analyticsOwners ?? readAnalyticsOwners(process.env),
         )
       : undefined
+  const payments =
+    options.progression?.repo instanceof PostgresProgress
+      ? new PaymentsHttp(
+          options.progression.repo.sql,
+          options.payments ?? null,
+          ops ? (event, fields) => ops.log(event, fields) : undefined,
+        )
+      : undefined
   const rules = { ...options.arena, ...(ops ? { operations: ops } : {}) }
   const httpServer = createServer((req, res) => {
     const path = req.url?.split('?', 1)[0]
@@ -155,6 +167,14 @@ export function createGameServer(options: {
         if (!res.headersSent) res.writeHead(503)
         res.end()
       })
+      return
+    }
+    if (path?.startsWith('/payments/')) {
+      if (payments) void payments.handle(path, req, res)
+      else
+        res
+          .writeHead(404, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ error: 'Payments are not available.' }))
       return
     }
     if (path?.startsWith('/analytics/')) {

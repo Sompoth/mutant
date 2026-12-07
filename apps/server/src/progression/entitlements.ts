@@ -1,4 +1,4 @@
-import type { Sql } from 'postgres'
+import type { Sql, TransactionSql } from 'postgres'
 import { premiumPassProduct } from '@mutant-io/game-config'
 import { AccountError } from './contracts.js'
 import { premiumOffered } from './battle-pass.js'
@@ -13,25 +13,27 @@ export interface EntitlementGrant {
   reason: string
 }
 export async function recordEntitlement(sql: Sql, grant: EntitlementGrant) {
+  return sql.begin((tx) => recordEntitlementIn(tx, grant))
+}
+/** As `recordEntitlement`, inside the caller's transaction. Locks the profile row. */
+export async function recordEntitlementIn(tx: TransactionSql, grant: EntitlementGrant) {
   if (
     !/^[a-z0-9][a-z0-9._-]{1,79}$/.test(grant.product) ||
     !grant.reason.trim() ||
     grant.reason.length > 100
   )
     throw new AccountError(400, 'Invalid entitlement.')
-  return sql.begin(async (tx) => {
-    const [account] =
-      await tx`select id from profiles where id=${grant.account} and closed_at is null for update`
-    if (!account) throw new AccountError(404, 'Account unavailable.')
-    const saved =
-      await tx`insert into entitlement_grants(source,account,product,starts_at,ends_at,reason) values
+  const [account] =
+    await tx`select id from profiles where id=${grant.account} and closed_at is null for update`
+  if (!account) throw new AccountError(404, 'Account unavailable.')
+  const saved =
+    await tx`insert into entitlement_grants(source,account,product,starts_at,ends_at,reason) values
  (${grant.source},${grant.account},${grant.product},${grant.startsAt},${grant.endsAt},${grant.reason}) on conflict(source) do nothing returning source`
-    if (saved.length) return true
-    const [same] =
-      await tx`select 1 from entitlement_grants where source=${grant.source} and account=${grant.account} and product=${grant.product} and starts_at=${grant.startsAt} and ends_at is not distinct from ${grant.endsAt} and reason=${grant.reason}`
-    if (!same) throw new AccountError(409, 'Fulfillment event conflicts with a recorded grant.')
-    return false
-  })
+  if (saved.length) return true
+  const [same] =
+    await tx`select 1 from entitlement_grants where source=${grant.source} and account=${grant.account} and product=${grant.product} and starts_at=${grant.startsAt} and ends_at is not distinct from ${grant.endsAt} and reason=${grant.reason}`
+  if (!same) throw new AccountError(409, 'Fulfillment event conflicts with a recorded grant.')
+  return false
 }
 
 /**
@@ -48,10 +50,14 @@ export interface PremiumPassFulfillment {
   reason: string
 }
 export async function grantPremiumPass(sql: Sql, f: PremiumPassFulfillment) {
+  return sql.begin((tx) => grantPremiumPassIn(tx, f))
+}
+/** As `grantPremiumPass`, inside the caller's transaction. */
+export async function grantPremiumPassIn(tx: TransactionSql, f: PremiumPassFulfillment) {
   const product = premiumPassProduct(f.season)
-  const [seen] = await sql`select 1 from entitlement_grants where source=${f.source}`
+  const [seen] = await tx`select 1 from entitlement_grants where source=${f.source}`
   if (!seen) {
-    const s = await seasonById(sql, f.season)
+    const s = await seasonById(tx, f.season)
     if (!s) throw new AccountError(404, 'Unknown season.')
     if (!premiumOffered(s, f.at))
       throw new AccountError(
@@ -59,7 +65,7 @@ export async function grantPremiumPass(sql: Sql, f: PremiumPassFulfillment) {
         'Premium is only available while the season is announced or running.',
       )
   }
-  return recordEntitlement(sql, {
+  return recordEntitlementIn(tx, {
     source: f.source,
     account: f.account,
     product,
@@ -73,7 +79,7 @@ export async function grantPremiumPass(sql: Sql, f: PremiumPassFulfillment) {
  * future purchase terms decide whether those rewards are reversed with compensating entries.
  */
 export async function revokeEntitlement(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   revocation: { source: string; at: Date; reason: string },
 ) {
   if (!revocation.reason.trim() || revocation.reason.length > 100)

@@ -13,7 +13,7 @@ import type { ShopView, StoreCollectionView } from '@mutant-io/shared'
 import type { Sql, TransactionSql } from 'postgres'
 import { AccountError } from './contracts.js'
 import { changeBalance } from './ledger.js'
-import { grantPremiumPass } from './entitlements.js'
+import { grantPremiumPassIn } from './entitlements.js'
 import { seasonAt, type SeasonDb } from './season-calendar.js'
 
 /**
@@ -229,13 +229,15 @@ export async function shopView(
     crystals: Number(wallet.crystals),
     collections,
     items,
-    products: productRegistry.map((p) => ({
-      id: p.id,
-      name: p.name,
-      type: p.type,
-      description: p.description,
-      checkout: 'unavailable' as const,
-    })),
+    products: productRegistry
+      .filter((p) => !p.retired)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        type: p.type,
+        description: p.description,
+        checkout: 'unavailable' as const,
+      })),
     developmentPurchases,
   }
 }
@@ -327,12 +329,25 @@ export async function adjustBalance(
  * grant is recorded first, so a redelivered event changes nothing. A bundle design the account
  * already owns is credited at its listed price in its own currency.
  */
-export async function fulfillProduct(
-  sql: Sql,
-  f: { source: string; account: string; product: string; at: Date; reason: string },
-) {
+export interface ProductFulfillment {
+  source: string
+  account: string
+  product: string
+  at: Date
+  reason: string
+  /** End of a time-bound grant, such as a paid subscription period. Overrides `grant.days`. */
+  endsAt?: Date
+}
+export async function fulfillProduct(sql: Sql, f: ProductFulfillment) {
+  return sql.begin((tx) => fulfillProductIn(tx, f))
+}
+/**
+ * As `fulfillProduct`, inside the caller's transaction, so a payment order can record its own
+ * fulfillment in the same commit. Locks the profile row.
+ */
+export async function fulfillProductIn(tx: TransactionSql, f: ProductFulfillment) {
   if (f.product.startsWith('battle-pass.'))
-    return grantPremiumPass(sql, {
+    return grantPremiumPassIn(tx, {
       source: f.source,
       account: f.account,
       season: f.product.slice('battle-pass.'.length),
@@ -341,55 +356,55 @@ export async function fulfillProduct(
     })
   const product = productsById.get(f.product)
   if (!product) throw new AccountError(404, 'Unknown product.')
-  const endsAt = product.grant.days ? new Date(f.at.getTime() + product.grant.days * dayMs) : null
+  const endsAt =
+    f.endsAt ?? (product.grant.days ? new Date(f.at.getTime() + product.grant.days * dayMs) : null)
+  if (endsAt && endsAt <= f.at) throw new AccountError(400, 'Invalid entitlement period.')
   // The grant and its effects commit together. A redelivered event finds the grant and stops.
-  return sql.begin(async (tx) => {
-    const [owner] =
-      await tx`select 1 from profiles where id=${f.account} and closed_at is null for update`
-    if (!owner) throw new AccountError(404, 'Account unavailable.')
-    // Checked under the profile lock, so two different events cannot both pass.
-    if (product.oncePerAccount) {
-      const [seen] =
-        await tx`select 1 from entitlement_grants where account=${f.account} and product=${product.id} and source<>${f.source}`
-      if (seen) throw new AccountError(409, 'This product can be fulfilled once per account.')
-    }
-    const saved =
-      await tx`insert into entitlement_grants(source,account,product,starts_at,ends_at,reason)
-      values(${f.source},${f.account},${product.id},${f.at},${endsAt},${f.reason}) on conflict(source) do nothing returning source`
-    if (!saved.length) {
-      const [same] =
-        await tx`select 1 from entitlement_grants where source=${f.source} and account=${f.account} and product=${product.id}`
-      if (!same) throw new AccountError(409, 'Fulfillment event conflicts with a recorded grant.')
-      return false
-    }
-    const key = product.id + '/' + f.source
-    if (product.grant.crystals)
+  const [owner] =
+    await tx`select 1 from profiles where id=${f.account} and closed_at is null for update`
+  if (!owner) throw new AccountError(404, 'Account unavailable.')
+  // Checked under the profile lock, so two different events cannot both pass.
+  if (product.oncePerAccount) {
+    const [seen] =
+      await tx`select 1 from entitlement_grants where account=${f.account} and product=${product.id} and source<>${f.source}`
+    if (seen) throw new AccountError(409, 'This product can be fulfilled once per account.')
+  }
+  const saved =
+    await tx`insert into entitlement_grants(source,account,product,starts_at,ends_at,reason)
+    values(${f.source},${f.account},${product.id},${f.at},${endsAt},${f.reason}) on conflict(source) do nothing returning source`
+  if (!saved.length) {
+    const [same] =
+      await tx`select 1 from entitlement_grants where source=${f.source} and account=${f.account} and product=${product.id}`
+    if (!same) throw new AccountError(409, 'Fulfillment event conflicts with a recorded grant.')
+    return false
+  }
+  const key = product.id + '/' + f.source
+  if (product.grant.crystals)
+    await changeBalance(
+      tx,
+      f.account,
+      'crystals',
+      product.grant.crystals,
+      'product-fulfillment',
+      key,
+    )
+  if (product.grant.coins)
+    await changeBalance(tx, f.account, 'coins', product.grant.coins, 'product-fulfillment', key)
+  for (const id of product.grant.items ?? []) {
+    const added =
+      await tx`insert into inventory(account,item) values(${f.account},${id}) on conflict do nothing returning item`
+    const design = cosmeticsById.get(id)
+    if (!added.length && design)
       await changeBalance(
         tx,
         f.account,
-        'crystals',
-        product.grant.crystals,
-        'product-fulfillment',
-        key,
+        currencyOf(design),
+        design.price,
+        'product-duplicate',
+        key + '/' + id,
       )
-    if (product.grant.coins)
-      await changeBalance(tx, f.account, 'coins', product.grant.coins, 'product-fulfillment', key)
-    for (const id of product.grant.items ?? []) {
-      const added =
-        await tx`insert into inventory(account,item) values(${f.account},${id}) on conflict do nothing returning item`
-      const design = cosmeticsById.get(id)
-      if (!added.length && design)
-        await changeBalance(
-          tx,
-          f.account,
-          currencyOf(design),
-          design.price,
-          'product-duplicate',
-          key + '/' + id,
-        )
-    }
-    return true
-  })
+  }
+  return true
 }
 /** Premium Battle Pass product ID for a season, re-exported for the fulfillment caller. */
 export const passProduct = premiumPassProduct

@@ -33,10 +33,20 @@ export async function testDatabase(now?: () => Date, rankedSettings?: RankedSett
   }
 }
 
+/** Removes exactly what migration 18 added, so an upgrade test can start from version 17. */
+export async function dropPaymentSchema(sql: import('postgres').Sql) {
+  await sql`drop view commercial_entitlements`
+  await sql`drop table payment_subscriptions, payment_disputes, payment_refunds, purchase_fulfillments,
+    payment_events, payment_attempts, payment_orders, payment_customers, commercial_price_mappings,
+    commercial_product_changes, commercial_products`
+  await sql`delete from schema_versions where version=18`
+}
 /** Removes exactly what migration 15 adds, so upgrade tests can start from version 14. */
 /** Removes exactly what migration 16 added, so an upgrade test can start from an older schema. */
 export async function dropEventSchema(sql: import('postgres').Sql) {
   const { earnedDesigns } = await import('@mutant-io/game-config')
+  // Payment orders reference seasons and grants that older-schema tests remove.
+  await dropPaymentSchema(sql)
   await sql`drop table seasonal_event_claims, seasonal_events, ranked_season_rewards, ranked_season_settlements`
   await sql`alter table life_receipts drop column gold, drop column boss_hits, drop column void_seconds`
   await sql`delete from cosmetic_catalog where id in ${sql(earnedDesigns.map((d) => d.id))}`

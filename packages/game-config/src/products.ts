@@ -1,7 +1,8 @@
 /**
- * Stable product identifiers for Stage 11 payments. Stage 10 records no real-money price and offers
- * no checkout. A payment provider's fulfillment event names one of these IDs, and the server's
- * fulfillment adapter applies its entitlement exactly once.
+ * Stable product identifiers and what each one grants. A product ID never changes meaning: a
+ * changed grant gets a new ID, and the old one is marked `retired` so recorded grants still
+ * resolve. Real-money prices live in `commercialOffers` (commerce.ts), not here. The server's
+ * fulfillment adapter applies a product's entitlement exactly once per order.
  */
 export type EntitlementType =
   | 'currency'
@@ -25,6 +26,8 @@ export interface ProductDefinition {
   grant: ProductGrant
   /** One grant per account, such as a starter bundle. */
   oncePerAccount?: boolean
+  /** Superseded by another ID. Never offered again; kept so recorded grants still resolve. */
+  retired?: true
 }
 
 export const productRegistry: readonly ProductDefinition[] = [
@@ -34,6 +37,7 @@ export const productRegistry: readonly ProductDefinition[] = [
     type: 'currency',
     description: '80 crystals for cosmetic purchases.',
     grant: { crystals: 80 },
+    retired: true,
   },
   {
     id: 'crystals.pack-420',
@@ -41,6 +45,7 @@ export const productRegistry: readonly ProductDefinition[] = [
     type: 'currency',
     description: '420 crystals for cosmetic purchases.',
     grant: { crystals: 420 },
+    retired: true,
   },
   {
     id: 'crystals.pack-1000',
@@ -48,6 +53,43 @@ export const productRegistry: readonly ProductDefinition[] = [
     type: 'currency',
     description: '1,000 crystals for cosmetic purchases.',
     grant: { crystals: 1000 },
+    retired: true,
+  },
+  {
+    id: 'crystals.pack-500',
+    name: '500 Crystals',
+    type: 'currency',
+    description: '500 crystals for cosmetic purchases.',
+    grant: { crystals: 500 },
+  },
+  {
+    id: 'crystals.pack-1200',
+    name: '1,200 Crystals',
+    type: 'currency',
+    description: '1,200 crystals for cosmetic purchases.',
+    grant: { crystals: 1200 },
+  },
+  {
+    id: 'crystals.pack-2600',
+    name: '2,600 Crystals',
+    type: 'currency',
+    description: '2,600 crystals for cosmetic purchases.',
+    grant: { crystals: 2600 },
+  },
+  {
+    id: 'crystals.pack-7000',
+    name: '7,000 Crystals',
+    type: 'currency',
+    description: '7,000 crystals for cosmetic purchases.',
+    grant: { crystals: 7000 },
+  },
+  {
+    id: 'bundle.legendary',
+    name: 'Legendary Cosmetic Bundle',
+    type: 'bundle',
+    description: 'Quasar Heart, Void Collapse and Founder Helix.',
+    grant: { items: ['quasar-heart', 'void-collapse', 'founder-helix'] },
+    oncePerAccount: true,
   },
   {
     id: 'bundle.starter',
@@ -77,6 +119,15 @@ export const productRegistry: readonly ProductDefinition[] = [
     type: 'membership',
     description: 'A patron badge frame and profile flair for 30 days. Cosmetic only.',
     grant: { days: 30 },
+    retired: true,
+  },
+  {
+    id: 'membership.vip',
+    name: 'VIP Membership',
+    type: 'membership',
+    description: 'VIP profile flair while the subscription is active. Cosmetic only.',
+    // Each paid billing period grants access until that period ends.
+    grant: {},
   },
   {
     id: 'room.aurora-lighting',
@@ -84,6 +135,15 @@ export const productRegistry: readonly ProductDefinition[] = [
     type: 'room-customization',
     description: 'Aurora lighting for private rooms you host.',
     grant: {},
+    retired: true,
+  },
+  {
+    id: 'room.customization',
+    name: 'Private Room Customization',
+    type: 'room-customization',
+    description: 'Lighting and arena themes for private rooms you host. Cosmetic only.',
+    grant: {},
+    oncePerAccount: true,
   },
 ]
 /** Battle Pass premium uses `battle-pass.<season>`. See `premiumPassProduct`. */

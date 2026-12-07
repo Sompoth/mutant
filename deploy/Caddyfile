@@ -52,6 +52,21 @@ http://{$WWW_DOMAIN} {
 	handle @private {
 		respond 404
 	}
+	# Stripe webhook events exceed the 4 KB game-request limit. The server verifies the signature,
+	# refuses bodies over 64 KB and answers 404 while payments are disabled.
+	handle /arena-net/payments/stripe/webhook {
+		request_body {
+			max_size 64KB
+		}
+		uri strip_prefix /arena-net
+		reverse_proxy server:2567 {
+			header_up X-Mutant-Client-IP {http.request.remote.host}
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 10s
+			}
+		}
+	}
 	handle_path /arena-net/* {
 		request_body {
 			max_size 4KB
