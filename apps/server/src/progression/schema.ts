@@ -13,7 +13,7 @@ import { analyticsSchema } from '../analytics/collector.js'
 import { readRankedSettings } from '../ranked/config.js'
 import { rankedSchema } from '../ranked/schema.js'
 import { socialMigrations } from '../social/schema.js'
-import { paymentSchema, seedCommercialProducts } from '../payments/schema.js'
+import { checkoutSchema, paymentSchema, seedCommercialProducts } from '../payments/schema.js'
 
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
 export function connectDatabase(url?: string, schema = 'public') {
@@ -190,6 +190,11 @@ export async function migrate(
       await tx.unsafe(paymentSchema)
       await seedCommercialProducts(tx, clock())
       await tx`insert into schema_versions(version) values(18)`
+    }
+    if (!versions.some((v) => v.version === 19)) {
+      // Stage 11.2: checkout request keys and provider status throttling. Additive columns only.
+      await tx.unsafe(checkoutSchema)
+      await tx`insert into schema_versions(version) values(19)`
     }
   })
 }

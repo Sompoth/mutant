@@ -15,7 +15,15 @@ import { seasonAt } from '../src/progression/season-calendar.js'
 import { readPaymentConfig } from '../src/payments/config.js'
 import { PaymentStore } from '../src/payments/orders.js'
 import { StripeProvider } from '../src/payments/stripe-provider.js'
-import type { CheckoutRequest, PaymentProvider, ProviderPrice } from '../src/payments/provider.js'
+import {
+  subscribedEvents,
+  webhookPath,
+  type CheckoutOutcome,
+  type CheckoutRequest,
+  type CheckoutSnapshot,
+  type PaymentProvider,
+  type ProviderPrice,
+} from '../src/payments/provider.js'
 
 const webhookSecret = 'whsec_' + 'testsigningsecret0123456789'
 const sandboxKey = 'sk_test_' + 'a'.repeat(24)
@@ -36,16 +44,42 @@ class TestProvider implements PaymentProvider {
     secretKey: sandboxKey,
     webhookSecret,
   })
+  readonly apiVersion = Stripe.API_VERSION
   async createCheckout(r: CheckoutRequest) {
     if (this.failCheckout) throw Error('network down')
     this.checkouts.push(r)
     const id = 'cs_test_' + this.checkouts.length
-    return { id, url: 'https://checkout.stripe.com/c/pay/' + id, expiresAt: r.expiresAt }
+    const offer = commercialOffers.find((o) => o.id === r.offer)!
+    return {
+      id,
+      url: 'https://checkout.stripe.com/c/pay/' + id,
+      expiresAt: r.expiresAt,
+      livemode: false,
+      amountSubtotal: offer.amountMinor,
+      currency: offer.currency,
+    }
+  }
+  async retrieveCheckout(session: string): Promise<CheckoutSnapshot> {
+    return { status: 'open', livemode: false, outcome: { ...unpaid, session } }
+  }
+  async expireCheckout(session: string): Promise<CheckoutSnapshot> {
+    return { status: 'expired', livemode: false, outcome: { ...unpaid, session } }
+  }
+  async webhookEndpoints() {
+    return [
+      {
+        url: 'https://playmutant.test' + webhookPath,
+        enabled: true,
+        events: [...subscribedEvents],
+        apiVersion: Stripe.API_VERSION,
+      },
+    ]
   }
   async retrievePrice(id: string): Promise<ProviderPrice> {
     const offer = commercialOffers.find((o) => priceIds.get(o.id) === id)!
     return {
       id,
+      livemode: false,
       active: true,
       currency: offer.currency,
       unitAmount: offer.amountMinor,
@@ -56,6 +90,17 @@ class TestProvider implements PaymentProvider {
   parseWebhook(raw: Buffer, signature: string | undefined) {
     return this.stripe.parseWebhook(raw, signature)
   }
+}
+
+const unpaid: CheckoutOutcome = {
+  session: '',
+  order: null,
+  paid: false,
+  amountSubtotal: null,
+  currency: null,
+  customer: null,
+  paymentIntent: null,
+  subscription: null,
 }
 
 let sequence = 0
@@ -97,6 +142,7 @@ describe('payments', () => {
     provider = new TestProvider()
     store = new PaymentStore(db.sql, provider, priceIds, 'https://playmutant.test', () => now)
     await store.syncPriceMappings()
+    expect(await store.verifySetup()).toEqual([])
     game = createGameServer({ handleSignals: false, progression: db.service, payments: store })
     await new Promise<void>((r) => game.httpServer.listen(0, '127.0.0.1', r))
     const a = game.httpServer.address()
@@ -256,7 +302,7 @@ describe('payments', () => {
       offer: 'crystals.pack-500',
       priceId: priceIds.get('crystals.pack-500'),
       subscription: false,
-      successUrl: `https://playmutant.test/?checkout=success&order=${opened.order}`,
+      successUrl: `https://playmutant.test/?purchase=${opened.order}&result=success`,
     })
     const [order] = await db.sql`select * from payment_orders where id=${opened.order}`
     expect(order).toMatchObject({
@@ -647,7 +693,7 @@ describe('payments disabled', () => {
   })
 })
 
-it('migrates a version 17 database to 18 without changing balances, inventory or ratings', async () => {
+it('migrates a version 17 database to 19 without changing balances, inventory or ratings', async () => {
   const db = await testDatabase()
   try {
     await dropPaymentSchema(db.sql)
@@ -674,7 +720,7 @@ it('migrates a version 17 database to 18 without changing balances, inventory or
     await migrate(db.sql)
     await migrate(db.sql)
     expect(await fingerprint()).toBe(before)
-    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(18)
+    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(19)
     expect(await db.sql`select id from commercial_products`).toHaveLength(9)
     expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(9)
     expect(await reconcile(db.sql)).toEqual([])

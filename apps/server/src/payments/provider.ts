@@ -8,13 +8,32 @@ import type { PaymentMode } from './config.js'
 export interface PaymentProvider {
   readonly name: 'stripe'
   readonly mode: PaymentMode
+  /** The API version this adapter sends and expects webhook payloads in. */
+  readonly apiVersion: string
   /** Server-created hosted checkout for one order. `attempt` is the idempotency key. */
   createCheckout(request: CheckoutRequest): Promise<CheckoutSession>
+  /** The provider's current record of a session we created, read server-side. */
+  retrieveCheckout(session: string): Promise<CheckoutSnapshot>
+  /** Closes an open session so it can no longer be paid. A finished session is returned as it is. */
+  expireCheckout(session: string): Promise<CheckoutSnapshot>
   /** The provider's current definition of a configured price, for amount verification. */
   retrievePrice(id: string): Promise<ProviderPrice>
+  /** Configured webhook endpoints, to confirm that payment results can reach this deployment. */
+  webhookEndpoints(): Promise<WebhookEndpointView[]>
   /** Verifies the signature over the exact raw body, then normalizes. Throws on a bad signature. */
   parseWebhook(rawBody: Buffer, signature: string | undefined): Promise<PaymentEvent>
 }
+
+/** Where the provider delivers events, below the deployment's public origin. */
+export const webhookPath = '/arena-net/payments/stripe/webhook'
+/** Hosted Checkout pages are served from this origin only. The client refuses any other. */
+export const checkoutOrigin = 'https://checkout.stripe.com'
+/**
+ * Cards (including Apple Pay and Google Pay card wallets, enabled in the Dashboard) and Link. All
+ * of them confirm immediately; delayed methods such as bank debits stay excluded until their full
+ * lifecycle is supported.
+ */
+export const allowedPaymentMethods = ['card', 'link'] as const
 
 export interface CheckoutRequest {
   order: string
@@ -33,9 +52,25 @@ export interface CheckoutSession {
   id: string
   url: string
   expiresAt: Date
+  /** As created by the provider, compared with the order before the URL is handed out. */
+  livemode: boolean
+  amountSubtotal: number | null
+  currency: string | null
+}
+export interface CheckoutSnapshot {
+  status: 'open' | 'complete' | 'expired'
+  livemode: boolean
+  outcome: CheckoutOutcome
+}
+export interface WebhookEndpointView {
+  url: string
+  enabled: boolean
+  events: readonly string[]
+  apiVersion: string | null
 }
 export interface ProviderPrice {
   id: string
+  livemode: boolean
   active: boolean
   currency: string
   unitAmount: number | null

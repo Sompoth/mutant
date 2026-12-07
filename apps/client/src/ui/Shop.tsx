@@ -8,12 +8,8 @@ import {
   type Rarity,
 } from '@mutant-io/game-config'
 import type { ShopItemView, ShopView, StoreCollectionView } from '@mutant-io/shared'
-import {
-  buyCosmetic,
-  equipCosmetic,
-  readShop,
-  simulateDevelopmentPurchase,
-} from '../network/account'
+import { buyCosmetic, equipCosmetic, readShop } from '../network/account'
+import { PremiumOffers } from './PremiumOffers'
 import { CosmeticPreview } from './CosmeticPreview'
 import { OrganismPreview, type PreviewSpecies } from './OrganismPreview'
 import { Icon } from './Icons'
@@ -403,38 +399,16 @@ export function Shop({ refresh }: { refresh?: () => void }) {
         </section>
       )}
       {view && (
-        <section className="shop-products" aria-label="Premium offers">
-          <h3>Premium offers</h3>
-          <p>
-            Crystal packs, bundles and memberships will open with payment processing in a later
-            update. No real-money purchase is available yet.
-          </p>
-          <ul>
-            {view.products.map((p) => (
-              <li key={p.id}>
-                <strong>{p.name}</strong>
-                <small>{p.description}</small>
-                {view.developmentPurchases ? (
-                  <button
-                    className="shop-action"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await simulateDevelopmentPurchase(p.id)
-                        setStatus('Development simulation fulfilled ' + p.name + '.')
-                        return readShop()
-                      }, true)
-                    }
-                  >
-                    Simulate purchase (development)
-                  </button>
-                ) : (
-                  <span className="shop-unavailable">Not yet available</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
+        <PremiumOffers
+          view={view}
+          onSimulated={(operation, name) =>
+            void run(async () => {
+              await operation()
+              setStatus('Development simulation fulfilled ' + name + '.')
+              return readShop()
+            }, true)
+          }
+        />
       )}
     </section>
   )

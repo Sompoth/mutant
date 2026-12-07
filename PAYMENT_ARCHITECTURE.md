@@ -1,4 +1,4 @@
-# Payment architecture (Stage 11.1)
+# Payment architecture (Stage 11.1, checkout updated in 11.2)
 
 Status: **implemented and tested against isolated development databases. Not deployed. Payments are disabled by default, and no real charge has been made.** No Stripe account, key or price exists in this repository or in production.
 
@@ -88,17 +88,21 @@ Every table carries `mode` (`sandbox` or `live`), so sandbox and live records ne
    └─ a payment that completes after expiry is still recorded as paid, then fulfilled or held for review
 ```
 
-- **Checkout.** `POST /payments/checkout` accepts `{ "offer": "<id>" }` and, for the pass, an optional `"season"`. Any other field (price, quantity, reward) is refused with 400. The server checks:
+- **Checkout.** `POST /payments/checkout` accepts `{ "offer": "<id>" }`, an optional `"season"` for the pass, an optional `"quantity": 1` and an optional `"requestId"` (a UUID per confirmation). Any other field or value (price, currency, a quantity other than 1, reward) is refused with 400. The server checks:
   - the offer is enabled and mapped to a Stripe Price in this mode;
   - the Stripe Price is active, recurring or one-time as expected, and charges exactly the catalog amount and currency;
   - the account is verified and the session is signed in;
   - the purchase limit allows it.
 
-  It then writes the order and an attempt, and only after that asks Stripe for a Checkout session.
+  It then writes the order and an attempt, and only after that asks Stripe for a Checkout session. The created session must report this mode's `livemode`, the order's amount and currency, and a `https://checkout.stripe.com/` URL; otherwise it is expired at once and the order fails.
 
-- **Idempotency.** The Checkout session request carries the attempt UUID as its Stripe idempotency key. A limited offer with an open, unexpired page returns that page instead of creating a second payment.
+- **Setup verification (11.2).** At start-up, and again a minute after a failed check, the server confirms that every mapped Price exists in this mode at the catalog amount, and that one enabled webhook endpoint for `PUBLIC_ORIGIN` receives every subscribed event in API version `2026-11-18.endive`. Until the webhook check passes, checkout answers 503 and the catalog lists nothing as purchasable. A wrong price closes only that offer.
+
+- **Idempotency.** The Checkout session request carries the attempt UUID as its Stripe idempotency key. The client's `requestId` is stored on the order (unique per account), so a repeated click or retried request returns the same order and page. A limited offer with an open, unexpired page returns that page instead of creating a second payment. A concurrent request for a limited offer whose page is still being created waits for it (up to 15 s) and shares it.
 - **Unlimited offers.** Crystal packs allow at most three unpaid checkouts per account at a time, and checkout requests are rate-limited to 10 per 10 minutes per account.
-- **Return.** Stripe returns the player to `https://playmutant.io/?checkout=success&order=<id>` or `?checkout=cancel&order=<id>`. The return itself grants nothing. The page reads `GET /payments/orders/<id>`, which only the order's owner can read.
+- **Return.** Stripe returns the player to `https://playmutant.io/?purchase=<order>&result=success` or `&result=cancel`, which opens the purchase status screen. The return itself grants nothing.
+  - `GET /payments/orders/<id>` is readable only by the order's owner. While the order is open, it retrieves the Checkout Session from Stripe server-side (at most every 4 s per attempt) and applies a completed or expired session through the same transition as the webhook, recorded as event `retrieved:<session>:<status>:<paid>`. A later webhook for the same change is then a no-op.
+  - `POST /payments/orders/<id>/cancel` expires the open Stripe session, so a stale tab cannot pay later, and marks the order expired with reason `cancelled`. If Stripe reports the session already paid, the order is fulfilled instead.
 - **Subscriptions.** VIP access is granted per paid invoice (`invoice.paid`), until that billing period ends. Cancelling stops renewal. Access already paid for runs to the end of its period.
 
 ## 5. Payment provider interface
@@ -109,8 +113,12 @@ Every table carries `mode` (`sandbox` or `live`), so sandbox and live records ne
 interface PaymentProvider {
   readonly name: 'stripe'
   readonly mode: 'sandbox' | 'live'
+  readonly apiVersion: string
   createCheckout(request: CheckoutRequest): Promise<CheckoutSession> // hosted page URL
-  retrievePrice(id: string): Promise<ProviderPrice> // amount verification
+  retrieveCheckout(session: string): Promise<CheckoutSnapshot> // status screen (11.2)
+  expireCheckout(session: string): Promise<CheckoutSnapshot> // cancellation (11.2)
+  retrievePrice(id: string): Promise<ProviderPrice> // amount and mode verification
+  webhookEndpoints(): Promise<WebhookEndpointView[]> // setup verification (11.2)
   parseWebhook(rawBody: Buffer, signature: string | undefined): Promise<PaymentEvent>
 }
 ```
@@ -125,7 +133,7 @@ interface PaymentProvider {
 Only [stripe-provider.ts](apps/server/src/payments/stripe-provider.ts) imports the Stripe SDK. Rooms, the simulation, the client and the economy never see Stripe objects.
 
 - **SDK:** the official `stripe` package 23.2.0. It needs Node 20 or later (production runs Node 22), has no runtime dependencies, and pins Stripe API version `2026-11-18.endive`.
-- **Release notes:** 23.0.0 removed `payment_method_types` from Checkout parameters (not used here) and made webhook verification always apply the default timestamp tolerance.
+- **Release notes:** 23.0.0 removed `payment_method_types` from Checkout parameters and made webhook verification always apply the default timestamp tolerance. Stripe's docs state that from API `2026-09-30.endive` Checkout Sessions take `allowed_payment_method_types` instead; Stage 11.2 sends `["card", "link"]`.
 
 ## 6. Fulfillment architecture
 
@@ -180,8 +188,9 @@ Do these in a **Stripe sandbox** first. Nothing here has been done yet, and none
    - Optional: put the offer ID in each Product's metadata (`offer=crystals.pack-500`) for support searches.
 3. **Price mapping.** Copy each Price ID into `STRIPE_SANDBOX_PRICE_IDS`, for example `{"bundle.starter":"price_…","crystals.pack-500":"price_…",…}`. On every checkout the server verifies that the Stripe Price is active and charges exactly the catalog amount. A price edited in the dashboard therefore makes that offer unavailable, not mispriced.
 4. **API key.** Create a **restricted key** for the server. The code calls only:
-   - `checkout.sessions.create` (needs Checkout Sessions: write);
-   - `prices.retrieve` (needs Prices: read).
+   - `checkout.sessions.create`, `.retrieve` and `.expire` (Checkout Sessions: write);
+   - `prices.retrieve` (Prices: read);
+   - `webhookEndpoints.list` (Webhook Endpoints: read), for setup verification.
 
    Checkout creates customers and subscriptions on Stripe's side. If Stripe reports a missing permission during the sandbox test, add only that one. Put the key in `STRIPE_SANDBOX_SECRET_KEY`.
 
@@ -191,7 +200,7 @@ Do these in a **Stripe sandbox** first. Nothing here has been done yet, and none
    - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `refund.created`, `refund.updated`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`.
    - Copy the signing secret into `STRIPE_SANDBOX_WEBHOOK_SECRET`.
 6. **Checkout settings.**
-   - Payment methods: leave dynamic payment methods on. Cards are enough to start. Delayed methods are handled by the async events.
+   - Payment methods (11.2): sessions are created with `allowed_payment_method_types: ["card", "link"]`, which filters whatever the Dashboard enables. Turn on Cards, Apple Pay, Google Pay and Link. Delayed methods (bank debits, transfers, vouchers) cannot appear even if enabled.
    - Branding: name, icon and colours.
    - Public details: the links to the terms of service, refund policy and privacy policy. The terms and refund policy do not exist yet (section 11).
    - Emails: turn on successful-payment receipts and refund emails.
@@ -215,7 +224,7 @@ Do these in a **Stripe sandbox** first. Nothing here has been done yet, and none
   - 400: bad signature, or the event's live/test mode does not match the deployment;
   - 503: retry later;
   - 500: retry.
-- **Payments disabled.** The endpoint answers 404, as do checkout and order status. `GET /payments/catalog` lists the proposed prices with `purchasable: false`.
+- **Payments disabled.** The endpoint answers 404, as do checkout, order status and cancel. `GET /payments/catalog` lists the proposed prices with `purchasable: false`.
 
 ## 10. Security requirements
 
@@ -262,7 +271,8 @@ Required before live payments:
 
 ## 12. Not in Stage 11.1
 
-- The shop still shows paid offers as "Not yet available". A purchase button, the return page that polls the order status, and the receipt view are client work for a later stage.
+- Done in Stage 11.2: the shop's purchase flow, the purchase status screen and server-side status retrieval. See [STRIPE_CHECKOUT_REPORT.md](STRIPE_CHECKOUT_REPORT.md).
+- A receipt history view.
 - Subscription management (cancel or update card) would use Stripe's customer portal, which is not configured.
 - Operator commands for price changes, enabling offers and listing `review` orders.
 - An alert integration.
@@ -288,6 +298,8 @@ Run on the Windows workstation against PostgreSQL in Docker. Each suite used its
 - **Refunds and disputes:** partial and full refunds; dispute opened, then lost, with access revoked.
 - **Subscriptions:** VIP subscription with an invoice arriving before checkout completion (503, then applied); period grant; duplicate; cancellation.
 - **Disabled:** routes return 404 and the catalog is listed as unavailable.
-- **Migration:** a version-17 database with data migrates to 18 with identical balances, inventory, ledger, grants and ratings; reconciliation is clean.
+- **Migration:** a version-17 database with data migrates to 19 with identical balances, inventory, ledger, grants and ratings; reconciliation is clean.
+
+Stage 11.2 adds [stripe-checkout.test.ts](apps/server/test/stripe-checkout.test.ts) and [checkout.spec.ts](tests/browser/checkout.spec.ts). They drive the real `stripe` SDK against a local stand-in for the Stripe API; see [STRIPE_CHECKOUT_REPORT.md](STRIPE_CHECKOUT_REPORT.md).
 
 Workspace checks: see the stage summary for the exact commands and results.

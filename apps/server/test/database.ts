@@ -39,7 +39,7 @@ export async function dropPaymentSchema(sql: import('postgres').Sql) {
   await sql`drop table payment_subscriptions, payment_disputes, payment_refunds, purchase_fulfillments,
     payment_events, payment_attempts, payment_orders, payment_customers, commercial_price_mappings,
     commercial_product_changes, commercial_products`
-  await sql`delete from schema_versions where version=18`
+  await sql`delete from schema_versions where version in (18,19)`
 }
 /** Removes exactly what migration 15 adds, so upgrade tests can start from version 14. */
 /** Removes exactly what migration 16 added, so an upgrade test can start from an older schema. */

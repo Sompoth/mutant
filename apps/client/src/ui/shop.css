@@ -318,6 +318,61 @@
   color: #8fa2ad;
   font-size: 12px;
 }
+.shop-products li > .shop-action {
+  justify-self: start;
+}
+.shop-money {
+  font-weight: 700;
+  color: #e9f6f1;
+}
+.shop-sandbox {
+  margin-left: 8px;
+  padding: 2px 6px;
+  border: 1px solid #c9a24a;
+  border-radius: 4px;
+  color: #f1d48c;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+/* Purchase status after returning from hosted Checkout. */
+.purchase-status {
+  display: grid;
+  gap: 12px;
+  max-width: 520px;
+}
+.purchase-status h3 {
+  margin: 0;
+}
+/* Focused so screen readers announce each new state. It is not interactive. */
+.purchase-status h3:focus {
+  outline: none;
+}
+.purchase-status dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.purchase-status dt {
+  color: var(--muted, #acbdc6);
+}
+.purchase-status dd {
+  margin: 0;
+}
+.purchase-status .purchase-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.purchase-state-done h3 {
+  color: var(--mint, #80efd0);
+}
+.purchase-state-problem h3 {
+  color: #ffcf9a;
+}
 @media (max-width: 720px) {
   .shop-hero {
     grid-template-columns: 1fr;

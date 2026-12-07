@@ -47,10 +47,13 @@ if (payments)
   void repository
     .ready()
     .then(() => payments.syncPriceMappings())
-    .then(() =>
-      operations.log('payments_enabled', {
+    // Checkout stays closed until the Stripe account matches this mode, its prices and its webhook.
+    .then(() => payments.verifySetup())
+    .then((problems) =>
+      operations.log(problems.length ? 'payments_setup_incomplete' : 'payments_enabled', {
         mode: payments.mode,
         offers: paymentConfig!.priceIds.size,
+        ...(problems.length ? { problems: problems.join('; ').slice(0, 900) } : {}),
       }),
     )
     .catch(() => operations.log('payment_setup_failed'))

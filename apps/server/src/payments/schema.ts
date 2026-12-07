@@ -95,6 +95,17 @@ create view commercial_entitlements as
  join payment_orders o on o.id=f.order_id left join entitlement_revocations r on r.source=g.source;
 `
 
+/**
+ * Stage 11.2 (migration 19). A checkout request carries the client's confirmation key, so a repeated
+ * click or a retried request returns the same order instead of opening a second payment. Status reads
+ * consult the provider at most once per throttle window per attempt.
+ */
+export const checkoutSchema = `
+alter table payment_orders add column request_key uuid;
+create unique index order_request on payment_orders(account,request_key) where request_key is not null;
+alter table payment_attempts add column checked_at timestamptz;
+`
+
 /** Seeds the proposed catalog. Prices and availability change later through recorded changes. */
 export async function seedCommercialProducts(tx: TransactionSql, at: Date) {
   const problems = commercialCatalogProblems()

@@ -7,7 +7,15 @@ import { revokeEntitlement } from '../progression/entitlements.js'
 import { premiumOffered } from '../progression/battle-pass.js'
 import { seasonAt, seasonById } from '../progression/season-calendar.js'
 import type { PaymentMode } from './config.js'
-import type { CheckoutOutcome, PaymentEvent, PaymentProvider } from './provider.js'
+import { checkProviderSetup, describeSetup } from './setup.js'
+import {
+  checkoutOrigin,
+  type CheckoutOutcome,
+  type CheckoutSession,
+  type CheckoutSnapshot,
+  type PaymentEvent,
+  type PaymentProvider,
+} from './provider.js'
 
 /** Checkout pages stay open for an hour. Stripe accepts 30 minutes to 24 hours. */
 const checkoutMinutes = 60
@@ -15,6 +23,14 @@ const checkoutMinutes = 60
 const priceCheckMs = 10 * 60_000
 /** Unlimited offers (crystal packs) may have this many unpaid checkouts open at once. */
 const maxOpenOrders = 3
+/** A status read asks the provider about an open order at most this often. */
+const statusCheckMs = 4_000
+/** A request waits this long for a concurrent request to finish creating the same checkout. */
+const openingWaitMs = 15_000
+/** A session still being created after this long belongs to a request that died. */
+const staleCreationMs = 60_000
+/** Failed setup verification is retried on the next checkout after this long. */
+const setupRetryMs = 60_000
 
 export interface CatalogEntry {
   id: string
@@ -29,10 +45,19 @@ export interface CatalogEntry {
 export interface OrderView {
   id: string
   offer: string
+  name: string
   season: string | null
   status: string
+  /** The player closed Checkout and the provider session was expired. */
+  cancelled: boolean
   amountMinor: number
   currency: string
+}
+export interface CheckoutLink {
+  order: string
+  /** A hosted Checkout page on the provider's origin. */
+  url: string
+  expiresAt: string
 }
 /** A webhook that cannot be applied yet. The endpoint answers 503 so the provider retries. */
 export class RetryLater extends Error {}
@@ -46,6 +71,7 @@ type Order = {
   amount_minor: number
   currency: string
   status: string
+  status_reason: string | null
   subscription: string | null
 }
 
@@ -55,6 +81,9 @@ type Order = {
  */
 export class PaymentStore {
   readonly mode: PaymentMode
+  private setup: { ok: boolean; at: number } | null = null
+  /** Offers whose provider price failed setup verification, with the reason. */
+  private unavailable = new Map<string, string>()
   constructor(
     readonly sql: Sql,
     readonly provider: PaymentProvider,
@@ -77,6 +106,30 @@ export class PaymentStore {
         where commercial_price_mappings.provider_price<>excluded.provider_price`
   }
 
+  /**
+   * Limited offers this account already holds: once-per-account products, the current season's
+   * premium pass and an active membership. The shop shows them as owned instead of for sale.
+   */
+  async ownedOffers(account: string): Promise<Set<string>> {
+    const at = this.now()
+    const season = await seasonAt(this.sql, at)
+    const owned = new Set<string>()
+    for (const offer of commercialOffersById.values()) {
+      if (offer.limit === 'none') continue
+      if (offer.id === premiumPassOffer && !season) continue
+      const product = entitlementProduct(
+        offer.id,
+        offer.id === premiumPassOffer ? season!.id : null,
+      )
+      const recurring = offer.billing === 'monthly'
+      const [row] = await this.sql`select 1 from entitlement_grants g
+        where g.account=${account} and g.product=${product}
+        and (${!recurring} or (g.ends_at>${at} and not exists(select 1 from entitlement_revocations r where r.source=g.source)))`
+      if (row) owned.add(offer.id)
+    }
+    return owned
+  }
+
   async catalog(): Promise<CatalogEntry[]> {
     const rows = await this.sql`select p.*,m.provider_price from commercial_products p
       left join commercial_price_mappings m on m.product=p.id and m.mode=${this.mode} and m.provider=${this.provider.name}
@@ -88,35 +141,147 @@ export class PaymentStore {
       currency: String(r.currency),
       billing: String(r.billing),
       limit: String(r.purchase_limit),
-      purchasable: !!r.enabled && !!r.provider_price && this.priceIds.has(String(r.id)),
+      purchasable:
+        !!this.setup?.ok &&
+        !!r.enabled &&
+        !!r.provider_price &&
+        this.priceIds.has(String(r.id)) &&
+        !this.unavailable.has(String(r.id)),
     }))
   }
 
-  async order(account: string, id: string): Promise<OrderView> {
-    const [o] = await this
-      .sql`select * from payment_orders where id=${id} and account=${account} and mode=${this.mode}`
+  /**
+   * The purchase status screen's view of one order, owned by `account`. While the order is open the
+   * provider is asked directly (throttled), so a paid checkout is fulfilled even before its webhook
+   * arrives. The browser's return URL itself never changes an order.
+   */
+  async status(account: string, id: string): Promise<OrderView> {
+    const order = await this.owned(account, id)
+    if (order.status === 'open') {
+      const at = this.now()
+      const [attempt] = await this.sql`update payment_attempts set checked_at=${at}
+        where order_id=${id} and provider_session is not null and status in ('open','completed')
+        and (checked_at is null or checked_at<${new Date(at.getTime() - statusCheckMs)})
+        returning provider_session`
+      if (attempt) {
+        try {
+          await this.reconcile(
+            await this.provider.retrieveCheckout(String(attempt.provider_session)),
+          )
+        } catch (error) {
+          // The webhook remains authoritative. A provider outage only delays the status screen.
+          if (error instanceof AccountError && error.status < 500) throw error
+        }
+      }
+    }
+    return this.view(await this.owned(account, id))
+  }
+
+  /**
+   * The player left Checkout. The open session is expired at the provider, so a stale tab cannot be
+   * paid later. If it was already paid, the order is fulfilled instead.
+   */
+  async cancel(account: string, id: string): Promise<OrderView> {
+    const order = await this.owned(account, id)
+    if (order.status !== 'open') return this.view(order)
+    await this.awaitOpening(id)
+    const [attempt] = await this
+      .sql`select provider_session from payment_attempts where order_id=${id} and status='open'`
+    if (attempt?.provider_session) {
+      let snap
+      try {
+        snap = await this.provider.expireCheckout(String(attempt.provider_session))
+      } catch {
+        throw new AccountError(503, 'Checkout could not be closed. Try again shortly.')
+      }
+      await this.reconcile(snap)
+      await this
+        .sql`update payment_orders set status_reason='cancelled' where id=${id} and status='expired' and status_reason is null`
+    }
+    return this.view(await this.owned(account, id))
+  }
+
+  /** Applies a server-side session read through the same transitions as a webhook. */
+  private async reconcile(snap: CheckoutSnapshot) {
+    if (snap.status === 'open') return
+    const kind = snap.status === 'complete' ? 'checkout-completed' : 'checkout-expired'
+    await this.apply({
+      ...snap.outcome,
+      kind,
+      // One record per observed state. A later webhook for the same change is then a no-op.
+      id: `retrieved:${snap.outcome.session}:${snap.status}:${snap.outcome.paid ? 'paid' : 'unpaid'}`,
+      type: 'checkout.session.retrieved',
+      created: this.now(),
+      livemode: snap.livemode,
+    })
+  }
+
+  private async owned(account: string, id: string) {
+    const [o] = await this.sql<
+      Order[]
+    >`select * from payment_orders where id=${id} and account=${account} and mode=${this.mode}`
+    // Another account's order is indistinguishable from a missing one.
     if (!o) throw new AccountError(404, 'Unknown order.')
+    return o
+  }
+
+  private view(o: Order): OrderView {
     return {
       id: String(o.id),
       offer: String(o.product),
+      name: commercialOffersById.get(o.product)?.name ?? String(o.product),
       season: o.season ? String(o.season) : null,
       status: String(o.status),
+      cancelled: o.status_reason === 'cancelled',
       amountMinor: Number(o.amount_minor),
       currency: String(o.currency),
     }
   }
 
   /**
-   * Opens hosted checkout for a verified account. The client names an offer and nothing else: the
-   * amount, currency, Price ID, season and entitlement all come from server records.
+   * Confirms that this deployment's provider account matches its mode: every Price ID exists in that
+   * mode at the catalog amount, and an enabled webhook endpoint for this origin receives every
+   * subscribed event in the adapter's API version. Until it passes, checkout is refused.
    */
-  async checkout(account: string, offerId: string, requestedSeason: string | null) {
+  async verifySetup(): Promise<string[]> {
+    const result = await checkProviderSetup(this.provider, this.priceIds, this.publicOrigin)
+    this.unavailable = result.unavailable
+    this.setup = { ok: result.problems.length === 0, at: this.now().getTime() }
+    return describeSetup(result)
+  }
+
+  /** Refuses checkout until setup verification passes. A failed check is retried after a minute. */
+  private async requireSetup() {
+    if (!this.setup?.ok && (!this.setup || this.now().getTime() - this.setup.at > setupRetryMs))
+      await this.verifySetup()
+    if (!this.setup?.ok)
+      throw new AccountError(503, 'Checkout is unavailable. No payment was taken.')
+  }
+
+  /**
+   * Opens hosted checkout for a verified account. The client names an offer and nothing else: the
+   * amount, currency, Price ID, season and entitlement all come from server records. `requestKey`
+   * identifies one confirmation in the client, so repeating it returns the same checkout.
+   */
+  async checkout(
+    account: string,
+    offerId: string,
+    requestedSeason: string | null,
+    requestKey: string | null = null,
+  ): Promise<CheckoutLink> {
     const offer = commercialOffersById.get(offerId)
     if (!offer) throw new AccountError(404, 'Unknown product.')
+    await this.requireSetup()
+    if (requestKey) {
+      const [prior] = await this
+        .sql`select id from payment_orders where account=${account} and request_key=${requestKey}`
+      if (prior) return this.resume(String(prior.id))
+    }
     const at = this.now()
     const [product] = await this.sql`select * from commercial_products where id=${offerId}`
     const priceId = this.priceIds.get(offerId)
-    if (!product?.enabled || !priceId) throw new AccountError(409, 'This product is not on sale.')
+    if (!product?.enabled || !priceId || this.unavailable.has(offerId))
+      throw new AccountError(409, 'This product is not on sale.')
     await this.verifyPrice(offerId, priceId, Number(product.amount_minor), String(product.currency))
     const season = offerId === premiumPassOffer ? await this.passSeason(requestedSeason, at) : null
     const entitlement = entitlementProduct(offerId, season)
@@ -127,52 +292,73 @@ export class PaymentStore {
     const order = randomUUID(),
       attempt = randomUUID()
     const expiresAt = new Date(at.getTime() + checkoutMinutes * 60_000)
-    const reuse = await this.sql.begin(async (tx) => {
-      const [owner] =
-        await tx`select 1 from profiles where id=${account} and closed_at is null for update`
-      if (!owner) throw new AccountError(404, 'Account unavailable.')
-      if (product.purchase_limit !== 'none') {
-        // A subscription is owned only while a paid period lasts, so a lapsed member can rejoin.
-        const recurring = offer.billing === 'monthly'
-        const [owned] = await tx`select 1 from entitlement_grants g
-          where g.account=${account} and g.product=${entitlement}
-          and (${!recurring} or (g.ends_at>${at} and not exists(select 1 from entitlement_revocations r where r.source=g.source)))`
-        if (owned) throw new AccountError(409, 'You already own this.')
-      }
-      if (exclusive) {
-        const [live] =
-          await tx`select o.id,o.status,a.checkout_url,a.expires_at from payment_orders o
-          left join payment_attempts a on a.order_id=o.id and a.status='open'
-          where o.exclusive_key=${exclusive} and o.status in ('open','paid','fulfilled','disputed','review')`
-        if (live) {
-          if (live.status !== 'open')
-            throw new AccountError(409, 'This purchase is being processed.')
-          // An unexpired page for the same item is reused instead of opening a second payment.
-          if (live.checkout_url && new Date(live.expires_at).getTime() > at.getTime() + 60_000)
-            return { url: String(live.checkout_url), order: String(live.id) }
-          await tx`update payment_attempts set status='expired',updated_at=${at} where order_id=${live.id} and status in ('creating','open')`
-          await tx`update payment_orders set status='expired',status_reason='superseded',exclusive_key=null,updated_at=${at} where id=${live.id}`
+    let reuse: string | null
+    try {
+      reuse = await this.sql.begin(async (tx) => {
+        const [owner] =
+          await tx`select 1 from profiles where id=${account} and closed_at is null for update`
+        if (!owner) throw new AccountError(404, 'Account unavailable.')
+        if (product.purchase_limit !== 'none') {
+          // A subscription is owned only while a paid period lasts, so a lapsed member can rejoin.
+          const recurring = offer.billing === 'monthly'
+          const [owned] = await tx`select 1 from entitlement_grants g
+            where g.account=${account} and g.product=${entitlement}
+            and (${!recurring} or (g.ends_at>${at} and not exists(select 1 from entitlement_revocations r where r.source=g.source)))`
+          if (owned) throw new AccountError(409, 'You already own this.')
         }
-      } else {
-        const [row] =
-          await tx`select count(*)::int open from payment_orders where account=${account} and status='open' and mode=${this.mode}`
-        if (Number(row?.open ?? 0) >= maxOpenOrders)
-          throw new AccountError(429, 'Finish or close your open checkouts first.')
+        if (exclusive) {
+          const [live] =
+            await tx`select o.id,o.status,a.status attempt,a.checkout_url,a.expires_at,a.created_at from payment_orders o
+            left join payment_attempts a on a.order_id=o.id and a.status in ('creating','open')
+            where o.exclusive_key=${exclusive} and o.status in ('open','paid','fulfilled','disputed','review')`
+          if (live) {
+            if (live.status !== 'open')
+              throw new AccountError(409, 'This purchase is being processed.')
+            // Another request is opening this checkout right now. Share its page when it is ready.
+            if (
+              live.attempt === 'creating' &&
+              at.getTime() - new Date(live.created_at).getTime() < staleCreationMs
+            )
+              return String(live.id)
+            // An unexpired page for the same item is reused instead of opening a second payment.
+            if (live.checkout_url && new Date(live.expires_at).getTime() > at.getTime() + 60_000)
+              return String(live.id)
+            await tx`update payment_attempts set status='expired',updated_at=${at} where order_id=${live.id} and status in ('creating','open')`
+            await tx`update payment_orders set status='expired',status_reason='superseded',exclusive_key=null,updated_at=${at} where id=${live.id}`
+          }
+        } else {
+          const [row] =
+            await tx`select count(*)::int open from payment_orders where account=${account} and status='open' and mode=${this.mode}`
+          if (Number(row?.open ?? 0) >= maxOpenOrders)
+            throw new AccountError(429, 'Finish or close your open checkouts first.')
+        }
+        await tx`insert into payment_orders(id,account,product,season,entitlement_product,provider,mode,amount_minor,currency,status,exclusive_key,request_key,created_at,updated_at)
+          values(${order},${account},${offerId},${season},${entitlement},${this.provider.name},${this.mode},
+            ${Number(product.amount_minor)},${String(product.currency)},'open',${exclusive},${requestKey},${at},${at})`
+        await tx`insert into payment_attempts(id,order_id,status,created_at,expires_at,updated_at)
+          values(${attempt},${order},'creating',${at},${expiresAt},${at})`
+        return null
+      })
+    } catch (error) {
+      // The same confirmation arrived twice at once. The first request owns the order.
+      if (
+        requestKey &&
+        (error as { constraint_name?: string }).constraint_name === 'order_request'
+      ) {
+        const [prior] = await this
+          .sql`select id from payment_orders where account=${account} and request_key=${requestKey}`
+        if (prior) return this.resume(String(prior.id))
       }
-      await tx`insert into payment_orders(id,account,product,season,entitlement_product,provider,mode,amount_minor,currency,status,exclusive_key,created_at,updated_at)
-        values(${order},${account},${offerId},${season},${entitlement},${this.provider.name},${this.mode},
-          ${Number(product.amount_minor)},${String(product.currency)},'open',${exclusive},${at},${at})`
-      await tx`insert into payment_attempts(id,order_id,status,created_at,expires_at,updated_at)
-        values(${attempt},${order},'creating',${at},${expiresAt},${at})`
-      return null
-    })
-    if (reuse) return reuse
+      throw error
+    }
+    if (reuse) return this.resume(reuse)
     const [customer] = await this
       .sql`select customer from payment_customers where account=${account} and provider=${this.provider.name} and mode=${this.mode}`
     const back = (result: string) =>
-      `${this.publicOrigin}/?checkout=${result}&order=${encodeURIComponent(order)}`
+      `${this.publicOrigin}/?purchase=${encodeURIComponent(order)}&result=${result}`
+    let session: CheckoutSession | undefined
     try {
-      const session = await this.provider.createCheckout({
+      session = await this.provider.createCheckout({
         order,
         attempt,
         account,
@@ -184,18 +370,57 @@ export class PaymentStore {
         cancelUrl: back('cancel'),
         expiresAt,
       })
+      // The created session must charge this order's amount in this deployment's mode.
+      if (
+        session.livemode !== (this.mode === 'live') ||
+        session.amountSubtotal !== Number(product.amount_minor) ||
+        session.currency !== String(product.currency) ||
+        !session.url.startsWith(checkoutOrigin + '/')
+      )
+        throw new AccountError(503, 'Checkout is unavailable. No payment was taken.')
       await this
         .sql`update payment_attempts set status='open',provider_session=${session.id},checkout_url=${session.url},
         expires_at=${session.expiresAt},updated_at=${this.now()} where id=${attempt}`
-      return { url: session.url, order }
+      return { order, url: session.url, expiresAt: session.expiresAt.toISOString() }
     } catch (error) {
+      if (session) await this.provider.expireCheckout(session.id).catch(() => {})
       const failed = this.now()
       await this
-        .sql`update payment_attempts set status='failed',updated_at=${failed} where id=${attempt}`
+        .sql`update payment_attempts set status='failed',provider_session=${session?.id ?? null},updated_at=${failed} where id=${attempt}`
       await this
         .sql`update payment_orders set status='failed',status_reason='checkout unavailable',exclusive_key=null,updated_at=${failed} where id=${order}`
       if (error instanceof AccountError) throw error
       throw new AccountError(503, 'Checkout is unavailable. No payment was taken.')
+    }
+  }
+
+  /** The hosted page of an order that already exists, waiting briefly while it is being created. */
+  private async resume(order: string): Promise<CheckoutLink> {
+    await this.awaitOpening(order)
+    const [row] = await this.sql`select o.status,a.checkout_url,a.expires_at from payment_orders o
+      left join payment_attempts a on a.order_id=o.id and a.status='open'
+      where o.id=${order}`
+    if (row?.status === 'open' && row.checkout_url)
+      return {
+        order,
+        url: String(row.checkout_url),
+        expiresAt: new Date(row.expires_at).toISOString(),
+      }
+    if (row?.status === 'failed')
+      throw new AccountError(503, 'Checkout is unavailable. No payment was taken.')
+    throw new AccountError(409, 'This checkout has already closed. Start a new purchase.')
+  }
+
+  /** Polls while a concurrent request creates the provider session for `order`. */
+  private async awaitOpening(order: string) {
+    const deadline = Date.now() + openingWaitMs
+    for (;;) {
+      const [a] = await this
+        .sql`select 1 from payment_attempts where order_id=${order} and status='creating'`
+      if (!a) return
+      if (Date.now() > deadline)
+        throw new AccountError(409, 'Checkout is still opening. Try again in a moment.')
+      await new Promise((r) => setTimeout(r, 150))
     }
   }
 
@@ -219,6 +444,7 @@ export class PaymentStore {
     }
     const recurring = offer.billing === 'monthly' ? 'month' : null
     if (
+      price.livemode !== (this.mode === 'live') ||
       !price.active ||
       price.unitAmount !== amount ||
       price.currency !== currency ||

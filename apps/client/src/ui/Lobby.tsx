@@ -21,6 +21,7 @@ import { usesLabel } from '../game/arena-hud'
 import type { PresentationSettings } from '../game/preferences'
 import { loadDirectory, prepareEntry, type ArenaEntry } from '../network/lobby'
 import { FieldDialog } from './FieldDialog'
+import { clearPurchaseReturn, purchaseReturn } from '../network/payments'
 import type { FieldSection } from './FieldBook'
 import { ModeSelection } from './ModeSelection'
 import { modeChoice, type LobbyMode } from '../game/lobby-modes'
@@ -35,6 +36,9 @@ const Collection = lazy(() => import('./Collection').then((m) => ({ default: m.C
 const BattlePass = lazy(() => import('./BattlePass').then((m) => ({ default: m.BattlePass })))
 const Missions = lazy(() => import('./Missions').then((m) => ({ default: m.Missions })))
 const Shop = lazy(() => import('./Shop').then((m) => ({ default: m.Shop })))
+const PurchaseStatus = lazy(() =>
+  import('./PurchaseStatus').then((m) => ({ default: m.PurchaseStatus })),
+)
 const SeasonalEvents = lazy(() =>
   import('./SeasonalEvents').then((m) => ({ default: m.SeasonalEvents })),
 )
@@ -44,6 +48,7 @@ type Panel =
   | 'Create private room'
   | 'Join room'
   | 'How to play'
+  | 'Purchase status'
   | ProgressPanel
 export function Lobby({
   settings,
@@ -77,8 +82,14 @@ export function Lobby({
   const [code, setCode] = useState(
     () => new URL(location.href).searchParams.get('room')?.trim().toUpperCase() ?? '',
   )
+  // Stripe returns the player here with the order in the address. The server decides its status.
+  const [purchase] = useState(purchaseReturn)
   const [panel, setPanel] = useState<Panel | null>(() =>
-    new URL(location.href).searchParams.has('room') ? 'Join room' : null,
+    purchase
+      ? 'Purchase status'
+      : new URL(location.href).searchParams.has('room')
+        ? 'Join room'
+        : null,
   )
   const [options, setOptions] = useState({ ...defaultPrivateSettings })
   const [password, setPassword] = useState('')
@@ -125,9 +136,17 @@ export function Lobby({
     setBusy(false)
     setError('')
     setPanel(null)
+    if (panel === 'Purchase status') clearPurchaseReturn()
     if (
       panel &&
-      ['Collection', 'Shop', 'Missions', 'Achievements', 'Login rewards'].includes(panel)
+      [
+        'Collection',
+        'Shop',
+        'Missions',
+        'Achievements',
+        'Login rewards',
+        'Purchase status',
+      ].includes(panel)
     )
       refreshAccount()
   }
@@ -538,6 +557,20 @@ export function Lobby({
                 {busy ? 'Joining…' : 'Join arena'}
               </button>
             </form>
+          )}
+          {panel === 'Purchase status' && purchase && (
+            <Suspense fallback={<p role="status">Checking your purchase…</p>}>
+              <PurchaseStatus
+                order={purchase.order}
+                result={purchase.result}
+                close={close}
+                shop={() => {
+                  clearPurchaseReturn()
+                  refreshAccount()
+                  openPanel('Shop')
+                }}
+              />
+            </Suspense>
           )}
           {panel === 'Shop' && (
             <Suspense fallback={<p role="status">Loading shop…</p>}>

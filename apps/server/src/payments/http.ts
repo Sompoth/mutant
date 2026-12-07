@@ -9,7 +9,9 @@ import { WebhookSignatureError } from './stripe-provider.js'
 
 /** Stripe events are a few kilobytes. Anything larger is refused before verification. */
 const maxWebhookBytes = 64 * 1024
-const orderPath = /^\/payments\/orders\/([0-9a-f-]{36})$/
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const orderPath =
+  /^\/payments\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(cancel))?$/
 
 /**
  * `/payments/*`. With payments disabled, the catalog still lists proposed prices as unavailable and
@@ -27,7 +29,7 @@ export class PaymentsHttp {
     res.setHeader('Cache-Control', 'no-store')
     try {
       if (req.method === 'GET' && path === '/payments/catalog') {
-        res.end(JSON.stringify(await this.catalog()))
+        res.end(JSON.stringify(await this.catalog(req)))
         return
       }
       if (!this.store) throw new AccountError(404, 'Payments are not available.')
@@ -35,23 +37,36 @@ export class PaymentsHttp {
         res.end(JSON.stringify({ received: true, outcome: await this.webhook(req, this.store) }))
         return
       }
-      const order = orderPath.exec(path)?.[1]
-      if (req.method === 'GET' && order) {
+      const order = orderPath.exec(path)
+      if (order && req.method === 'GET' && !order[2]) {
         const account = await this.purchaser(req)
-        res.end(JSON.stringify(await this.store.order(account, order)))
+        await rateLimit(this.sql, 'order-status', account, 240, 600)
+        res.end(JSON.stringify(await this.store.status(account, order[1]!)))
+        return
+      }
+      if (order && req.method === 'POST' && order[2] === 'cancel') {
+        const data = await payload(req)
+        if (Object.keys(data).length) throw new AccountError(400, 'Invalid cancel request.')
+        const account = await this.purchaser(req)
+        await rateLimit(this.sql, 'checkout-cancel', account, 30, 600)
+        res.end(JSON.stringify(await this.store.cancel(account, order[1]!)))
         return
       }
       if (req.method === 'POST' && path === '/payments/checkout') {
         const data = await payload(req)
-        const keys = Object.keys(data)
+        const allowed = ['offer', 'season', 'quantity', 'requestId']
         if (
           typeof data.offer !== 'string' ||
           !/^[a-z0-9][a-z0-9.-]{1,59}$/.test(data.offer) ||
           ('season' in data &&
             (typeof data.season !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(data.season))) ||
-          keys.some((k) => k !== 'offer' && k !== 'season')
+          // One unit per checkout. Larger amounts are separate offers with their own prices.
+          ('quantity' in data && data.quantity !== 1) ||
+          ('requestId' in data &&
+            (typeof data.requestId !== 'string' || !uuid.test(data.requestId))) ||
+          Object.keys(data).some((k) => !allowed.includes(k))
         )
-          // Prices, quantities and rewards are never accepted from the client.
+          // Prices, currencies and rewards are never accepted from the client.
           throw new AccountError(400, 'Invalid checkout request.')
         const account = await this.purchaser(req)
         await rateLimit(this.sql, 'checkout', account, 10, 600)
@@ -59,6 +74,7 @@ export class PaymentsHttp {
           account,
           data.offer,
           typeof data.season === 'string' ? data.season : null,
+          typeof data.requestId === 'string' ? data.requestId : null,
         )
         this.log('checkout_opened', { offer: data.offer, mode: this.store.mode })
         res.end(JSON.stringify(checkout))
@@ -103,9 +119,18 @@ export class PaymentsHttp {
     return String(row.account)
   }
 
-  private async catalog() {
-    if (this.store)
-      return { enabled: true, mode: this.store.mode, offers: await this.store.catalog() }
+  private async catalog(req: IncomingMessage) {
+    if (this.store) {
+      const offers = await this.store.catalog()
+      // A signed-in purchaser also learns which limited offers they already hold.
+      const account = await this.purchaser(req).catch(() => null)
+      const owned = account ? await this.store.ownedOffers(account) : new Set<string>()
+      return {
+        enabled: true,
+        mode: this.store.mode,
+        offers: offers.map((o) => ({ ...o, owned: owned.has(o.id) })),
+      }
+    }
     const rows = await this.sql`select * from commercial_products order by amount_minor,id`
     return {
       enabled: false,
@@ -118,6 +143,7 @@ export class PaymentsHttp {
         billing: String(r.billing),
         limit: String(r.purchase_limit),
         purchasable: false,
+        owned: false,
       })),
     }
   }

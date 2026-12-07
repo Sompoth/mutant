@@ -1,12 +1,16 @@
 import Stripe from 'stripe'
 import type { PaymentConfig } from './config.js'
-import type {
-  CheckoutOutcome,
-  CheckoutRequest,
-  CheckoutSession,
-  PaymentEvent,
-  PaymentProvider,
-  ProviderPrice,
+import {
+  allowedPaymentMethods,
+  checkoutOrigin,
+  type CheckoutOutcome,
+  type CheckoutRequest,
+  type CheckoutSession,
+  type CheckoutSnapshot,
+  type PaymentEvent,
+  type PaymentProvider,
+  type ProviderPrice,
+  type WebhookEndpointView,
 } from './provider.js'
 
 const idOf = (value: string | { id: string } | null | undefined) =>
@@ -34,12 +38,17 @@ export class StripeProvider implements PaymentProvider {
       })
   }
 
+  readonly apiVersion = Stripe.API_VERSION
+
   async createCheckout(r: CheckoutRequest): Promise<CheckoutSession> {
-    const metadata = { order: r.order, offer: r.offer }
+    // Internal identifiers only. Names, emails and addresses stay out of Stripe metadata.
+    const metadata = { order: r.order, offer: r.offer, account: r.account }
     const session = await this.stripe.checkout.sessions.create(
       {
         mode: r.subscription ? 'subscription' : 'payment',
         line_items: [{ price: r.priceId, quantity: 1 }],
+        // API 2026-09-30 and later replace `payment_method_types` with this filter.
+        allowed_payment_method_types: [...allowedPaymentMethods],
         client_reference_id: r.order,
         metadata,
         ...(r.customer
@@ -57,14 +66,49 @@ export class StripeProvider implements PaymentProvider {
       },
       { idempotencyKey: 'checkout-' + r.attempt },
     )
-    if (!session.url) throw Error('Checkout session has no hosted URL.')
-    return { id: session.id, url: session.url, expiresAt: new Date(session.expires_at * 1000) }
+    if (!session.url?.startsWith(checkoutOrigin + '/'))
+      throw Error('Checkout session has no hosted Stripe URL.')
+    return {
+      id: session.id,
+      url: session.url,
+      expiresAt: new Date(session.expires_at * 1000),
+      livemode: session.livemode,
+      amountSubtotal: session.amount_subtotal ?? null,
+      currency: session.currency ?? null,
+    }
+  }
+
+  async retrieveCheckout(id: string) {
+    return snapshot(await this.stripe.checkout.sessions.retrieve(id))
+  }
+
+  async expireCheckout(id: string) {
+    try {
+      return snapshot(await this.stripe.checkout.sessions.expire(id))
+    } catch (error) {
+      // Only an open session can expire. A completed or expired one is reported as it stands.
+      if (!(error instanceof Stripe.errors.StripeInvalidRequestError)) throw error
+      return this.retrieveCheckout(id)
+    }
+  }
+
+  async webhookEndpoints(): Promise<WebhookEndpointView[]> {
+    const endpoints: WebhookEndpointView[] = []
+    for await (const e of this.stripe.webhookEndpoints.list({ limit: 100 }))
+      endpoints.push({
+        url: e.url,
+        enabled: e.status === 'enabled',
+        events: e.enabled_events,
+        apiVersion: e.api_version ?? null,
+      })
+    return endpoints
   }
 
   async retrievePrice(id: string): Promise<ProviderPrice> {
     const price = await this.stripe.prices.retrieve(id)
     return {
       id: price.id,
+      livemode: price.livemode,
       active: price.active,
       currency: price.currency,
       unitAmount: price.unit_amount,
@@ -173,6 +217,12 @@ export function normalizeStripeEvent(event: Stripe.Event): PaymentEvent {
     default:
       return { ...envelope, kind: 'ignored' }
   }
+}
+
+function snapshot(s: Stripe.Checkout.Session): CheckoutSnapshot {
+  const status: CheckoutSnapshot['status'] =
+    s.status === 'complete' ? 'complete' : s.status === 'expired' ? 'expired' : 'open'
+  return { status, livemode: s.livemode, outcome: checkout(s) }
 }
 
 function checkout(s: Stripe.Checkout.Session): CheckoutOutcome {
