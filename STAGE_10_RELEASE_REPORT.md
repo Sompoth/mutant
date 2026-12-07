@@ -108,7 +108,9 @@ Ranked Duel with independent registered sessions is covered by [ranked.spec.ts](
 
 The full browser suite covers movement, splitting, food and enemy absorption, hazard splitting, ejection, abilities, counter-tools and merging.
 
-The previous production-only absorption problem was rerun in real browsers with the mouse, under netem latency and packet loss, at the production policy (lag compensation capped at 100 ms). Six RTTs (0, 50, 100, 200, 350, 500 ms) × ten scenarios: all 60 passed. Every server kill produced one confirmed consume receipt in the attacker's browser, and no escaping or defended target was absorbed.
+The previous production-only absorption problem was rerun in real browsers with the mouse, under netem latency and packet loss, with lag compensation capped at 100 ms. Six RTTs (0, 50, 100, 200, 350, 500 ms) × ten scenarios: all 60 passed.
+
+**Correction (December 7, 2026).** This section first called 100 ms the production policy. That was wrong. Since `7b635af`, production runs the 600 ms default (`LAG_COMPENSATION_MS=600`, confirmed in the running container). A later run at 600 ms covered four scenarios (`rush-ai`, `parallel-ai`, `pursuit-ai`, `escape`) at 0, 50, 100, 200 and 350 ms, one pass each. No escaping target was absorbed, and every kill was made while the cells touched. The other six scenarios have not been rerun at 600 ms. Every server kill produced one confirmed consume receipt in the attacker's browser, and no escaping or defended target was absorbed.
 
 While running it, a harness defect was found and fixed: the probe counted only consume events the client had not already predicted, so a predicted and then confirmed kill looked like a missing receipt. It now reads the server's receipts from the frames the browser receives. The game code was not changed.
 
@@ -122,6 +124,8 @@ While running it, a harness defect was found and fixed: the probe counted only c
 | 350 ms         | 790 ms                                     | 42 ms (target absorbed) |
 
 The candidate is better in every row, but the mismatch is not gone. It needs its own prediction work.
+
+These figures were measured with lag compensation capped at 100 ms. At production's 600 ms, the released build's longest `rush-ai` false overlap was 0, 0, 0, 160 and 237 ms at 0, 50, 100, 200 and 350 ms RTT, from one pass each, so run-to-run variation is large.
 
 ## Performance results
 

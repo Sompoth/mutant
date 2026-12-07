@@ -39,8 +39,18 @@ export interface DuelDraw {
   owner: number
   cells: ViewedPose[]
   rival: ViewedPose | null
+  /** The rival is claimed by a local prediction, so the renderer does not draw it. */
+  claimed?: boolean
   guards: number[]
   camera: Point & { zoom: number }
+}
+/** A rival absorption the browser predicted, and how the host settled it. */
+export interface PredictedConsume {
+  target: number
+  at: number
+  tick: number
+  outcome?: 'confirmed' | 'rejected'
+  settledAt?: number
 }
 export interface ObservedConsume {
   tick: number
@@ -82,6 +92,11 @@ interface InspectedSession {
     acknowledged: number
     pending: number
     correction: number | null
+    interactions: {
+      claimed(id: number): boolean
+      add(entry: { kind: string; target?: number; tick: number }, now: number): unknown
+      settle(p: { kind: string; target?: number }, outcome: string, now: number): boolean
+    }
   }
   onFeedback(listener: (event: ArenaEvent) => void): () => void
   cursor: Point | null
@@ -109,6 +124,7 @@ declare global {
       aim(): Point | null
       screen(point: Point): Point
       consumes: ObservedConsume[]
+      predictions: PredictedConsume[]
       graphics: { context: string; renderer: string | null }
       visible(id: number): { tick: number; present: boolean }
       owner: number
@@ -232,6 +248,7 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
       target: 0,
       draws: [] as DuelDraw[],
       consumes: [] as ObservedConsume[],
+      predictions: [] as PredictedConsume[],
       visible(id: number) {
         return { tick: live.world.arena.tick, present: live.world.arena.entities.has(id) }
       },
@@ -457,6 +474,31 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
         if (probe.consumes.length > 64) probe.consumes.shift()
       }
     })
+    // Observe rival-absorption predictions without changing them: a rejected one pops the rival back.
+    const claims = live.replica.interactions
+    const add = claims.add.bind(claims),
+      settle = claims.settle.bind(claims)
+    const open = new Map<unknown, PredictedConsume>()
+    claims.add = (entry, now) => {
+      const stored = add(entry, now)
+      if (stored && entry.kind === 'consume' && entry.target !== undefined) {
+        const record = { target: entry.target, at: performance.now(), tick: entry.tick }
+        probe.predictions.push(record)
+        open.set(stored, record)
+        if (probe.predictions.length > 64) probe.predictions.shift()
+      }
+      return stored
+    }
+    claims.settle = (p, outcome, now) => {
+      const settled = settle(p, outcome, now)
+      const record = open.get(p)
+      if (settled && record) {
+        record.outcome = outcome as 'confirmed' | 'rejected'
+        record.settledAt = performance.now()
+        open.delete(p)
+      }
+      return settled
+    }
     canvas.setAttribute('data-profile', '')
     let hit: string | null = null
     document.addEventListener(
@@ -495,6 +537,7 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
         rtt: live.network.ping,
         cells: Array.from(live.displayCells(), sample),
         rival: c?.kind === 'cell' ? sample(c) : null,
+        claimed: live.replica.interactions.claimed(probe.target),
         guards: [...live.guards],
         camera: { ...live.camera },
       })

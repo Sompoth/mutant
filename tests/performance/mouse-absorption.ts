@@ -17,7 +17,12 @@ import { readArenaOptions } from '../../apps/server/src/config.js'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { openArenaSite } from '../browser/arena-site.js'
 import { netemLink } from './netem-link.js'
-import { observeDraws, type DuelDraw, type ObservedConsume } from './duel-render-probe.js'
+import {
+  observeDraws,
+  type DuelDraw,
+  type ObservedConsume,
+  type PredictedConsume,
+} from './duel-render-probe.js'
 
 // A release archive can supply the exact compiled authority under investigation.
 const archived = process.env.DUEL_RUNTIME
@@ -86,7 +91,7 @@ function compare(draws: DuelDraw[], ticks: HostTick[]) {
   const lookup = new Map(ticks.map((row) => [row.tick, row]))
   for (const draw of draws) {
     while (hostIndex + 1 < ticks.length && ticks[hostIndex + 1]!.t <= draw.t) hostIndex++
-    const pair = draw.rival
+    const pair = draw.claimed ? null : draw.rival
     if (!pair) {
       since = 0
       continue
@@ -516,6 +521,21 @@ try {
           const graphics: Window['duelTrace']['graphics'] = await a.evaluate(
             () => window.duelTrace.graphics,
           )
+          const predictions: PredictedConsume[] = await a.evaluate(
+            (id) => window.duelTrace.predictions.splice(0).filter((p) => p.target === id),
+            prey.id,
+          )
+          const rejected = predictions.filter((p) => p.outcome === 'rejected')
+          const rewinds: Record<string, number> = {}
+          for (const d of contacts)
+            if (d.rewind) {
+              const key = d.rewind.reason ?? 'eligible'
+              rewinds[key] = (rewinds[key] ?? 0) + 1
+            }
+          // Positive: the host absorbed a rival whose current body no longer touched the attacker.
+          const separationAtKill = resolved.map((d) =>
+            Math.round(d.current.distance - d.attacker.radius - d.target.radius),
+          )
           const result = {
             rtt,
             cap,
@@ -525,6 +545,13 @@ try {
             graphics,
             decisions: contacts.length,
             accepted: resolved.length,
+            outcomes: resolved.map((d) => d.outcome),
+            separationAtKill,
+            rewinds,
+            predicted: predictions.length,
+            predictionConfirmed: predictions.filter((p) => p.outcome === 'confirmed').length,
+            predictionRejected: rejected.length,
+            popBackMs: rejected.map((p) => Math.round(p.settledAt! - p.at)),
             reason: [...new Set(contacts.map((d) => d.current.reason ?? d.outcome))],
             ...frameMetrics,
             drop: await link.stats(),
@@ -542,45 +569,55 @@ try {
             JSON.stringify({ result, ticks, draws, observer, failures }),
           )
           console.log(JSON.stringify(result))
-          assert.equal(kills, resolved.length, 'one definitive host decision per transfer')
-          if (['stationary', 'moving', 'defense', 'split', 'contact-ai'].includes(name))
-            assert.equal(kills, 1, name + ' must resolve once')
-          if (name === 'contact-ai') {
-            assert.equal(resolved[0]?.outcome, 'endpoint')
-            assert.equal(resolved[0]?.tick, ticks[0]?.tick, 'First eligible host tick')
+          try {
+            verify()
+          } catch (error) {
+            // A variant under measurement may change outcomes the release assertions pin down.
+            if (!process.env.DUEL_SOFT) throw error
+            console.log(JSON.stringify({ rtt, cap, name, assertion: (error as Error).message }))
           }
-          if (name === 'escape') assert.equal(kills, 0, 'escaping opponent')
-          assert(
-            resolved.every(
-              (d) =>
-                d.current.reason !== 'target-defending' && d.current.reason !== 'target-protected',
-            ),
-          )
-          assert(
-            !contacts.some((d) => !d.current.reason && d.outcome !== 'endpoint'),
-            'valid endpoint lost',
-          )
-          assert.equal(result.deaths, kills)
-          assert.equal(
-            consumeReceipts.length,
-            kills,
-            'One confirmed browser consume receipt per killed cell',
-          )
-          if (kills) {
-            assert.equal(result.consumes, 1)
-            assert(draws.at(-1)?.rival === null, 'absorbed entity remained on screen')
-            const win = resolved[0]!,
-              final = ticks.find((s) => s.tick === win.tick)!,
-              winner = final.attacker.find((c) => c.id === win.attacker.id)!
-            assert.equal(
-              final.transferRadius,
-              radiusForMass(win.attacker.mass + win.target.mass),
-              'exact mass at the authoritative consume receipt',
+          function verify() {
+            assert.equal(kills, resolved.length, 'one definitive host decision per transfer')
+            if (['stationary', 'moving', 'defense', 'split', 'contact-ai'].includes(name))
+              assert.equal(kills, 1, name + ' must resolve once')
+            if (name === 'contact-ai') {
+              assert.equal(resolved[0]?.outcome, 'endpoint')
+              assert.equal(resolved[0]?.tick, ticks[0]?.tick, 'First eligible host tick')
+            }
+            if (name === 'escape') assert.equal(kills, 0, 'escaping opponent')
+            assert(
+              resolved.every(
+                (d) =>
+                  d.current.reason !== 'target-defending' &&
+                  d.current.reason !== 'target-protected',
+              ),
             )
             assert(
-              Math.abs(winner.mass - (win.attacker.mass + win.target.mass)) < 1,
-              'mass granted once, within per-tick metabolism',
+              !contacts.some((d) => !d.current.reason && d.outcome !== 'endpoint'),
+              'valid endpoint lost',
             )
+            assert.equal(result.deaths, kills)
+            assert.equal(
+              consumeReceipts.length,
+              kills,
+              'One confirmed browser consume receipt per killed cell',
+            )
+            if (kills) {
+              assert.equal(result.consumes, 1)
+              assert(draws.at(-1)?.rival === null, 'absorbed entity remained on screen')
+              const win = resolved[0]!,
+                final = ticks.find((s) => s.tick === win.tick)!,
+                winner = final.attacker.find((c) => c.id === win.attacker.id)!
+              assert.equal(
+                final.transferRadius,
+                radiusForMass(win.attacker.mass + win.target.mass),
+                'exact mass at the authoritative consume receipt',
+              )
+              assert(
+                Math.abs(winner.mass - (win.attacker.mass + win.target.mass)) < 1,
+                'mass granted once, within per-tick metabolism',
+              )
+            }
           }
         }
       } finally {
