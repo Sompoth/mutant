@@ -19,6 +19,7 @@ import {
   fulfillmentSchema,
   paymentSchema,
   seedCommercialProducts,
+  disableUnreleasedOffers,
 } from '../payments/schema.js'
 
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
@@ -211,6 +212,11 @@ export async function migrate(
       // The admin portal: admins by email, the append-only audit log and operator settings.
       await tx.unsafe(adminSchema)
       await tx`insert into schema_versions(version) values(21)`
+    }
+    if (!versions.some((v) => v.version === 22)) {
+      // Stage 11.4: offers the game cannot deliver yet are switched off with a recorded change.
+      await disableUnreleasedOffers(tx, clock())
+      await tx`insert into schema_versions(version) values(22)`
     }
   })
 }

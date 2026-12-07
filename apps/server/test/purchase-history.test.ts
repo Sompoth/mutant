@@ -7,10 +7,13 @@ import { createGameServer } from '../src/server.js'
 import { PaymentStore } from '../src/payments/orders.js'
 import { StripeProvider } from '../src/payments/stripe-provider.js'
 import { subscribedEvents, webhookPath } from '../src/payments/provider.js'
+import { disableUnreleasedOffers } from '../src/payments/schema.js'
 
 const origin = 'https://playmutant.io'
 const mapped = new Map(
-  commercialOffers.filter((o) => o.enabledByDefault).map((o) => [o.id, fakePriceIds.get(o.id)!]),
+  commercialOffers
+    .filter((o) => o.enabledByDefault || o.id === 'room.customization')
+    .map((o) => [o.id, fakePriceIds.get(o.id)!]),
 )
 interface HistoryEntry {
   id: string
@@ -203,6 +206,38 @@ describe('purchase history', () => {
       headers: { cookie: alice.cookie },
     })
     expect(bad.status).toBe(400)
+  })
+
+  it('never lists or sells an unreleased offer, even when enabled with a mapped price', async () => {
+    const base = await serve()
+    const buyer = await verifiedBuyer()
+    // An operator enabling it by mistake changes nothing: the catalog declares it unreleased.
+    await db.sql`update commercial_products set enabled=true where id='room.customization'`
+    try {
+      const catalog = (await (
+        await fetch(base + '/payments/catalog', { headers: { cookie: buyer.cookie } })
+      ).json()) as { offers: { id: string }[] }
+      expect(catalog.offers.map((o) => o.id)).not.toContain('room.customization')
+      expect(catalog.offers.map((o) => o.id)).toContain('membership.vip')
+      const r = await post(base, '/payments/checkout', buyer.cookie, {
+        offer: 'room.customization',
+        quantity: 1,
+        requestId: randomUUID(),
+      })
+      expect(r.status).toBe(409)
+      expect(fake.creates.some((c) => c.params.metadata_offer === 'room.customization')).toBe(false)
+    } finally {
+      await db.sql`update commercial_products set enabled=false where id='room.customization'`
+    }
+    // Migration 22 switches it off in a database seeded while it was enabled, with a recorded change.
+    await db.sql`update commercial_products set enabled=true where id='room.customization'`
+    await db.sql.begin((tx) => disableUnreleasedOffers(tx, new Date()))
+    const [product] =
+      await db.sql`select enabled from commercial_products where id='room.customization'`
+    expect(product!.enabled).toBe(false)
+    const [change] = await db.sql`select reason,enabled from commercial_product_changes
+      where product='room.customization' order by id desc limit 1`
+    expect(change).toMatchObject({ reason: 'not yet released', enabled: false })
   })
 
   it('hides a testers-only sandbox from ordinary players and shows it to admins', async () => {

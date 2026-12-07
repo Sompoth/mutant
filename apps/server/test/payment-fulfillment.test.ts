@@ -154,13 +154,7 @@ describe('purchase fulfillment', () => {
     expect(before.tiers.slice(0, 4).map((t) => t.premium.state)).toEqual(
       Array(4).fill('premium-required'),
     )
-    const offers = [
-      'crystals.pack-500',
-      'bundle.starter',
-      'bundle.legendary',
-      premiumPassOffer,
-      'room.customization',
-    ]
+    const offers = ['crystals.pack-500', 'bundle.starter', 'bundle.legendary', premiumPassOffer]
     for (const offer of offers) {
       const { order, session } = await open(buyer.cookie, offer)
       const r = await deliver('checkout.session.completed', fake.pay(session.id))
@@ -181,9 +175,7 @@ describe('purchase fulfillment', () => {
     const entitlements = (
       await db.sql`select product from entitlement_grants where account=${buyer.account}`
     ).map((r) => String(r.product))
-    expect(entitlements).toEqual(
-      expect.arrayContaining(['room.customization', 'battle-pass.' + season.id]),
-    )
+    expect(entitlements).toEqual(expect.arrayContaining(['battle-pass.' + season.id]))
     // Premium unlocks the premium rewards of tiers already earned.
     const after = await restarted.battlePass(buyer.account, season.id)
     expect(after.premium).toBe(true)
@@ -225,7 +217,7 @@ describe('purchase fulfillment', () => {
       status_reason: 'line item mismatch',
     })
     // Stripe's record shows another product's price.
-    const swapped = await open(buyer.cookie, 'room.customization')
+    const swapped = await open(buyer.cookie, 'crystals.pack-1200')
     fake.lineItems.set(swapped.session.id, [
       { price: mapped.get('crystals.pack-500')!, quantity: 1 },
     ])

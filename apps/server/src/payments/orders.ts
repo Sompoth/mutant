@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { commercialOffersById, entitlementProduct, premiumPassOffer } from '@mutant-io/game-config'
+import {
+  commercialOffersById,
+  entitlementProduct,
+  premiumPassOffer,
+  releasedOffer,
+} from '@mutant-io/game-config'
 import type { Sql, TransactionSql } from 'postgres'
 import { AccountError } from '../progression/contracts.js'
 import { fulfillProductIn } from '../progression/shop.js'
@@ -169,21 +174,24 @@ export class PaymentStore {
     const rows = await this.sql`select p.*,m.provider_price from commercial_products p
       left join commercial_price_mappings m on m.product=p.id and m.mode=${this.mode} and m.provider=${this.provider.name}
       order by p.amount_minor,p.id`
-    return rows.map((r) => ({
-      id: String(r.id),
-      name: String(r.name),
-      amountMinor: Number(r.amount_minor),
-      currency: String(r.currency),
-      billing: String(r.billing),
-      limit: String(r.purchase_limit),
-      purchasable:
-        this.checkoutEnabled &&
-        !!this.setup?.ok &&
-        !!r.enabled &&
-        !!r.provider_price &&
-        this.priceIds.has(String(r.id)) &&
-        !this.unavailable.has(String(r.id)),
-    }))
+    // Unreleased offers are not listed at all, whatever their stored state.
+    return rows
+      .filter((r) => releasedOffer(String(r.id)))
+      .map((r) => ({
+        id: String(r.id),
+        name: String(r.name),
+        amountMinor: Number(r.amount_minor),
+        currency: String(r.currency),
+        billing: String(r.billing),
+        limit: String(r.purchase_limit),
+        purchasable:
+          this.checkoutEnabled &&
+          !!this.setup?.ok &&
+          !!r.enabled &&
+          !!r.provider_price &&
+          this.priceIds.has(String(r.id)) &&
+          !this.unavailable.has(String(r.id)),
+      }))
   }
 
   /**
@@ -378,7 +386,7 @@ export class PaymentStore {
     const at = this.now()
     const [product] = await this.sql`select * from commercial_products where id=${offerId}`
     const priceId = this.priceIds.get(offerId)
-    if (!product?.enabled || !priceId || this.unavailable.has(offerId))
+    if (!product?.enabled || !releasedOffer(offerId) || !priceId || this.unavailable.has(offerId))
       throw new AccountError(409, 'This product is not on sale.')
     await this.verifyPrice(offerId, priceId, Number(product.amount_minor), String(product.currency))
     const season = offerId === premiumPassOffer ? await this.passSeason(requestedSeason, at) : null

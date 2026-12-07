@@ -191,10 +191,10 @@ describe('Stripe Checkout', () => {
 
   it('fulfils from the webhook alone when the player never returns', async () => {
     const buyer = await verifiedBuyer()
-    const { order, session } = await open(buyer.cookie, 'room.customization')
+    const { order, session } = await open(buyer.cookie, 'bundle.starter')
     expect(await deliver('checkout.session.completed', fake.pay(session.id))).toBe('fulfilled')
     expect((await view(buyer.cookie, order)).status).toBe('fulfilled')
-    expect((await checkout(buyer.cookie, { offer: 'room.customization' })).status).toBe(409)
+    expect((await checkout(buyer.cookie, { offer: 'bundle.starter' })).status).toBe(409)
   })
 
   it('refuses unknown, disabled, retired and malformed products', async () => {
@@ -417,14 +417,14 @@ describe('Stripe Checkout', () => {
 
   it('reports an expired session as expired and lets the player start again', async () => {
     const buyer = await verifiedBuyer()
-    const { order, session } = await open(buyer.cookie, 'room.customization')
+    const { order, session } = await open(buyer.cookie, 'bundle.starter')
     fake.lapse(session.id)
     advance(61 * 60_000)
     expect(await view(buyer.cookie, order)).toMatchObject({ status: 'expired', cancelled: false })
     expect(await deliver('checkout.session.expired', fake.sessions.get(session.id)!)).toBe(
       'ignored',
     )
-    const again = await open(buyer.cookie, 'room.customization')
+    const again = await open(buyer.cookie, 'bundle.starter')
     expect(again.order).not.toBe(order)
   })
 

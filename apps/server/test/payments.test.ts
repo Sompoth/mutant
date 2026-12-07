@@ -234,7 +234,8 @@ describe('payments', () => {
       'crystals.pack-7000': [4999, 'one-time', 'none', false],
       'battle-pass.premium': [999, 'per-season', 'season', true],
       'bundle.legendary': [1499, 'one-time', 'account', true],
-      'room.customization': [299, 'one-time', 'account', true],
+      // Unreleased: switched off by migration 22.
+      'room.customization': [299, 'one-time', 'account', false],
       'membership.vip': [499, 'monthly', 'account', false],
     })
     expect(productsById.get('crystals.pack-500')!.grant.crystals).toBe(500)
@@ -567,33 +568,37 @@ describe('payments', () => {
 
   it('revokes access on a full refund or a lost dispute and records partial refunds', async () => {
     const buyer = await verifiedBuyer()
-    const room = await openOrder(buyer.cookie, 'room.customization')
+    const bundle = await openOrder(buyer.cookie, 'bundle.legendary')
     await deliver(
-      stripeEvent('checkout.session.completed', paidSession(room.session, room.order, 299), now),
+      stripeEvent(
+        'checkout.session.completed',
+        paidSession(bundle.session, bundle.order, 1499),
+        now,
+      ),
     )
     const refund = (id: string, amount: number, status = 'succeeded') => ({
       id,
       object: 'refund',
       amount,
       currency: 'usd',
-      payment_intent: 'pi_' + room.session,
+      payment_intent: 'pi_' + bundle.session,
       status,
       reason: 'requested_by_customer',
     })
     await deliver(stripeEvent('refund.created', refund('re_1', 100), now))
     expect(
-      (await db.sql`select status from payment_orders where id=${room.order}`)[0]!.status,
+      (await db.sql`select status from payment_orders where id=${bundle.order}`)[0]!.status,
     ).toBe('fulfilled')
-    await deliver(stripeEvent('refund.created', refund('re_2', 199, 'pending'), now))
+    await deliver(stripeEvent('refund.created', refund('re_2', 1399, 'pending'), now))
     expect(
-      (await db.sql`select status from payment_orders where id=${room.order}`)[0]!.status,
+      (await db.sql`select status from payment_orders where id=${bundle.order}`)[0]!.status,
     ).toBe('fulfilled')
-    await deliver(stripeEvent('refund.updated', refund('re_2', 199), now))
+    await deliver(stripeEvent('refund.updated', refund('re_2', 1399), now))
     expect(
-      (await db.sql`select status from payment_orders where id=${room.order}`)[0]!.status,
+      (await db.sql`select status from payment_orders where id=${bundle.order}`)[0]!.status,
     ).toBe('refunded')
     const [entitlement] =
-      await db.sql`select revoked_at from commercial_entitlements where order_id=${room.order}`
+      await db.sql`select revoked_at from commercial_entitlements where order_id=${bundle.order}`
     expect(entitlement!.revoked_at).not.toBeNull()
 
     const pack = await openOrder(buyer.cookie, 'crystals.pack-500')
@@ -723,7 +728,9 @@ describe('payments disabled', () => {
         offers: { id: string; amountMinor: number; purchasable: boolean }[]
       }
       expect(catalog.enabled).toBe(false)
-      expect(catalog.offers).toHaveLength(9)
+      // Every released offer, listed as unavailable. Unreleased offers are not listed at all.
+      expect(catalog.offers).toHaveLength(8)
+      expect(catalog.offers.map((o: { id: string }) => o.id)).not.toContain('room.customization')
       expect(catalog.offers.every((o) => !o.purchasable && Number.isInteger(o.amountMinor))).toBe(
         true,
       )
@@ -770,7 +777,7 @@ it('migrates a version 17 database to the latest without changing balances, inve
     await migrate(db.sql)
     await migrate(db.sql)
     expect(await fingerprint()).toBe(before)
-    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(21)
+    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(22)
     expect(await db.sql`select id from commercial_products`).toHaveLength(9)
     expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(9)
     expect(await reconcile(db.sql)).toEqual([])

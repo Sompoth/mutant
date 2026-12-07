@@ -7,6 +7,7 @@ import { rateLimit } from '../social/auth.js'
 import { RetryLater, type PaymentStore } from './orders.js'
 import { WebhookSignatureError } from './stripe-provider.js'
 import { validEmail } from '../admin/schema.js'
+import { releasedOffer } from '@mutant-io/game-config'
 
 /** Stripe events are a few kilobytes. Anything larger is refused before verification. */
 const maxWebhookBytes = 64 * 1024
@@ -211,16 +212,18 @@ export class PaymentsHttp {
       mode: null,
       signedIn: !!account,
       supportEmail,
-      offers: rows.map((r) => ({
-        id: String(r.id),
-        name: String(r.name),
-        amountMinor: Number(r.amount_minor),
-        currency: String(r.currency),
-        billing: String(r.billing),
-        limit: String(r.purchase_limit),
-        purchasable: false,
-        owned: false,
-      })),
+      offers: rows
+        .filter((r) => releasedOffer(String(r.id)))
+        .map((r) => ({
+          id: String(r.id),
+          name: String(r.name),
+          amountMinor: Number(r.amount_minor),
+          currency: String(r.currency),
+          billing: String(r.billing),
+          limit: String(r.purchase_limit),
+          purchasable: false,
+          owned: false,
+        })),
     }
   }
 

@@ -253,7 +253,9 @@ async function tour(
     await step('11-shop', async () => {
       await hub('Shop').click()
       await expect(dialog('Shop')).toBeVisible()
-      await expect(dialog('Shop').getByText('Featured', { exact: true })).toBeVisible()
+      await expect(
+        dialog('Shop').getByRole('region', { name: 'Featured', exact: true }),
+      ).toBeVisible()
     })
     await step('12-inventory', async () => {
       await hub('Collection').click()

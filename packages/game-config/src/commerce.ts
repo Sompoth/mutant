@@ -21,6 +21,11 @@ export interface CommercialOffer {
   limit: PurchaseLimit
   /** Offered when the catalog is first seeded. Operators can change it later. */
   enabledByDefault: boolean
+  /**
+   * False while the game cannot deliver what the offer promises. An unreleased offer is never listed
+   * in the shop and never sold, even with a provider price mapped. Its records stay for history.
+   */
+  released: boolean
 }
 
 /** The offer that sells the premium Battle Pass. Its entitlement is `battle-pass.<season>`. */
@@ -34,7 +39,16 @@ export const commercialOffers: readonly CommercialOffer[] = [
   offer('crystals.pack-7000', '7,000 Crystals', 4999, 'one-time', 'none', false),
   offer(premiumPassOffer, 'Premium Battle Pass', 999, 'per-season', 'season', true),
   offer('bundle.legendary', 'Legendary Cosmetic Bundle', 1499, 'one-time', 'account', true),
-  offer('room.customization', 'Private Room Customization', 299, 'one-time', 'account', true),
+  // Hidden until private rooms apply the entitlement (see PREMIUM_SHOP_UI_REPORT.md).
+  offer(
+    'room.customization',
+    'Private Room Customization',
+    299,
+    'one-time',
+    'account',
+    false,
+    false,
+  ),
   offer('membership.vip', 'VIP Membership', 499, 'monthly', 'account', false),
 ]
 function offer(
@@ -44,9 +58,12 @@ function offer(
   billing: Billing,
   limit: PurchaseLimit,
   enabledByDefault: boolean,
+  released = true,
 ): CommercialOffer {
-  return { id, name, amountMinor, currency: 'usd', billing, limit, enabledByDefault }
+  return { id, name, amountMinor, currency: 'usd', billing, limit, enabledByDefault, released }
 }
+/** Offers the shop may list. Prices and availability still come from the server catalog. */
+export const releasedOffer = (id: string) => commercialOffersById.get(id)?.released === true
 export const commercialOffersById = new Map(commercialOffers.map((o) => [o.id, o]))
 
 /** The product whose grant an order fulfils. Only the Battle Pass depends on the season. */
@@ -70,6 +87,7 @@ export function commercialCatalogProblems(offers: readonly CommercialOffer[] = c
       problems.push(o.id + ' needs a whole minor-unit amount between 50 and 100000')
     if ((o.billing === 'per-season') !== (o.id === premiumPassOffer))
       problems.push(o.id + ' billing does not match its entitlement')
+    if (!o.released && o.enabledByDefault) problems.push(o.id + ' is unreleased but enabled')
     if (o.billing === 'per-season' && o.limit !== 'season')
       problems.push(o.id + ' must be limited to once per season')
     if (o.id === premiumPassOffer) continue

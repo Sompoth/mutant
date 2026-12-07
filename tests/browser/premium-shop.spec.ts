@@ -151,10 +151,17 @@ test('premium shop: sections, previews, sign-in, purchase, delivery and history 
       'Starter bundle',
       'Legendary cosmetic bundles',
       'Premium Battle Pass',
-      'Private room customization',
       'VIP membership',
     ])
       await expect(offers.getByRole('region', { name: section })).toBeVisible()
+    // Private room customization is unreleased: hidden even though a Stripe price is mapped.
+    await expect(offers.getByRole('region', { name: 'Private room customization' })).toHaveCount(0)
+    await expect(
+      dialog
+        .getByRole('navigation', { name: 'Shop sections' })
+        .getByRole('button', { name: 'Rooms' }),
+    ).toHaveCount(0)
+    await expect(dialog.getByText('Private Room Customization')).toHaveCount(0)
     await expect(dialog.getByRole('region', { name: 'Featured offers' })).toBeVisible()
     await expect(dialog.getByText(/Cosmetic only: no design or purchase changes/)).toBeVisible()
     const wallet = dialog.getByLabel('Currency balances')

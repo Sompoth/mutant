@@ -128,6 +128,20 @@ create table payment_reconciliations (
 );
 `
 
+/**
+ * Migration 22: offers the game cannot deliver yet are switched off with a recorded change, so an
+ * existing database matches the catalog. Re-enabling one is an operator decision after release.
+ */
+export async function disableUnreleasedOffers(tx: TransactionSql, at: Date) {
+  for (const o of commercialOffers.filter((c) => !c.released)) {
+    const [row] = await tx`update commercial_products set enabled=false,updated_at=${at}
+      where id=${o.id} and enabled returning amount_minor,currency`
+    if (row)
+      await tx`insert into commercial_product_changes(product,amount_minor,currency,enabled,reason,changed_at)
+        values(${o.id},${row.amount_minor},${row.currency},false,'not yet released',${at})`
+  }
+}
+
 /** Seeds the proposed catalog. Prices and availability change later through recorded changes. */
 export async function seedCommercialProducts(tx: TransactionSql, at: Date) {
   const problems = commercialCatalogProblems()
