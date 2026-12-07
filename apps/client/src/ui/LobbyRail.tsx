@@ -70,7 +70,11 @@ export function LobbyRail({
           </ul>
         ) : (
           <p className="mission-progress">
-            {account ? 'Missions are unavailable right now.' : 'Missions load with your profile.'}
+            {!account
+              ? 'Missions load with your profile.'
+              : !account.progress
+                ? 'Play a match to start your daily missions.'
+                : 'Missions are unavailable right now.'}
           </p>
         )}
         {login && (

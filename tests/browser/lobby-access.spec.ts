@@ -84,6 +84,12 @@ test('two new competitors register through the lobby and finish a rated Duel', a
       await expect(button(p, 'Ranked Duel')).toHaveAccessibleDescription(/Sign in to compete/)
     }
     expect(await db.sql`select id from profiles`).toHaveLength(0)
+    // A first visit has no guest profile yet. Missions are not "unavailable".
+    await expect(
+      page
+        .getByRole('complementary', { name: 'Field activity' })
+        .getByText('Play a match to start your daily missions.'),
+    ).toBeVisible()
     for (const name of ['Duo Battle', 'Ranked Survival', 'Team Wars']) {
       await expect(button(page, name)).toBeDisabled()
       await expect(button(page, name)).toHaveAccessibleDescription(/Coming Soon/)
