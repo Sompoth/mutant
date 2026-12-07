@@ -1,4 +1,4 @@
-# Payment architecture (Stage 11.1, checkout updated in 11.2)
+# Payment architecture (Stage 11.1, checkout 11.2, fulfillment 11.3)
 
 Status: **implemented and tested against isolated development databases. Not deployed. Payments are disabled by default, and no real charge has been made.** No Stripe account, key or price exists in this repository or in production.
 
@@ -137,21 +137,19 @@ Only [stripe-provider.ts](apps/server/src/payments/stripe-provider.ts) imports t
 
 ## 6. Fulfillment architecture
 
-`PaymentStore.apply(event)` handles each verified event in **one database transaction**:
+Stage 11.3 turns `payment_events` into a durable inbox ([PURCHASE_FULFILLMENT_REPORT.md](PURCHASE_FULFILLMENT_REPORT.md)):
 
-1. Insert the event into `payment_events`. If it is already there, stop and answer `duplicate`.
-2. Lock the order row. The Checkout session must belong to one of that order's attempts.
-3. For a paid session, compare `amount_subtotal` and currency with the order's own snapshot. A mismatch holds the order for review and grants nothing.
-4. Call `fulfillProductIn` with a new grant UUID. This is the same code as every other grant: it locks the profile, enforces once-per-account, writes the entitlement grant, ledger entries and inventory rows.
-5. Record `purchase_fulfillments` and mark the order `fulfilled`.
+1. **Receive.** After signature verification, the normalized event is committed as `pending`, with its payload, before any processing. If the event is already there, the answer is `duplicate`.
+2. **Confirm with Stripe.** A paid checkout event is replaced by Stripe's own current record of the session, retrieved with its line items, outside any transaction.
+3. **Apply, in one transaction.**
+   - Claim the inbox row (`FOR UPDATE SKIP LOCKED`).
+   - Lock the order. The Checkout session must belong to one of the order's attempts.
+   - Check mode, amount, currency, exactly one line item of the order's own Price, quantity 1, and the metadata order.
+   - Grant through `fulfillProductIn`.
+   - Record `purchase_fulfillments`, and mark the order `fulfilled` and the event `applied`.
+4. **On any failure** the transaction rolls back, the attempt is counted, and a retry is scheduled (15 s doubling to 1 h, without limit). The webhook still answers 200 (`queued`), because the event is safe in the inbox. A background job in the server process retries due events, and recovers events left behind by a crash at start-up.
 
-All of this commits together or not at all. If the database is unavailable or an invoice arrives before its subscription's order is known, the endpoint answers 503 or 500. Stripe then retries with backoff for up to three days. Because nothing was committed, the retry applies normally.
-
-The tests cover the following:
-
-- six concurrent deliveries of one event produce one grant;
-- a second, different event for the same session grants nothing;
-- the ledger reconciles afterwards.
+Unique constraints are the last gate: the event key, one fulfillment per order, one per invoice, and the grant's own UUID.
 
 The simulation tick never waits on payments. Fulfillment uses the shared database pool like other account requests, and a connected player sees the new balance on their next account read.
 
@@ -166,6 +164,7 @@ Server-only environment variables. None is ever sent to the browser. Hosted Chec
 | `STRIPE_SANDBOX_SECRET_KEY` / `STRIPE_LIVE_SECRET_KEY`         | empty     | Must start `sk_test_`/`rk_test_` or `sk_live_`/`rk_live_` respectively. A key from the wrong mode stops start-up.           |
 | `STRIPE_SANDBOX_WEBHOOK_SECRET` / `STRIPE_LIVE_WEBHOOK_SECRET` | empty     | The endpoint's `whsec_` signing secret.                                                                                     |
 | `STRIPE_SANDBOX_PRICE_IDS` / `STRIPE_LIVE_PRICE_IDS`           | empty     | JSON object, offer ID → `price_…`. An unknown offer or a Price ID used twice stops start-up. An unmapped offer is not sold. |
+| `PAYMENT_CHECKOUT_ENABLED`                                     | `true`    | `false` pauses new purchases only. Webhooks, fulfillment, refunds and reconciliation keep running (11.3).                   |
 | `PUBLIC_ORIGIN`                                                | existing  | Return URLs. Live mode requires HTTPS and `NODE_ENV=production`.                                                            |
 
 The variables are listed in [.env.example](.env.example) and [production.env.example](deploy/production.env.example), and passed through [compose.production.yaml](compose.production.yaml) with safe defaults. **Production's `production.env` has not been changed.** To prepare it later, append these lines to the existing file by hand. Never copy the example file over it.

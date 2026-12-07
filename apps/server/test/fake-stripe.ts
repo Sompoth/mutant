@@ -63,6 +63,10 @@ export class FakeStripe {
   failCreates = false
   /** Answers with a session for a different amount, as a misconfigured account would. */
   tamperAmount: number | null = null
+  /** Session retrievals fail, as during a Stripe or network outage. */
+  failRetrievals = false
+  /** What each session sold, returned when a retrieval expands `line_items`. */
+  readonly lineItems = new Map<string, { price: string; quantity: number }[]>()
   private readonly idempotent = new Map<string, { body: string; session: string }>()
   private server: Server | undefined
   private sequence = 0
@@ -149,16 +153,16 @@ export class FakeStripe {
     return s
   }
 
-  /** A signed webhook delivery for a session, as Stripe would send it. */
-  event(type: string, session: FakeSession) {
+  /** A signed webhook delivery for a Stripe object, as Stripe would send it. */
+  event(type: string, object: object, created = new Date(), id?: string) {
     const payload = JSON.stringify({
-      id: 'evt_fake_' + randomUUID().replace(/-/g, ''),
+      id: id ?? 'evt_fake_' + randomUUID().replace(/-/g, ''),
       object: 'event',
       api_version: Stripe.API_VERSION,
       type,
-      created: Math.floor(Date.now() / 1000),
+      created: Math.floor(created.getTime() / 1000),
       livemode: false,
-      data: { object: session },
+      data: { object },
     })
     return {
       payload,
@@ -231,6 +235,7 @@ export class FakeStripe {
         allowed_payment_method_types: allowed,
       }
       this.sessions.set(id, session)
+      this.lineItems.set(id, [{ price: price.id, quantity: 1 }])
       if (key) this.idempotent.set(key, { body, session: id })
       return [200, session]
     }
@@ -242,8 +247,31 @@ export class FakeStripe {
       return [200, this.lapse(s.id)]
     }
     if ((m = /^\/v1\/checkout\/sessions\/([^/]+)$/.exec(path)) && req.method === 'GET') {
+      if (this.failRetrievals) return error(500, 'api_error', 'Simulated outage.')
       const s = this.sessions.get(m[1]!)
-      return s ? [200, s] : error(404, 'invalid_request_error', 'No such checkout session.')
+      if (!s) return error(404, 'invalid_request_error', 'No such checkout session.')
+      const expand = [...url.searchParams].some(
+        ([k, v]) => k.startsWith('expand') && v === 'line_items',
+      )
+      if (!expand) return [200, s]
+      const items = this.lineItems.get(s.id) ?? []
+      return [
+        200,
+        {
+          ...s,
+          line_items: {
+            object: 'list',
+            has_more: false,
+            url: '/v1/checkout/sessions/' + s.id + '/line_items',
+            data: items.map((i, n) => ({
+              id: 'li_fake' + n,
+              object: 'item',
+              price: { id: i.price, object: 'price' },
+              quantity: i.quantity,
+            })),
+          },
+        },
+      ]
     }
     if ((m = /^\/v1\/prices\/([^/]+)$/.exec(path)) && req.method === 'GET') {
       const p = this.prices.get(m[1]!)

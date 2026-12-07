@@ -12,7 +12,7 @@ export interface PaymentProvider {
   readonly apiVersion: string
   /** Server-created hosted checkout for one order. `attempt` is the idempotency key. */
   createCheckout(request: CheckoutRequest): Promise<CheckoutSession>
-  /** The provider's current record of a session we created, read server-side. */
+  /** The provider's current record of a session we created, with its line items. */
   retrieveCheckout(session: string): Promise<CheckoutSnapshot>
   /** Closes an open session so it can no longer be paid. A finished session is returned as it is. */
   expireCheckout(session: string): Promise<CheckoutSnapshot>
@@ -97,6 +97,17 @@ export interface CheckoutOutcome {
   customer: string | null
   paymentIntent: string | null
   subscription: string | null
+  /** Our order ID from the session metadata, compared with `order`. */
+  metadataOrder: string | null
+  /**
+   * What was sold, from the provider's own record. Webhook payloads omit line items, so they are
+   * null until the session is retrieved; nothing is granted before that retrieval.
+   */
+  lineItems: CheckoutLineItem[] | null
+}
+export interface CheckoutLineItem {
+  price: string | null
+  quantity: number | null
 }
 export type PaymentEvent = Envelope &
   (

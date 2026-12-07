@@ -59,8 +59,29 @@ class TestProvider implements PaymentProvider {
       currency: offer.currency,
     }
   }
+  /** Stripe's record of each session, as the last signed event about it described it. */
+  readonly sessions = new Map<string, Record<string, unknown>>()
   async retrieveCheckout(session: string): Promise<CheckoutSnapshot> {
-    return { status: 'open', livemode: false, outcome: { ...unpaid, session } }
+    const s = this.sessions.get(session)
+    if (!s) return { status: 'open', livemode: false, outcome: { ...unpaid, session } }
+    const request = this.checkouts.find((_, i) => 'cs_test_' + (i + 1) === session)
+    const paid = s.payment_status === 'paid'
+    return {
+      status: paid ? 'complete' : 'open',
+      livemode: false,
+      outcome: {
+        session,
+        order: (s.client_reference_id as string) ?? null,
+        paid,
+        amountSubtotal: (s.amount_subtotal as number) ?? null,
+        currency: (s.currency as string) ?? null,
+        customer: (s.customer as string) ?? null,
+        paymentIntent: (s.payment_intent as string) ?? null,
+        subscription: (s.subscription as string) ?? null,
+        metadataOrder: null,
+        lineItems: request ? [{ price: request.priceId, quantity: 1 }] : [],
+      },
+    }
   }
   async expireCheckout(session: string): Promise<CheckoutSnapshot> {
     return { status: 'expired', livemode: false, outcome: { ...unpaid, session } }
@@ -101,6 +122,8 @@ const unpaid: CheckoutOutcome = {
   customer: null,
   paymentIntent: null,
   subscription: null,
+  metadataOrder: null,
+  lineItems: null,
 }
 
 let sequence = 0
@@ -168,7 +191,14 @@ describe('payments', () => {
       headers: { 'Content-Type': 'application/json', 'X-Mutant-Request': '1', cookie },
       body: JSON.stringify(body),
     })
-  const deliver = (event: object, secret = webhookSecret) => {
+  const deliver = (
+    event: { data: { object: Record<string, unknown> } },
+    secret = webhookSecret,
+  ) => {
+    // Stripe's own record follows what its signed events say.
+    const object = event.data.object
+    if (object.object === 'checkout.session' && secret === webhookSecret)
+      provider.sessions.set(String(object.id), object)
     const payload = JSON.stringify(event)
     const header = Stripe.webhooks.generateTestHeaderString({ payload, secret })
     return fetch(base + '/payments/stripe/webhook', {
@@ -229,6 +259,14 @@ describe('payments', () => {
     expect([...config.priceIds]).toEqual([['crystals.pack-500', 'price_abc12345678']])
     expect(() => readPaymentConfig({ ...sandbox, PAYMENTS_ENABLED: 'yes' })).toThrow(
       /true or false/,
+    )
+    // Pausing new purchases is separate from turning payments off.
+    expect(config.checkoutEnabled).toBe(true)
+    expect(
+      readPaymentConfig({ ...sandbox, PAYMENT_CHECKOUT_ENABLED: 'false' })!.checkoutEnabled,
+    ).toBe(false)
+    expect(() => readPaymentConfig({ ...sandbox, PAYMENT_CHECKOUT_ENABLED: 'off' })).toThrow(
+      /PAYMENT_CHECKOUT_ENABLED/,
     )
     expect(() =>
       readPaymentConfig({ ...sandbox, STRIPE_SANDBOX_SECRET_KEY: 'sk_live_' + 'a'.repeat(24) }),
@@ -602,9 +640,13 @@ describe('payments', () => {
         },
         now,
       )
-      // Before Checkout completion is recorded the provider is asked to retry, and nothing is kept.
-      expect((await deliver(invoice)).status).toBe(503)
-      expect(await db.sql`select 1 from payment_events where event=${invoice.id}`).toHaveLength(0)
+      // Before Checkout completion is recorded, the invoice is kept in the inbox for a retry.
+      const queued = await deliver(invoice)
+      expect(queued.status).toBe(200)
+      expect(((await queued.json()) as { outcome: string }).outcome).toBe('queued')
+      expect(
+        await db.sql`select state,attempts from payment_events where event=${invoice.id}`,
+      ).toEqual([{ state: 'pending', attempts: 1 }])
       await deliver(
         stripeEvent(
           'checkout.session.completed',
@@ -612,12 +654,17 @@ describe('payments', () => {
           now,
         ),
       )
-      expect(((await (await deliver(invoice)).json()) as { outcome: string }).outcome).toBe(
-        'fulfilled',
-      )
+      // Stripe's own redelivery before the retry is due changes nothing; the inbox applies it.
       expect(((await (await deliver(invoice)).json()) as { outcome: string }).outcome).toBe(
         'duplicate',
       )
+      expect(await store.drainInbox({ dueBy: new Date(now.getTime() + 3_600_000) })).toMatchObject({
+        applied: 1,
+        failed: 0,
+      })
+      expect(
+        (await db.sql`select outcome from payment_events where event=${invoice.id}`)[0]!.outcome,
+      ).toBe('fulfilled')
       const [grant] =
         await db.sql`select ends_at from commercial_entitlements where order_id=${vip.order}`
       expect(new Date(grant!.ends_at).getTime()).toBe(Math.floor(periodEnd.getTime() / 1000) * 1000)
@@ -693,7 +740,7 @@ describe('payments disabled', () => {
   })
 })
 
-it('migrates a version 17 database to 19 without changing balances, inventory or ratings', async () => {
+it('migrates a version 17 database to 20 without changing balances, inventory or ratings', async () => {
   const db = await testDatabase()
   try {
     await dropPaymentSchema(db.sql)
@@ -720,7 +767,7 @@ it('migrates a version 17 database to 19 without changing balances, inventory or
     await migrate(db.sql)
     await migrate(db.sql)
     expect(await fingerprint()).toBe(before)
-    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(19)
+    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(20)
     expect(await db.sql`select id from commercial_products`).toHaveLength(9)
     expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(9)
     expect(await reconcile(db.sql)).toEqual([])

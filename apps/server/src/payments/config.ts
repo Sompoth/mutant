@@ -12,6 +12,11 @@ export interface PaymentConfig {
   priceIds: ReadonlyMap<string, string>
   /** Canonical origin for Checkout return URLs. */
   publicOrigin: string
+  /**
+   * New purchases. `PAYMENT_CHECKOUT_ENABLED=false` pauses checkout while webhooks, fulfillment,
+   * refunds and reconciliation for existing orders keep running.
+   */
+  checkoutEnabled: boolean
 }
 
 const keyPrefix = {
@@ -29,6 +34,9 @@ export function readPaymentConfig(env: NodeJS.ProcessEnv): PaymentConfig | null 
   if (enabled !== 'true' && enabled !== 'false')
     throw Error('PAYMENTS_ENABLED must be true or false.')
   if (enabled === 'false') return null
+  const checkout = env.PAYMENT_CHECKOUT_ENABLED ?? 'true'
+  if (checkout !== 'true' && checkout !== 'false')
+    throw Error('PAYMENT_CHECKOUT_ENABLED must be true or false.')
   const mode = env.PAYMENT_MODE ?? 'sandbox'
   if (mode !== 'sandbox' && mode !== 'live') throw Error('PAYMENT_MODE must be sandbox or live.')
   const prefix = mode === 'sandbox' ? 'STRIPE_SANDBOX_' : 'STRIPE_LIVE_'
@@ -55,6 +63,7 @@ export function readPaymentConfig(env: NodeJS.ProcessEnv): PaymentConfig | null 
     webhookSecret,
     priceIds: readPriceIds(env[prefix + 'PRICE_IDS'], prefix + 'PRICE_IDS'),
     publicOrigin: origin,
+    checkoutEnabled: checkout === 'true',
   }
 }
 

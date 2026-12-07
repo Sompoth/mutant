@@ -31,6 +31,13 @@ const openingWaitMs = 15_000
 const staleCreationMs = 60_000
 /** Failed setup verification is retried on the next checkout after this long. */
 const setupRetryMs = 60_000
+/** The receiving request processes a new event itself. The inbox job takes over after this. */
+const inlineGraceMs = 30_000
+/** Inbox retries back off from this delay, doubling up to the cap, and never stop. */
+const retryBaseMs = 15_000
+const retryCapMs = 60 * 60_000
+/** A refund or dispute for a payment not recorded yet is retried for this long, then kept unmatched. */
+const unmatchedRetryMs = 72 * 60 * 60_000
 
 export interface CatalogEntry {
   id: string
@@ -59,8 +66,13 @@ export interface CheckoutLink {
   url: string
   expiresAt: string
 }
-/** A webhook that cannot be applied yet. The endpoint answers 503 so the provider retries. */
+/** An event that cannot be applied yet, such as an invoice before its order. The inbox retries it. */
 export class RetryLater extends Error {}
+
+export interface PaymentOptions {
+  /** New purchases. Off pauses checkout only: webhooks, fulfillment, refunds and recovery go on. */
+  checkoutEnabled?: boolean
+}
 
 type Order = {
   id: string
@@ -90,8 +102,13 @@ export class PaymentStore {
     readonly priceIds: ReadonlyMap<string, string>,
     readonly publicOrigin: string,
     readonly now: () => Date = () => new Date(),
+    readonly options: PaymentOptions = {},
   ) {
     this.mode = provider.mode
+  }
+
+  get checkoutEnabled() {
+    return this.options.checkoutEnabled ?? true
   }
 
   /** Records this deployment's Price IDs. A changed ID must be verified again before use. */
@@ -142,6 +159,7 @@ export class PaymentStore {
       billing: String(r.billing),
       limit: String(r.purchase_limit),
       purchasable:
+        this.checkoutEnabled &&
         !!this.setup?.ok &&
         !!r.enabled &&
         !!r.provider_price &&
@@ -271,6 +289,8 @@ export class PaymentStore {
   ): Promise<CheckoutLink> {
     const offer = commercialOffersById.get(offerId)
     if (!offer) throw new AccountError(404, 'Unknown product.')
+    if (!this.checkoutEnabled)
+      throw new AccountError(503, 'New purchases are paused. Existing purchases are not affected.')
     await this.requireSetup()
     if (requestKey) {
       const [prior] = await this
@@ -335,8 +355,8 @@ export class PaymentStore {
         await tx`insert into payment_orders(id,account,product,season,entitlement_product,provider,mode,amount_minor,currency,status,exclusive_key,request_key,created_at,updated_at)
           values(${order},${account},${offerId},${season},${entitlement},${this.provider.name},${this.mode},
             ${Number(product.amount_minor)},${String(product.currency)},'open',${exclusive},${requestKey},${at},${at})`
-        await tx`insert into payment_attempts(id,order_id,status,created_at,expires_at,updated_at)
-          values(${attempt},${order},'creating',${at},${expiresAt},${at})`
+        await tx`insert into payment_attempts(id,order_id,status,created_at,expires_at,updated_at,provider_price)
+          values(${attempt},${order},'creating',${at},${expiresAt},${at},${priceId})`
         return null
       })
     } catch (error) {
@@ -468,24 +488,192 @@ export class PaymentStore {
   }
 
   /**
-   * Applies one verified provider event exactly once. The event record, the order transition and
-   * any grant commit together; a failure rolls all of them back so the provider redelivers.
+   * Durable receipt. A verified event is committed to the inbox as `pending` before anything else
+   * happens, so a crash, a failed transaction or a restart cannot lose it. Answers `duplicate` when
+   * the event was already received (applied, or pending with its own processor or retry).
    */
-  async apply(event: PaymentEvent): Promise<string> {
+  async receive(event: PaymentEvent): Promise<'new' | 'duplicate'> {
     if (event.livemode !== (this.mode === 'live'))
       throw new AccountError(400, 'Event mode does not match this deployment.')
     const received = this.now()
-    return this.sql.begin(async (tx) => {
-      const fresh =
-        await tx`insert into payment_events(provider,mode,event,type,created_at,received_at,outcome)
-        values(${this.provider.name},${this.mode},${event.id},${event.type},${event.created},${received},'processing')
-        on conflict do nothing returning event`
-      if (!fresh.length) return 'duplicate'
-      const { outcome, order } = await this.transition(tx, event)
-      await tx`update payment_events set outcome=${outcome},order_id=${order}
-        where provider=${this.provider.name} and mode=${this.mode} and event=${event.id}`
-      return outcome
-    })
+    const rows = await this
+      .sql`insert into payment_events(provider,mode,event,type,created_at,received_at,outcome,state,payload,next_attempt_at)
+      values(${this.provider.name},${this.mode},${event.id},${event.type},${event.created},${received},'pending','pending',
+        ${this.sql.json(serializeEvent(event))},${new Date(received.getTime() + inlineGraceMs)})
+      on conflict do nothing returning event`
+    return rows.length ? 'new' : 'duplicate'
+  }
+
+  /**
+   * Applies one pending inbox event exactly once. Paid checkouts are first confirmed against the
+   * provider's own record of the session. The order transition, any grant and the event's `applied`
+   * state commit together. Concurrent processors skip an event another one holds. On failure the
+   * attempt is counted and a retry is scheduled; the error is rethrown.
+   * Returns the outcome, or null when there was nothing left to do.
+   */
+  async process(id: string): Promise<string | null> {
+    const [row] = await this.sql`select payload,attempts from payment_events
+      where provider=${this.provider.name} and mode=${this.mode} and event=${id} and state='pending'`
+    if (!row) return null
+    try {
+      const event = await this.authoritative(reviveEvent(row.payload as SerializedEvent))
+      return await this.sql.begin(async (tx) => {
+        const [held] = await tx`select 1 from payment_events
+          where provider=${this.provider.name} and mode=${this.mode} and event=${id} and state='pending'
+          for update skip locked`
+        if (!held) return null
+        const { outcome, order } = await this.transition(tx, event)
+        await tx`update payment_events set state='applied',outcome=${outcome},order_id=${order},
+          applied_at=${this.now()},attempts=attempts+1,next_attempt_at=null,last_error=null
+          where provider=${this.provider.name} and mode=${this.mode} and event=${id}`
+        return outcome
+      })
+    } catch (error) {
+      const attempts = Number(row.attempts) + 1
+      const delay = Math.min(retryCapMs, retryBaseMs * 2 ** Math.min(attempts - 1, 16))
+      await this.sql`update payment_events set attempts=${attempts},
+        next_attempt_at=${new Date(this.now().getTime() + delay)},last_error=${errorSummary(error)}
+        where provider=${this.provider.name} and mode=${this.mode} and event=${id} and state='pending'`.catch(
+        () => {},
+      )
+      throw error
+    }
+  }
+
+  /**
+   * Receives and processes one verified event. Once the event is durably received, a processing
+   * failure answers `queued`: the inbox retries it, so the provider need not redeliver.
+   */
+  async apply(event: PaymentEvent): Promise<string> {
+    if ((await this.receive(event)) === 'duplicate') {
+      // A redelivery of an event whose processing stopped picks it up once its retry is due.
+      const [due] = await this.sql`select 1 from payment_events
+        where provider=${this.provider.name} and mode=${this.mode} and event=${event.id}
+        and state='pending' and next_attempt_at<=${this.now()}`
+      if (!due) return 'duplicate'
+    }
+    try {
+      return (await this.process(event.id)) ?? 'duplicate'
+    } catch {
+      return 'queued'
+    }
+  }
+
+  /**
+   * Processes inbox events that are due: retries, out-of-order events waiting for their order, and
+   * events whose processor stopped (a crash or restart) before applying them.
+   */
+  async drainInbox({ limit = 50, dueBy = this.now() }: { limit?: number; dueBy?: Date } = {}) {
+    const due = await this.sql`select event from payment_events
+      where provider=${this.provider.name} and mode=${this.mode} and state='pending'
+      and (next_attempt_at is null or next_attempt_at<=${dueBy})
+      order by received_at limit ${limit}`
+    let applied = 0,
+      failed = 0
+    for (const { event } of due) {
+      try {
+        if (await this.process(String(event))) applied++
+      } catch {
+        failed++
+      }
+    }
+    const [left] = await this.sql`select count(*)::int n from payment_events
+      where provider=${this.provider.name} and mode=${this.mode} and state='pending'`
+    return { applied, failed, pending: Number(left?.n ?? 0) }
+  }
+
+  /**
+   * A paid checkout event is replaced by the provider's own current record of the session, read
+   * with its line items, before anything is granted. Other events are used as signed.
+   */
+  private async authoritative(event: PaymentEvent): Promise<PaymentEvent> {
+    if (
+      (event.kind !== 'checkout-completed' && event.kind !== 'checkout-async-succeeded') ||
+      !event.paid ||
+      event.lineItems
+    )
+      return event
+    const snap = await this.provider.retrieveCheckout(event.session)
+    return {
+      ...event,
+      ...snap.outcome,
+      paid:
+        snap.status === 'complete' && snap.outcome.paid && snap.livemode === (this.mode === 'live'),
+    }
+  }
+
+  /**
+   * Recovery: compares open orders with the provider and applies what it reports, so a player who
+   * paid and closed the browser is fulfilled even if every webhook was lost. Also drains the inbox
+   * and closes checkouts whose creation never finished. With `apply: false` it only reports.
+   */
+  async reconcileOrders({
+    olderThanMs = 15 * 60_000,
+    limit = 100,
+    apply = true,
+    trigger = 'scheduled',
+  }: { olderThanMs?: number; limit?: number; apply?: boolean; trigger?: string } = {}) {
+    const started = this.now()
+    const inbox = apply ? await this.drainInbox() : null
+    const cutoff = new Date(started.getTime() - olderThanMs)
+    let abandoned = 0
+    if (apply) {
+      // The player never received a page for these, so no payment can exist for them.
+      const stale = await this
+        .sql`update payment_attempts a set status='failed',updated_at=${started}
+        from payment_orders o where a.order_id=o.id and o.mode=${this.mode} and a.status='creating'
+        and a.created_at<${new Date(started.getTime() - staleCreationMs)} returning a.order_id`
+      if (stale.length) {
+        const ids = stale.map((r) => String(r.order_id))
+        const closed = await this
+          .sql`update payment_orders set status='failed',status_reason='checkout never opened',
+          exclusive_key=null,updated_at=${started} where id in ${this.sql(ids)} and status='open' returning id`
+        abandoned = closed.length
+      }
+    }
+    const open = await this.sql`select o.id,a.provider_session from payment_orders o
+      join payment_attempts a on a.order_id=o.id and a.status in ('open','completed') and a.provider_session is not null
+      where o.mode=${this.mode} and o.status='open' and o.created_at<${cutoff}
+      order by o.created_at limit ${limit}`
+    const orders: { order: string; provider: string; paid: boolean; status: string }[] = []
+    let errors = 0
+    for (const row of open) {
+      try {
+        const snap = await this.provider.retrieveCheckout(String(row.provider_session))
+        if (apply) await this.reconcile(snap)
+        const [after] = await this.sql`select status from payment_orders where id=${row.id}`
+        orders.push({
+          order: String(row.id),
+          provider: snap.status,
+          paid: snap.outcome.paid,
+          status: String(after?.status),
+        })
+      } catch {
+        errors++
+      }
+    }
+    const [counts] = await this.sql`select
+      (select count(*)::int from payment_orders where mode=${this.mode} and status='review') review,
+      (select count(*)::int from payment_orders where mode=${this.mode} and status='paid' and subscription is null) paid_unfulfilled,
+      (select count(*)::int from payment_events where provider=${this.provider.name} and mode=${this.mode} and state='pending') pending_events`
+    const summary = {
+      checked: orders.length,
+      fulfilled: orders.filter((o) => o.status === 'fulfilled' || o.status === 'paid').length,
+      expired: orders.filter((o) => o.status === 'expired').length,
+      stillOpen: orders.filter((o) => o.status === 'open').length,
+      abandoned,
+      errors,
+      inbox,
+      review: Number(counts?.review ?? 0),
+      paidUnfulfilled: Number(counts?.paid_unfulfilled ?? 0),
+      pendingEvents: Number(counts?.pending_events ?? 0),
+      orders,
+    }
+    if (apply)
+      await this
+        .sql`insert into payment_reconciliations(id,mode,trigger,started_at,finished_at,summary)
+        values(${randomUUID()},${this.mode},${trigger},${started},${this.now()},${this.sql.json({ ...summary, orders: orders.length })})`
+    return summary
   }
 
   private async transition(
@@ -519,7 +707,12 @@ export class PaymentStore {
           values(${this.provider.name},${this.mode},${event.refund},${order?.id ?? null},${event.paymentIntent},${event.amount},
             ${event.currency},${event.status},${event.reason},${at},${at})
           on conflict(provider,mode,refund) do update set status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at`
-        if (!order) return { outcome: 'unmatched-refund', order: null }
+        if (!order) {
+          // The refund may arrive before the payment it reverses. Keep retrying for a while.
+          if (this.now().getTime() - at.getTime() < unmatchedRetryMs)
+            throw new RetryLater('Refunded payment not recorded yet.')
+          return { outcome: 'unmatched-refund', order: null }
+        }
         const [total] =
           await tx`select coalesce(sum(amount_minor),0)::int refunded from payment_refunds where order_id=${order.id} and status='succeeded'`
         if (Number(total?.refunded ?? 0) < order.amount_minor)
@@ -536,7 +729,11 @@ export class PaymentStore {
           values(${this.provider.name},${this.mode},${event.dispute},${order?.id ?? null},${event.paymentIntent},${event.amount},
             ${event.currency},${event.status},${event.reason},${at},${at})
           on conflict(provider,mode,dispute) do update set status=excluded.status,updated_at=excluded.updated_at`
-        if (!order) return { outcome: 'unmatched-dispute', order: null }
+        if (!order) {
+          if (this.now().getTime() - at.getTime() < unmatchedRetryMs)
+            throw new RetryLater('Disputed payment not recorded yet.')
+          return { outcome: 'unmatched-dispute', order: null }
+        }
         if (event.status === 'lost') {
           if (order.status === 'charged-back') return { outcome: 'ignored', order: order.id }
           await this.revoke(tx, order.id, at, 'payment charged back')
@@ -627,6 +824,23 @@ export class PaymentStore {
       await this.review(tx, order.id, at, 'amount mismatch')
       return 'amount-mismatch'
     }
+    // Exactly one unit of the Price this order was opened with, for this order.
+    if (!e.lineItems) throw Error('Paid checkout was not verified with the provider.')
+    const [attempt] =
+      await tx`select provider_price from payment_attempts where provider_session=${e.session}`
+    const expected = attempt?.provider_price ?? this.priceIds.get(order.product) ?? null
+    const [item, ...extra] = e.lineItems
+    if (
+      extra.length ||
+      !item ||
+      item.quantity !== 1 ||
+      !expected ||
+      item.price !== expected ||
+      (e.metadataOrder !== null && e.metadataOrder !== order.id)
+    ) {
+      await this.review(tx, order.id, at, 'line item mismatch')
+      return 'line-item-mismatch'
+    }
     // A subscription is fulfilled per paid invoice, which carries the period end.
     if (e.subscription) return 'subscription-started'
     return this.fulfill(tx, order, at, null, null)
@@ -684,4 +898,27 @@ export class PaymentStore {
     for (const g of grants)
       await revokeEntitlement(tx, { source: String(g.entitlement), at, reason })
   }
+}
+
+/** An inbox payload: the normalized event with dates as ISO strings. */
+type SerializedEvent = Record<string, unknown> & { created: string; periodEnd?: string | null }
+
+function serializeEvent(event: PaymentEvent) {
+  return JSON.parse(JSON.stringify(event)) as SerializedEvent
+}
+
+function reviveEvent(payload: SerializedEvent): PaymentEvent {
+  return {
+    ...payload,
+    created: new Date(payload.created),
+    ...('periodEnd' in payload
+      ? { periodEnd: payload.periodEnd ? new Date(payload.periodEnd) : null }
+      : {}),
+  } as unknown as PaymentEvent
+}
+
+/** What an operator sees for a failed attempt: the error kind and a short message, no payload. */
+function errorSummary(error: unknown) {
+  if (!(error instanceof Error)) return 'unknown error'
+  return (error.constructor.name + ': ' + error.message).slice(0, 200)
 }

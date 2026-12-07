@@ -72,6 +72,20 @@ To verify a public guest across an approved maintenance window, run `pnpm exec t
 
 The Linux host has 3 vCPUs and 3,814 MiB usable RAM. Container memory ceilings are 1,408 MiB for the game, 640 MiB for PostgreSQL and 256 MiB for Caddy. Node has a 768 MiB old-space limit. PostgreSQL uses 96 MiB shared buffers, 2 MiB per work operation and 32 connections. Per-room capacity and the participant target start at 25. Two active rooms share one simulation process. Monitor snapshot and tick times, memory and disconnects during the external playtest before raising these numbers.
 
+### Payments (Stage 11)
+
+Payments are disabled in production. When they are enabled:
+
+- **Pausing sales.** Set `PAYMENT_CHECKOUT_ENABLED=false` to stop new purchases. Keep `PAYMENTS_ENABLED=true` while any order can still be paid, refunded or disputed. With payments disabled the webhook answers 404 and Stripe gives up after three days.
+- **Recovery.** The server retries its payment inbox every 15 s, and compares open orders with Stripe every 10 minutes. To run a comparison by hand, after an outage for example:
+
+  ```
+  compose exec -T server node apps/server/dist/payments/reconcile.js --dry-run
+  compose exec -T server node apps/server/dist/payments/reconcile.js
+  ```
+
+  It prints order IDs and statuses only. A non-zero `review`, `paidUnfulfilled` or `errors` count needs an operator. [Purchase fulfillment](../PURCHASE_FULFILLMENT_REPORT.md)
+
 ## First-party measurement
 
 Players can enable anonymous playtest activity in Settings. Do Not Track and Global Privacy Control take precedence. The browser submits only a random visit ID, cohort, observed-event flags and visible seconds. It omits account credentials. One visit begins at consent or page load and ends on navigation or withdrawal. Reports update each minute of visible time, on a new event, and on visibility changes. Retries union event flags and retain the greatest duration. The server reports a rolling 30-day window and prunes older rows on subsequent intake.

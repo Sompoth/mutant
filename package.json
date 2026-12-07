@@ -21,6 +21,7 @@
     "ranked:settle": "pnpm build:packages && tsx apps/server/src/progression/admin.ts ranked-settle",
     "db:migrate": "pnpm --filter @mutant-io/game-config build && pnpm --filter @mutant-io/server exec tsx src/progression/admin.ts migrate",
     "db:reconcile": "pnpm --filter @mutant-io/game-config build && pnpm --filter @mutant-io/server exec tsx src/progression/admin.ts reconcile",
+    "payments:reconcile": "pnpm build:packages && pnpm --filter @mutant-io/server exec tsx src/payments/reconcile.ts",
     "payments:sandbox-check": "pnpm build:packages && pnpm --filter @mutant-io/server exec tsx src/payments/sandbox-check.ts",
     "build:packages": "pnpm --filter \"./packages/**\" -r build",
     "dev": "pnpm build:packages && pnpm --parallel -r dev",

@@ -9,6 +9,7 @@ import { createGameServer } from './server.js'
 import { readPaymentConfig } from './payments/config.js'
 import { StripeProvider } from './payments/stripe-provider.js'
 import { PaymentStore } from './payments/orders.js'
+import { startPaymentJobs } from './payments/jobs.js'
 
 if (process.argv.includes('--load-env')) {
   try {
@@ -41,21 +42,26 @@ const payments = paymentConfig
       new StripeProvider(paymentConfig),
       paymentConfig.priceIds,
       paymentConfig.publicOrigin,
+      () => new Date(),
+      { checkoutEnabled: paymentConfig.checkoutEnabled },
     )
   : null
 if (payments)
   void repository
     .ready()
-    .then(() => payments.syncPriceMappings())
-    // Checkout stays closed until the Stripe account matches this mode, its prices and its webhook.
-    .then(() => payments.verifySetup())
-    .then((problems) =>
+    .then(async () => {
+      // Fulfillment and recovery start first: they do not depend on new purchases being allowed.
+      startPaymentJobs(payments, { log: (event, fields) => operations.log(event, fields) })
+      await payments.syncPriceMappings()
+      // Checkout stays closed until the Stripe account matches this mode, its prices and its webhook.
+      const problems = await payments.verifySetup()
       operations.log(problems.length ? 'payments_setup_incomplete' : 'payments_enabled', {
         mode: payments.mode,
         offers: paymentConfig!.priceIds.size,
+        checkout: payments.checkoutEnabled ? 'open' : 'paused',
         ...(problems.length ? { problems: problems.join('; ').slice(0, 900) } : {}),
-      }),
-    )
+      })
+    })
     .catch(() => operations.log('payment_setup_failed'))
 // Ranked season rewards settle once ratings are final. Every process may run this: the database
 // lock and the settlement row make a second run pay nothing.

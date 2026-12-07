@@ -23,6 +23,9 @@ export async function testDatabase(now?: () => Date, rankedSettings?: RankedSett
     sql,
     service,
     directory,
+    /** Connection details, for a child process that must use the same isolated schema. */
+    url,
+    schema,
     async close() {
       await service.outbox.close()
       await sql.end()
@@ -36,10 +39,10 @@ export async function testDatabase(now?: () => Date, rankedSettings?: RankedSett
 /** Removes exactly what migration 18 added, so an upgrade test can start from version 17. */
 export async function dropPaymentSchema(sql: import('postgres').Sql) {
   await sql`drop view commercial_entitlements`
-  await sql`drop table payment_subscriptions, payment_disputes, payment_refunds, purchase_fulfillments,
+  await sql`drop table payment_reconciliations, payment_subscriptions, payment_disputes, payment_refunds, purchase_fulfillments,
     payment_events, payment_attempts, payment_orders, payment_customers, commercial_price_mappings,
     commercial_product_changes, commercial_products`
-  await sql`delete from schema_versions where version in (18,19)`
+  await sql`delete from schema_versions where version in (18,19,20)`
 }
 /** Removes exactly what migration 15 adds, so upgrade tests can start from version 14. */
 /** Removes exactly what migration 16 added, so an upgrade test can start from an older schema. */

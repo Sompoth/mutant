@@ -158,7 +158,10 @@ export function createGameServer(options: {
         }
       })
     const oauthReturn = path === '/social/google/callback' && req.method === 'GET'
-    if (!oauthReturn && !browserOriginAllowed(req.headers, publicOrigin)) {
+    // Stripe is not a browser and sends no session cookie. Its webhook is authenticated by the
+    // Stripe-Signature over the raw body, so only this one route skips the browser-origin check.
+    const stripeWebhook = path === '/payments/stripe/webhook' && req.method === 'POST'
+    if (!oauthReturn && !stripeWebhook && !browserOriginAllowed(req.headers, publicOrigin)) {
       res.writeHead(403).end()
       return
     }

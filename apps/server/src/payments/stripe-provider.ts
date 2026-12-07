@@ -79,7 +79,7 @@ export class StripeProvider implements PaymentProvider {
   }
 
   async retrieveCheckout(id: string) {
-    return snapshot(await this.stripe.checkout.sessions.retrieve(id))
+    return snapshot(await this.stripe.checkout.sessions.retrieve(id, { expand: ['line_items'] }))
   }
 
   async expireCheckout(id: string) {
@@ -235,5 +235,10 @@ function checkout(s: Stripe.Checkout.Session): CheckoutOutcome {
     customer: idOf(s.customer),
     paymentIntent: idOf(s.payment_intent),
     subscription: idOf(s.subscription),
+    metadataOrder: s.metadata?.order ?? null,
+    // Present only when the session was retrieved with `expand: ['line_items']`.
+    lineItems: s.line_items
+      ? s.line_items.data.map((item) => ({ price: idOf(item.price), quantity: item.quantity }))
+      : null,
   }
 }

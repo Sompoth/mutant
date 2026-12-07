@@ -106,6 +106,28 @@ create unique index order_request on payment_orders(account,request_key) where r
 alter table payment_attempts add column checked_at timestamptz;
 `
 
+/**
+ * Stage 11.3 (migration 20). `payment_events` becomes a durable inbox: a verified event is committed
+ * as `pending` with its normalized payload before processing, and stays pending, with its attempt
+ * count and next retry time, until one transaction applies it. Events recorded before this
+ * migration were applied in the same transaction that stored them, so they are `applied`.
+ */
+export const fulfillmentSchema = `
+alter table payment_events add column state text not null default 'applied' check(state in ('pending','applied'));
+alter table payment_events alter column state drop default;
+alter table payment_events add column payload jsonb;
+alter table payment_events add column attempts integer not null default 0 check(attempts>=0);
+alter table payment_events add column next_attempt_at timestamptz;
+alter table payment_events add column last_error text;
+alter table payment_events add column applied_at timestamptz;
+create index event_pending on payment_events(mode,next_attempt_at) where state='pending';
+alter table payment_attempts add column provider_price text;
+create table payment_reconciliations (
+ id uuid primary key, mode text not null check(mode in ('sandbox','live')), trigger text not null,
+ started_at timestamptz not null, finished_at timestamptz not null, summary jsonb not null
+);
+`
+
 /** Seeds the proposed catalog. Prices and availability change later through recorded changes. */
 export async function seedCommercialProducts(tx: TransactionSql, at: Date) {
   const problems = commercialCatalogProblems()
