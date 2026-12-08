@@ -70,6 +70,11 @@ export interface PlayerInput {
    * its own bounded history. Local draw offsets and absorption claims never travel with it.
    */
   view?: number
+  /**
+   * View ticks of commands the host retired against steps it already ran on held steering.
+   * Set by the host only, so a claim made on such a command is still judged.
+   */
+  lateViews?: readonly number[]
 }
 export const idleInput: Readonly<PlayerInput> = Object.freeze({
   steering: Object.freeze({ mode: 'idle' as const }),

@@ -49,6 +49,9 @@ export interface PredictedConsume {
   target: number
   at: number
   tick: number
+  seq?: number
+  cellId?: number | undefined
+  claim?: unknown
   outcome?: 'confirmed' | 'rejected'
   settledAt?: number
 }
@@ -88,14 +91,23 @@ interface InspectedSession {
     duelOwner(id: number): OwnerState | undefined
     remotePosition(e: Entity): Point
     remoteOffsets: Map<number, Point>
-    clock: { displayTick: number; lastArrival: number }
+    clock: { displayTick: number; lastArrival: number; delayMs: number }
+    /** Contact-to-vanish and contact-to-held-pose catch durations, in ms. Absent in older builds. */
+    catchDurations?: number[]
+    catchVisible?: number[]
     acknowledged: number
     pending: number
     correction: number | null
     interactions: {
       claimed(id: number): boolean
-      add(entry: { kind: string; target?: number; tick: number }, now: number): unknown
-      settle(p: { kind: string; target?: number }, outcome: string, now: number): boolean
+      add(entry: { kind: string; target?: number; tick: number; seq: number }, now: number): unknown
+      settle(
+        p: { kind: string; target?: number },
+        outcome: string,
+        now: number,
+        ...rest: unknown[]
+      ): boolean
+      stats: { eats?: EatStats }
     }
   }
   onFeedback(listener: (event: ArenaEvent) => void): () => void
@@ -113,6 +125,8 @@ interface Fiber {
   memoizedProps?: { supplied?: InspectedSession }
 }
 declare global {
+  /** Installed by the feel harness: settled predictions, removed from the probe list. */
+  function settled(): PredictedConsume[]
   interface Window {
     duelTrace: {
       target: number
@@ -142,8 +156,27 @@ declare global {
         id: number
       } | null
       cursor(target: number): Point | null
+      /** Presentation measurements for the feel gate. */
+      feel(): FeelSample
     }
   }
+}
+export interface EatStats {
+  predicted: number
+  confirmed: number
+  undone: number
+  recaught: number
+  reasons: Record<string, number>
+}
+export interface FeelSample {
+  bufferMs: number | null
+  /** Commands the host has not acknowledged yet. */
+  pending: number | null
+  correction: number | null
+  ping: number | null
+  eats: EatStats | null
+  catchMs: { count: number; p50: number | null; p95: number | null }
+  catchVisibleMs: { count: number; p50: number | null; p95: number | null }
 }
 
 /** Test-only, read-only inspection of the same session and positions used by Pixi.
@@ -395,6 +428,26 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
             }
           : null
       },
+      feel() {
+        const spread = (list: number[] = []) => {
+          const sorted = [...list].sort((a, b) => a - b)
+          const at = (q: number) =>
+            sorted.length
+              ? Math.round(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!)
+              : null
+          return { count: sorted.length, p50: at(0.5), p95: at(0.95) }
+        }
+        const eats = live.replica.interactions.stats.eats
+        return {
+          bufferMs: live.network?.state === 'live' ? live.replica.clock.delayMs : null,
+          pending: live.network?.state === 'live' ? live.replica.pending : null,
+          correction: live.replica.correction,
+          ping: live.network?.ping ?? null,
+          eats: eats ? { ...eats, reasons: { ...eats.reasons } } : null,
+          catchMs: spread(live.replica.catchDurations),
+          catchVisibleMs: spread(live.replica.catchVisible),
+        }
+      },
       cursor(target: number) {
         const c = live.world.arena.entities.get(target)
         if (!c) return null
@@ -468,15 +521,22 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
     claims.add = (entry, now) => {
       const stored = add(entry, now)
       if (stored && entry.kind === 'consume' && entry.target !== undefined) {
-        const record = { target: entry.target, at: performance.now(), tick: entry.tick }
+        const record = {
+          target: entry.target,
+          at: performance.now(),
+          tick: entry.tick,
+          seq: entry.seq,
+          cellId: (entry as { cellId?: number }).cellId,
+          claim: (entry as { claim?: unknown }).claim,
+        }
         probe.predictions.push(record)
         open.set(stored, record)
         if (probe.predictions.length > 64) probe.predictions.shift()
       }
       return stored
     }
-    claims.settle = (p, outcome, now) => {
-      const settled = settle(p, outcome, now)
+    claims.settle = (p, outcome, now, ...rest: unknown[]) => {
+      const settled = settle(p, outcome, now, ...rest)
       const record = open.get(p)
       if (settled && record) {
         record.outcome = outcome as 'confirmed' | 'rejected'

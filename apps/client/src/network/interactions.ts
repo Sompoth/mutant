@@ -47,8 +47,58 @@ export interface PendingInteraction {
   readonly aim?: Point
   /** Draw-only projectile of a predicted ejection. */
   readonly projectile?: Pellet
+  /** What the client compared for a rival absorption: its view tick and both bodies. */
+  readonly claim?: {
+    view: number
+    /** Commands the host had not acknowledged, and the newest host tick, when claimed. */
+    pending: number
+    latest: number
+    ack: number
+    credited: number
+    host: { x: number; y: number; vx: number; vy: number; impulseX: number; impulseY: number }
+    velocity: { vx: number; vy: number }
+    actor: { x: number; y: number; radius: number; mass: number }
+    rival: { x: number; y: number; radius: number; mass: number }
+  }
   /** Local clock reading at prediction, in ms. */
   readonly createdAt: number
+}
+
+/**
+ * Why a predicted rival absorption was not confirmed, as far as the client can tell from the
+ * frames it received. `taken`: another owner absorbed the cell first. `guarded`: the rival was
+ * shielded, protected, defending or phased. `size`: the mass ratio no longer allowed it.
+ * `reach`: the host's cells did not overlap enough. `gone`: the rival left view or the arena.
+ * `died`: the predicting owner died. `stalled`: no host frame settled it in time.
+ */
+export type UndoReason =
+  | 'taken'
+  | 'guarded'
+  | 'repelled'
+  | 'size'
+  | 'reach'
+  | 'gone'
+  | 'died'
+  | 'stalled'
+export const undoReasons: readonly UndoReason[] = [
+  'taken',
+  'guarded',
+  'repelled',
+  'size',
+  'reach',
+  'gone',
+  'died',
+  'stalled',
+]
+
+/** Rival-cell absorptions shown before host confirmation. */
+export interface EatStats {
+  predicted: number
+  confirmed: number
+  undone: number
+  /** Undone first, then confirmed by a later host frame (a visible slip and re-catch). */
+  recaught: number
+  reasons: Record<UndoReason, number>
 }
 
 export interface InteractionStats {
@@ -58,6 +108,7 @@ export interface InteractionStats {
   /** Smoothed prediction-to-authority delay in ms. Local feedback itself is shown at prediction. */
   confirmMs: number | null
   lastConfirmMs: number | null
+  eats: EatStats
 }
 
 /** Owns prediction identity, claim-once targets and settlement for every gameplay interaction. */
@@ -73,6 +124,22 @@ export class InteractionPredictionManager {
     rejected: 0,
     confirmMs: null,
     lastConfirmMs: null,
+    eats: {
+      predicted: 0,
+      confirmed: 0,
+      undone: 0,
+      recaught: 0,
+      reasons: {
+        taken: 0,
+        guarded: 0,
+        repelled: 0,
+        size: 0,
+        reach: 0,
+        gone: 0,
+        died: 0,
+        stalled: 0,
+      },
+    },
   }
   constructor(private readonly limit: number = net.maxPendingInteractions) {}
   get size() {
@@ -113,6 +180,7 @@ export class InteractionPredictionManager {
     this.items.set(stored.id, stored)
     if (stored.target !== undefined) this.claims.set(stored.target, stored.id)
     this.stats.predicted++
+    if (stored.kind === 'consume') this.stats.eats.predicted++
     return stored
   }
   private remove(p: PendingInteraction) {
@@ -120,9 +188,16 @@ export class InteractionPredictionManager {
     if (p.target !== undefined && this.claims.get(p.target) === p.id) this.claims.delete(p.target)
   }
   /** Settle once. A second settlement of the same entry is ignored and returns false. */
-  settle(p: PendingInteraction, outcome: Settlement, now: number) {
+  settle(p: PendingInteraction, outcome: Settlement, now: number, reason?: UndoReason) {
     if (this.items.get(p.id) !== p) return false
     this.remove(p)
+    if (p.kind === 'consume') {
+      if (outcome === 'confirmed') this.stats.eats.confirmed++
+      else {
+        this.stats.eats.undone++
+        this.stats.eats.reasons[reason ?? 'reach']++
+      }
+    }
     if (outcome === 'rejected') {
       this.stats.rejected++
       // A delayed confirmation after timeout must not replay an effect already shown.
@@ -219,12 +294,13 @@ export class InteractionPredictionManager {
     return bound
   }
 
-  reconcile(frame: ArenaSnapshot, now: number) {
+  /** `classify` explains a rival absorption the host let lapse, from the frame just applied. */
+  reconcile(frame: ArenaSnapshot, now: number, classify?: (p: PendingInteraction) => UndoReason) {
     const dispatchable: ArenaEvent[] = []
     const confirmed: { prediction: PendingInteraction; event: ArenaEvent }[] = []
     const rejected: PendingInteraction[] = []
-    const reject = (p: PendingInteraction) => {
-      if (this.settle(p, 'rejected', now)) rejected.push(p)
+    const reject = (p: PendingInteraction, reason?: UndoReason) => {
+      if (this.settle(p, 'rejected', now, reason)) rejected.push(p)
     }
     for (const event of frame.events) {
       const own = event.owner === frame.self.id
@@ -235,7 +311,12 @@ export class InteractionPredictionManager {
           : this.byTarget(event.sourceId)
       if (this.repeated(event, p?.kind === 'fracture')) continue
       if (own) {
-        if (p && (this.settle(p, 'confirmed', now) || this.rolledBack.delete(p.id))) {
+        if (p && this.settle(p, 'confirmed', now)) {
+          confirmed.push({ prediction: p, event })
+          continue
+        }
+        if (p && this.rolledBack.delete(p.id)) {
+          if (p.kind === 'consume') this.stats.eats.recaught++
           confirmed.push({ prediction: p, event })
           continue
         }
@@ -246,11 +327,13 @@ export class InteractionPredictionManager {
           event.kind === 'fracture' ||
           event.kind === 'consume')
       )
-        reject(p)
+        reject(p, 'taken')
       dispatchable.push(event)
     }
     for (const p of this.items.values())
-      if (frame.ack >= p.deadline || frame.self.diedAt !== null) reject(p)
+      if (frame.self.diedAt !== null) reject(p, 'died')
+      else if (frame.ack >= p.deadline)
+        reject(p, p.kind === 'consume' && classify ? classify(p) : undefined)
     return { confirmed, rejected, dispatchable }
   }
 
@@ -259,7 +342,7 @@ export class InteractionPredictionManager {
     const cutoff = now - net.interactionTimeoutSeconds * 1000
     for (const p of this.items.values()) {
       if (p.createdAt >= cutoff) break
-      this.settle(p, 'rejected', now)
+      this.settle(p, 'rejected', now, 'stalled')
       rejected.push(p)
     }
     return rejected

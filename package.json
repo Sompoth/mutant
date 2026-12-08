@@ -41,6 +41,7 @@
     "profile:latency": "pnpm build:packages && tsx tests/performance/browser-network.ts",
     "profile:absorption": "pnpm build:packages && tsx tests/performance/absorption.ts",
     "profile:mouse-absorption": "pnpm build:packages && tsx tests/performance/mouse-absorption.ts",
+    "profile:feel": "pnpm build:packages && tsx tests/performance/hunt-feel.ts --gate",
     "profile:interactions": "pnpm build:packages && tsx tests/performance/interaction-latency.ts",
     "soak:arena": "pnpm build:packages && node --expose-gc --import tsx tests/performance/arena-load.ts --counts=25 --seconds=300 --churn --event=golden-rain",
     "profile:final": "pnpm build:packages && tsx tests/performance/interaction-latency.ts --netem --final",

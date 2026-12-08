@@ -330,8 +330,8 @@ try {
       place(own, 5000, 5000)
       place(rival, 5400, 5250)
       world.setPlayerMass(owner.id, 180)
-      await a.getByRole('button', { name: 'Buy Rapid Dash' }).click()
-      await expect(a.getByLabel('Use Rapid Dash')).toBeVisible()
+      // One QWER press buys the pack and casts it, once the peak mass unlocks the slot.
+      await expect(a.getByLabel('Use Rapid Dash')).toHaveAttribute('aria-disabled', 'false')
       await wait(500)
       await link.setRtt(rtt)
       await wait(1000 + rtt * 2)

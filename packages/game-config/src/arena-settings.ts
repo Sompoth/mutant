@@ -81,8 +81,13 @@ export const networkConfig = Object.freeze({
   maxVisibleSignals: 3,
   inputTimeoutSeconds: 0.75,
   maxPredictionHistory: inputWindowTicks,
-  interpolationMs: 85,
-  interpolationMinMs: 55,
+  /**
+   * Remote playout delay, in ms. The floor covers the arrival jitter of a link up to about
+   * 300 ms RTT, so every player from a fast link up to that one sees others move with the same
+   * delay. Only a worse link raises it, up to `interpolationMaxMs`.
+   */
+  interpolationMs: 140,
+  interpolationMinMs: 140,
   interpolationMaxMs: 240,
   jitterMultiplier: 2.5,
   extrapolationMs: 75,
@@ -105,10 +110,21 @@ export const networkConfig = Object.freeze({
   lagCompensationMs: 1000,
   /** Upper bound accepted from server configuration for the rewind window, in ms. */
   maxLagCompensationMs: 1000,
+  /**
+   * How far back the host may take the attacker's own pose when it judges a viewed cover, in
+   * ms. A late input makes the host repeat the previous steering, so the host's attacker can run
+   * a few ticks ahead of the pose the attacker's screen predicted.
+   */
+  attackerPoseToleranceMs: 200,
   /** Unconfirmed local interaction predictions kept at once. */
   maxPendingInteractions: 64,
   /** Extra simulated ticks a position-dependent prediction waits for confirmation, in seconds. */
   interactionGraceSeconds: 0.3,
+  /**
+   * The same for a rival absorption, in seconds. The host may confirm a cover a few ticks after
+   * the claim, once its own attacker reaches it; a short grace would let it slip out and back in.
+   */
+  consumeGraceSeconds: 0.5,
   /** Wall-clock limit for an unconfirmed prediction during a stalled stream, in seconds. */
   interactionTimeoutSeconds: 3,
 })

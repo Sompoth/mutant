@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arenaConfig as rules } from '@mutant-io/game-config'
+import { arenaConfig as rules, networkConfig } from '@mutant-io/game-config'
 import {
   Arena,
   absorptionVerdict,
@@ -7,6 +7,7 @@ import {
   idleInput,
   maxTravel,
   radiusForMass,
+  rewindTicks,
   type Cell,
   type Player,
   type RivalDecision,
@@ -486,6 +487,65 @@ describe('escape, protection and entity continuity across the history window', (
     expect(row).toMatchObject({ outcome: 'historical', rewind: { tick: 1 } })
     expect(d.prey.diedAt).not.toBeNull()
     expect(d.arena.lagCompensatedAbsorptions).toBe(1)
+  })
+  it('takes the attacker from its own recent host poses when the host ran it past its prediction', () => {
+    const d = duel()
+    d.arena.lagCompensationTicks = 30
+    const reach = d.a.radius - d.b.radius * rules.consumeDepth
+    const origin = { x: d.a.x, y: d.a.y }
+    const put = (c: Cell, x: number, y: number) => {
+      c.x = c.previousX = origin.x + x
+      c.y = c.previousY = origin.y + y
+      c.vx = c.vy = c.impulseX = c.impulseY = 0
+      d.arena.index.update(c)
+    }
+    // Tick 1, the attacker's view: the rival is just outside reach.
+    put(d.b, reach + 15, 0)
+    d.arena.step()
+    // Tick 2: the host's attacker covers where the rival was seen; the rival has moved on.
+    put(d.a, 20, 0)
+    put(d.b, reach + 60, 0)
+    d.arena.step()
+    // Tick 3: repeated steering carried the attacker past that pose.
+    put(d.a, 20, 70)
+    const rows: RivalDecision[] = []
+    d.arena.onRivalDecision = (e) => {
+      if (e.attacker.id === d.a.id && e.target.id === d.b.id) rows.push(e)
+    }
+    d.arena.step(new Map([[d.hunter.id, { ...idleInput, view: 1 }]]))
+    expect(rows[0]).toMatchObject({ outcome: 'historical', rewind: { tick: 1 } })
+    expect(d.prey.diedAt).not.toBeNull()
+    expect(rewindTicks(networkConfig.attackerPoseToleranceMs)).toBeGreaterThanOrEqual(2)
+  })
+  it.each([
+    ['judges the view of a command retired against a held step', [1], 'historical'],
+    ['refuses the same claim without the retired view', [], 'rejected'],
+  ] as const)('%s', (_, lateViews, outcome) => {
+    const d = duel()
+    d.arena.lagCompensationTicks = 30
+    const reach = d.a.radius - d.b.radius * rules.consumeDepth
+    const origin = { x: d.a.x, y: d.a.y }
+    const put = (c: Cell, x: number, y: number) => {
+      c.x = c.previousX = origin.x + x
+      c.y = c.previousY = origin.y + y
+      c.vx = c.vy = c.impulseX = c.impulseY = 0
+      d.arena.index.update(c)
+    }
+    // Tick 1, the view of the retired command: the rival is just outside reach.
+    put(d.b, reach + 15, 0)
+    d.arena.step()
+    // Tick 2, the next command's view: the attacker covers the seen pose, the rival has fled.
+    put(d.a, 20, 0)
+    put(d.b, reach + 60, 0)
+    d.arena.step()
+    put(d.a, 20, 30)
+    const rows: RivalDecision[] = []
+    d.arena.onRivalDecision = (e) => {
+      if (e.attacker.id === d.a.id && e.target.id === d.b.id) rows.push(e)
+    }
+    d.arena.step(new Map([[d.hunter.id, { ...idleInput, view: 2, lateViews }]]))
+    expect(rows[0]?.outcome).toBe(outcome)
+    expect(d.prey.diedAt === null).toBe(outcome === 'rejected')
   })
   it('refuses a defender that moved farther than ordinary travel allows since the view', () => {
     const d = witnessedContact(7)

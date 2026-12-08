@@ -93,7 +93,7 @@ it('preserves the host cooldown and every eligible ejection in an ordered 35-ste
   }
 })
 
-it('credits only continuous intermediate cursor positions on time the server has already spent', () => {
+it('retires late commands without actions against ticks the host already simulated', () => {
   const mouse = (seq: number, x: number, y = 100) => ({
     v: ARENA_PROTOCOL,
     seq,
@@ -103,12 +103,16 @@ it('credits only continuous intermediate cursor positions on time the server has
     head = mouse(8, 106),
     next = mouse(9, 112)
   expect(creditsHeldInput(held, head, next)).toBe(true)
+  // Reversals, jumps and stops no longer keep a tick of their own: a newer command follows.
+  expect(creditsHeldInput(held, head, mouse(9, 101))).toBe(true)
+  expect(creditsHeldInput(held, head, mouse(9, 900))).toBe(true)
+  expect(creditsHeldInput(held, head, { ...next, steering: { mode: 'idle' } })).toBe(true)
+  expect(creditsHeldInput(held, head, { ...next, eject: true })).toBe(true)
+  // A changed newest command runs, unless the held tick already ran that exact steering.
   expect(creditsHeldInput(held, head, undefined)).toBe(false)
-  expect(creditsHeldInput(held, head, mouse(9, 101))).toBe(false)
-  expect(creditsHeldInput(held, head, mouse(9, 900))).toBe(false)
+  expect(creditsHeldInput(head.steering, head, undefined)).toBe(true)
+  // Actions keep their own tick.
   expect(creditsHeldInput(held, { ...head, split: true }, next)).toBe(false)
-  expect(creditsHeldInput(held, head, { ...next, eject: true })).toBe(false)
-  expect(creditsHeldInput(held, head, { ...next, steering: { mode: 'idle' } })).toBe(false)
   expect(creditsHeldInput(held, head, mouse(10, 112))).toBe(false)
 })
 it('sends nested owner stock changes once and reconstructs the owner on a fresh stream', () => {
@@ -169,10 +173,12 @@ it('keeps remote playout independent of constant transit time, adapts to jitter 
     const stamp = k * step
     steady.receive(k, stamp, 20 + stamp, k === 0)
     distant.receive(k, stamp, 350 + stamp, k === 0)
-    irregular.receive(k, stamp, 350 + stamp + (k % 2) * 25, k === 0)
+    // Beyond the jitter the playout floor already absorbs.
+    irregular.receive(k, stamp, 350 + stamp + (k % 2) * 70, k === 0)
     for (const clock of [steady, distant, irregular]) clock.advance(step)
   }
   expect(steady.delayMs).toBeCloseTo(distant.delayMs, 8)
+  expect(steady.delayMs).toBe(networkConfig.interpolationMinMs)
   expect(irregular.delayMs).toBeGreaterThan(distant.delayMs + 15)
   for (let k = 0; k < 40; k++) irregular.advance(step)
   expect(irregular.displayTick).toBeCloseTo(60 + networkConfig.extrapolationMs / step)
@@ -445,4 +451,26 @@ it('sends owner objective progress only on change and explicitly clears it after
   const end = encodeArenaFrame({ ...update, participation: null }, undefined, writer)
   expect(end.participation).toBeNull()
   expect(decodeArenaFrame(end, received).participation).toBeNull()
+})
+
+it('stamps consecutive commands with consecutive views so a control batch keeps its rewind hint', () => {
+  const replica = new ArenaReplica()
+  const views: number[] = []
+  // A render stall repeats the shown tick, then a catch-up skips one. Both are common.
+  for (const shown of [100, 100, 103]) {
+    replica.presentedTick = shown
+    views.push(replica.viewForCommand()!)
+  }
+  expect(views).toEqual([100, 101, 102])
+  const frames = views.map((view, i) => ({
+    v: ARENA_PROTOCOL,
+    seq: i + 1,
+    view,
+    ...idleInput,
+  }))
+  const unpacked = unpackControls(packControls(frames))!
+  expect(unpacked.map((f) => f.view)).toEqual(views)
+  // A larger jump in playout starts a new sequence at the shown tick.
+  replica.presentedTick = 140
+  expect(replica.viewForCommand()).toBe(140)
 })

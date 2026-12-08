@@ -1044,6 +1044,7 @@ export function arenaRoom(
         // Retire movement already simulated while waiting for the next ordered batch.
         let heldSteering = s.steering
         let head = s.inputs[0]
+        const lateViews: number[] = []
         while (
           s.held > 0 &&
           head &&
@@ -1051,21 +1052,28 @@ export function arenaRoom(
           creditsHeldInput(heldSteering, head, s.inputs[1])
         ) {
           heldSteering = head.steering
+          if (head.view !== undefined) lateViews.push(head.view)
           s.ack = head.seq
           s.held--
           s.lastTick = this.arena.tick
           s.inputs.shift()
           head = s.inputs[0]
         }
+        // Later held ticks continue the newest acknowledged intent, as the client replays them.
+        // Otherwise a changed command credited against held ticks would never steer the cell.
+        s.steering = heldSteering
         const input = s.inputs.shift()
         if (input) {
           s.held = 0
           s.ack = input.seq
           s.steering = input.steering
           s.lastTick = this.arena.tick
-          this.commands.set(s.player.id, input)
+          this.commands.set(s.player.id, lateViews.length ? { ...input, lateViews } : input)
         } else if (s.link && this.arena.tick - s.lastTick < ticksFor(net.inputTimeoutSeconds)) {
-          this.commands.set(s.player.id, { steering: s.steering })
+          this.commands.set(s.player.id, {
+            steering: s.steering,
+            ...(lateViews.length ? { lateViews } : {}),
+          })
           if (s.ack) s.held++
         }
       }

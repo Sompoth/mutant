@@ -47,7 +47,7 @@ export async function mountArena(
     boundary = new Graphics(),
     eventField = new EventField(),
     nutrients = new Container(),
-    creatures = new Container(),
+    creatures = new Container({ sortableChildren: true }),
     labels = new Container(),
     overlay = new Graphics()
   const fx = new FieldFeedback(lights, settings)
@@ -370,6 +370,8 @@ export async function mountArena(
         // Keep the visible centres of split children and opponents on their collision poses.
         // Their membranes, trails and event particles carry the split animation.
         view.body.node.position.set(px, py)
+        // Larger bodies draw over smaller ones, so a cell being absorbed sinks under its attacker.
+        if (view.body.node.zIndex !== e.radius) view.body.node.zIndex = e.radius
         const side = e.kind === 'cell' ? arena.teams.get(e.owner) : undefined
         const ability = activeAbility(player, abilityTick)
         const effect = ability?.effect

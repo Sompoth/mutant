@@ -815,7 +815,7 @@ export class Arena {
       ...(rewind ? { rewind } : {}),
     })
   }
-  private interact(cell: Cell, view: number | undefined, deferred: DeferredContact[]) {
+  private interact(cell: Cell, input: PlayerInput | undefined, deferred: DeferredContact[]) {
     const player = this.players.get(cell.owner)!
     const phased = isPhased(player, this.tick)
     if (phased && !this.onRivalDecision) return
@@ -823,18 +823,18 @@ export class Arena {
     const nearby = this.index.query(cell.x - r, cell.y - r, cell.x + r, cell.y + r)
     const paths = this.rivalMotion.candidates(cell)
     const extra = paths.filter((p) => p.owner !== cell.owner && !nearby.includes(p))
-    // Rivals the attacker saw within reach at its view tick, even if they have moved on since.
-    if (
-      view !== undefined &&
-      this.rewindWindow &&
-      view < this.tick &&
-      view >= this.tick - this.rewindWindow
+    // The input's own view, then that of a command the host retired against a held tick.
+    const views = [input?.view, ...(input?.lateViews ?? [])].filter(
+      (v, i, all): v is number => v !== undefined && all.indexOf(v) === i,
     )
-      for (const id of this.rewindHistory.near(view, cell.owner, cell.x, cell.y, r)) {
-        const seen = this.entities.get(id)
-        if (seen?.kind === 'cell' && !nearby.includes(seen) && !extra.includes(seen))
-          extra.push(seen)
-      }
+    // Rivals the attacker saw within reach at a view tick, even if they have moved on since.
+    for (const view of views)
+      if (this.rewindWindow && view < this.tick && view >= this.tick - this.rewindWindow)
+        for (const id of this.rewindHistory.near(view, this.tick, cell)) {
+          const seen = this.entities.get(id)
+          if (seen?.kind === 'cell' && !nearby.includes(seen) && !extra.includes(seen))
+            extra.push(seen)
+        }
     const candidates = extra.length ? nearby.concat(extra).sort((a, b) => a.id - b.id) : nearby
     for (const target of candidates) {
       if (phased && target.kind !== 'cell') continue
@@ -862,22 +862,21 @@ export class Arena {
             ? this.rivalMotion.contact(cell, target, verdict.requiredRatio, this.maxCellMass)
             : undefined
         const swept = !!sweep && !sweep.reason
-        const rewind =
-          !swept &&
-          verdict.reason === 'distance' &&
-          view !== undefined &&
-          (this.rewindWindow || this.onRivalDecision)
-            ? this.rewindHistory.check(
-                this.tick,
-                this.rewindWindow,
-                view,
-                cell,
-                target,
-                verdict,
-                player.bornAt,
-                !!this.onRivalDecision,
-              )
-            : undefined
+        let rewind: RewindDecision | undefined
+        if (!swept && verdict.reason === 'distance' && (this.rewindWindow || this.onRivalDecision))
+          for (const view of views) {
+            rewind = this.rewindHistory.check(
+              this.tick,
+              this.rewindWindow,
+              view,
+              cell,
+              target,
+              verdict,
+              player.bornAt,
+              !!this.onRivalDecision,
+            )
+            if (!rewind.reason) break
+          }
         if (rewind && !rewind.reason) {
           deferred.push({
             cell,
@@ -1059,7 +1058,7 @@ export class Arena {
     actors.sort((a, b) => b.mass - a.mass || a.id - b.id)
     const deferred: DeferredContact[] = []
     for (const cell of actors)
-      if (this.entities.has(cell.id)) this.interact(cell, inputs?.get(cell.owner)?.view, deferred)
+      if (this.entities.has(cell.id)) this.interact(cell, inputs?.get(cell.owner), deferred)
     this.resolveHistoricalContacts(deferred)
     this.worldEvents.resolveObjectives(this)
     const zone = this.mode.survival && survivalZone(this.size, this.tick, this.mode.survival)

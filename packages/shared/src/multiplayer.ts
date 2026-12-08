@@ -1,7 +1,6 @@
 import {
   arenaConfig,
   networkConfig,
-  simulationConfig,
   isSpecies,
   isCounterTool,
   type Appearance,
@@ -20,7 +19,7 @@ import type {
 } from '@mutant-io/simulation'
 
 /** Version 12 adds branching forms and authoritative arena objectives. */
-export const ARENA_PROTOCOL = 14
+export const ARENA_PROTOCOL = 15
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -184,34 +183,18 @@ export function sameSteering(a: Steering, b: Steering) {
 export function hasInputAction(i: PlayerInput) {
   return !!(i.split || i.eject || i.evolve || i.ability || i.buyAbility || i.tool || i.buyTool)
 }
-// At most one ordinary transmission batch of cursor drift while the camera follows a moving cell.
-const cursorBatchTravel =
-  (arenaConfig.speedAtStartMass * networkConfig.inputBatchTicks) / simulationConfig.ticksPerSecond
-
-/** A missing input interval has already been simulated by the host. During a continuous mouse
- * sweep an intermediate target can be acknowledged against that interval. Preserve the newest
- * target, actions, changes of mode, reversals and discontinuous mouse jumps. */
+/**
+ * A missing input interval has already been simulated by the host on the held steering. A late
+ * command for that interval retires against it, so the host never falls further behind the
+ * client than the gap itself. Actions keep their own ticks. A newer steering always runs: the
+ * newest command is retired only when the held tick already ran that exact steering. The client
+ * replays with the same rule.
+ */
 export function creditsHeldInput(held: Steering, head: InputFrame, next: InputFrame | undefined) {
   if (hasInputAction(head)) return false
-  const cursor = head.steering
-  if (sameSteering(held, cursor)) return true
-  if (
-    held.mode !== 'target' ||
-    cursor.mode !== 'target' ||
-    next?.steering.mode !== 'target' ||
-    next.seq !== head.seq + 1 ||
-    hasInputAction(next)
-  )
-    return false
-  const dx = cursor.x - held.x,
-    dy = cursor.y - held.y
-  const nx = next.steering.x - cursor.x,
-    ny = next.steering.y - cursor.y
-  return (
-    dx * nx + dy * ny >= 0 &&
-    Math.hypot(dx, dy) <= cursorBatchTravel &&
-    Math.hypot(nx, ny) <= cursorBatchTravel
-  )
+  // The held tick already ran this exact steering.
+  if (sameSteering(held, head.steering)) return true
+  return next !== undefined && next.seq === head.seq + 1
 }
 export interface ControlBatch {
   first: number

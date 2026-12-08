@@ -540,13 +540,14 @@ export class OnlineSession extends GameSession {
   }
   private command(input: PlayerInput): InputFrame {
     const { split, eject, ...rest } = input
+    const view = this.replica.viewForCommand()
     return {
       ...rest,
       ...(split ? { split: true } : {}),
       ...(eject ? { eject: true } : {}),
       v: ARENA_PROTOCOL,
       seq: Math.max(this.replica.nextSeq, (this.reserved.at(-1)?.seq ?? 0) + 1),
-      ...(this.replica.presentedTick === undefined ? {} : { view: this.replica.presentedTick }),
+      ...(view === undefined ? {} : { view }),
     }
   }
   private predict(frame: InputFrame) {
@@ -677,6 +678,10 @@ export class OnlineSession extends GameSession {
         confirmMs: this.replica.interactions.stats.confirmMs,
         rejectedPredictions: this.replica.interactions.stats.rejected,
         confirmedPredictions: this.replica.interactions.stats.confirmed,
+        eats: {
+          ...this.replica.interactions.stats.eats,
+          reasons: { ...this.replica.interactions.stats.eats.reasons },
+        },
       }
     super.publish()
   }

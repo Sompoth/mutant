@@ -1,5 +1,6 @@
 import type { Room } from 'colyseus.js'
 import type { ArenaSnapshot } from '@mutant-io/shared'
+import type { EatStats } from './interactions.js'
 
 export interface NetworkMeasurements {
   frameMs: number | null
@@ -28,6 +29,8 @@ export interface NetworkMeasurements {
   confirmMs: number | null
   confirmedPredictions: number
   rejectedPredictions: number
+  /** Rival absorptions shown before confirmation, and why any were undone. */
+  eats: EatStats
 }
 /** Counts binary Colyseus payloads on the browser socket, excluding WS and TLS framing. */
 export class ConnectionMeter {

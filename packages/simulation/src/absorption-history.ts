@@ -62,10 +62,14 @@ export interface RewindDecision {
  *
  * An attacker's screen shows its own cells at the present and rivals as they were at its
  * reported view tick. A historical claim compares exactly that pair, so what the attacker saw
- * covered is what the host absorbs (favour the attacker, within the rewind window). The rival
+ * covered is what the host absorbs (favour the attacker, within the rewind window). The
+ * attacker's own pose may also be taken from its last `attackerPoseToleranceMs` of authoritative
+ * poses, because a late input lets the host run it ahead of the attacker's prediction. The rival
  * may have moved on since, but only by ordinary travel: a jump beyond the fastest movement the
  * rules allow is refused. Losing a cell, splitting, merging or a portal breaks the lineage.
  */
+const attackerTolerance = () => rewindTicks(networkConfig.attackerPoseToleranceMs)
+
 export class AbsorptionHistory {
   private frames = new Map<number, Frame>()
   clear() {
@@ -74,13 +78,26 @@ export class AbsorptionHistory {
   forget(id: number) {
     for (const frame of this.frames.values()) frame.cells.delete(id)
   }
-  /** Rival cell IDs whose viewed pose lay within `reach` of a point: candidates the present broad phase misses. */
-  near(tick: number, owner: number, x: number, y: number, reach: number) {
+  /**
+   * Rival cell IDs whose viewed pose lay within reach of the attacker, now or at one of the own
+   * poses `check` also accepts: candidates the present broad phase misses.
+   */
+  near(tick: number, now: number, cell: Cell) {
     const frame = this.frames.get(tick)
     const ids: number[] = []
     if (!frame) return ids
+    const poses: { x: number; y: number }[] = [cell]
+    for (let n = now - 1; n >= Math.max(tick, now - attackerTolerance()); n--) {
+      const own = this.frames.get(n)?.cells.get(cell.id)
+      if (!own) break
+      poses.push(own)
+    }
     for (const c of frame.cells.values())
-      if (c.owner !== owner && Math.hypot(c.x - x, c.y - y) <= reach + c.radius) ids.push(c.id)
+      if (
+        c.owner !== cell.owner &&
+        poses.some((p) => Math.hypot(c.x - p.x, c.y - p.y) <= cell.radius + c.radius)
+      )
+        ids.push(c.id)
     return ids
   }
   record(
@@ -131,7 +148,20 @@ export class AbsorptionHistory {
     const seen = frame?.cells.get(target.id),
       owner = frame?.players.get(cell.owner)
     if (!frame || !seen || owner?.bornAt !== attackerLife) return { tick, reason: 'lifecycle' }
-    const historical = absorptionVerdict(frame, cell, seen)
+    let historical = absorptionVerdict(frame, cell, seen)
+    // The attacker's screen predicted its own pose; the host may have run it a few ticks further
+    // on repeated steering. Its own recent authoritative poses also count.
+    const tolerance = attackerTolerance()
+    for (
+      let n = now - 1;
+      historical.reason === 'distance' && n >= Math.max(tick, now - tolerance);
+      n--
+    ) {
+      const own = this.frames.get(n)?.cells.get(cell.id)
+      if (!own) break
+      const earlier = absorptionVerdict(frame, { ...cell, x: own.x, y: own.y }, seen)
+      if (earlier.reason !== 'distance') historical = earlier
+    }
     const evidence: RewindDecision = { tick, historical, mixedDistance: historical.distance }
     if (trace)
       evidence.samples = {

@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { ConnectionStatus } from '../game/session'
+import { undoReasons, type EatStats } from '../network/interactions'
 
 const number = (v: number | null | undefined, unit: string, digits = 0) =>
   v == null ? '—' : v.toFixed(digits) + ' ' + unit
+function undoSummary(eats: EatStats) {
+  const parts = undoReasons.filter((r) => eats.reasons[r]).map((r) => r + ' ' + eats.reasons[r])
+  if (eats.recaught) parts.push('re-caught ' + eats.recaught)
+  return parts.length ? parts.join(' · ') : 'none'
+}
 export function NetworkDiagnostics({
   connection,
   fps,
@@ -70,6 +76,11 @@ export function NetworkDiagnostics({
                 'Predictions confirmed / rejected',
                 m ? m.confirmedPredictions + ' / ' + m.rejectedPredictions : '—',
               ],
+              [
+                'Eats shown / confirmed / undone',
+                m ? `${m.eats.predicted} / ${m.eats.confirmed} / ${m.eats.undone}` : '—',
+              ],
+              ['Undo reasons', m ? undoSummary(m.eats) : '—'],
               ['Interpolation target', number(m?.bufferMs, 'ms')],
               ['Buffer underruns', m?.underruns ?? '—'],
               ['Unsent inputs', m?.unsent ?? '—'],
