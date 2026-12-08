@@ -206,7 +206,7 @@ Stage 11 migrates the schema from 17 to 25: payment orders, events and fulfillme
 compose exec -T server node --input-type=module - < payment-preflight.mjs
 ```
 
-Release `b476d062801f2a583657a3865794a72f59cd40a4` activated on December 8, 2026 at 00:57 UTC with payments **disabled** (`production.env` sets no payment variables). Its checkpoint is `/opt/mutant-io/backups/online-20261208T005653Z-N54tsZ`, taken from release `e4372138`. Admins and payment owners (`ADMIN_EMAILS`, `PAYMENT_OWNER_ACCOUNTS`) are not configured yet. Turning payments on follows [payments-activation.md](payments-activation.md). [Release report](../STAGE_11_RELEASE_REPORT.md)
+Release `b476d062801f2a583657a3865794a72f59cd40a4` activated on December 8, 2026 at 00:57 UTC with payments **disabled** (`production.env` sets no payment variables). Its checkpoint is `/opt/mutant-io/backups/online-20261208T005653Z-N54tsZ`, taken from release `e4372138`. `ADMIN_EMAILS`, `ANALYTICS_OWNER_EMAILS`, `SUPPORT_EMAIL` and `PAYMENT_OWNER_ACCOUNTS` were then set to the owner and the server recreated. Turning payments on follows [payments-activation.md](payments-activation.md). [Release report](../STAGE_11_RELEASE_REPORT.md)
 
 ### Stage 11 rollback
 

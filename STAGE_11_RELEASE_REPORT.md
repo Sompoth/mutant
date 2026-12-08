@@ -232,9 +232,9 @@ Procedure for payment owners: [docs/refund-policy.md](docs/refund-policy.md). Pl
    - EU/UK withdrawal-right consent at checkout.
    - Processors and retention periods.
 2. **Tax.** Registrations and approval of Stripe Tax ([docs/tax.md](docs/tax.md)). No tax is collected today.
-3. **Support mailbox** for `SUPPORT_EMAIL` (a dedicated address, not a personal one).
+3. **Support mailbox.** `SUPPORT_EMAIL` is set to the owner's own address for now (owner decision). A dedicated address is still advisable before launch, because it is shown to every buyer.
 4. **Stripe live account.** Activation, business details, payout bank account, restricted live key, live Prices, the webhook endpoint and receipts.
-5. **Admin configuration in production.** `ADMIN_EMAILS` and `PAYMENT_OWNER_ACCOUNTS` are not set, so nobody can open the portal, pause checkout or refund. They must be set before activation.
+5. **Admin configuration in production.** Done on December 8, 2026: `ADMIN_EMAILS`, `ANALYTICS_OWNER_EMAILS`, `SUPPORT_EMAIL` and `PAYMENT_OWNER_ACCOUNTS` name the owner, so the portal, checkout pause and refunds are available to them.
 6. **Not yet verified with real Stripe:** subscription renewal and failed renewal (test clocks), a real test dispute, and Stripe Tax.
 7. **Full Content Security Policy** and the development tooling upgrade.
 8. **Membership approval**, a separate owner decision. `VIP_MEMBERSHIP` stays `off`.
