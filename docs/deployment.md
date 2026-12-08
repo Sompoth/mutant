@@ -211,3 +211,7 @@ Release `b476d062801f2a583657a3865794a72f59cd40a4` activated on December 8, 2026
 ### Stage 11 rollback
 
 While no payment exists, run release `e4372138`'s `activate.sh`; the schema stays at 25 and the older release ignores the payment tables. Once live orders exist, never restore an older backup over the live database and roll back only to a Stage 11 release, because older releases cannot process webhooks. See [payments-activation.md §4](payments-activation.md#4-rollback-that-preserves-payments).
+
+### Attacker-view absorption and QWER abilities
+
+Release `9aef008c20e89358f83fcba7890b37092e7de714` activated on December 8, 2026 at 11:40 UTC with no migration. It raises the default rival rewind to 1,000 ms and changes the arena protocol from 13 to 14, so open clients must reload. `production.env` does not override `LAG_COMPENSATION_MS`, and the running server reads 1000. The database checkpoint before activation is `/opt/mutant-io/backups/online-20261208T113645Z-w1aTBM`, taken from release `b476d062801f2a583657a3865794a72f59cd40a4`. Readiness, `tests/deployment/online.ts` and `tests/deployment/browser.ts` passed against the public origin. On the second run, `tests/deployment/mouse-absorption.ts` recorded a server-confirmed bot kill at 397 ms RTT. The first run failed while reading page state, before any kill. To roll back, run release `b476d06`'s `activate.sh`. Both releases use the same schema.
