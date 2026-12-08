@@ -58,6 +58,7 @@ import {
 } from './seasonal-events.js'
 import { settleEndedSeasons } from '../ranked/season-rewards.js'
 import { AnalyticsCollector, once } from '../analytics/collector.js'
+import { membershipActive, requiresMembership } from '../payments/membership.js'
 
 const expired = () => new AccountError(401, 'Guest session expired. Start a new guest to continue.')
 async function lock(tx: TransactionSql, account: string, includeClosed = false) {
@@ -66,8 +67,22 @@ async function lock(tx: TransactionSql, account: string, includeClosed = false) 
   if (!owner || (owner.closed_at && !includeClosed)) throw expired()
   return owner
 }
-async function appearance(tx: TransactionSql, account: string): Promise<Appearance> {
-  const rows = await tx`select slot,item from equipment where account=${account}`
+/**
+ * What other players see the account wearing. Member-only designs are published only while the
+ * membership is active; they stay equipped and return when the player subscribes again.
+ */
+async function appearance(
+  tx: TransactionSql,
+  account: string,
+  at = new Date(),
+): Promise<Appearance> {
+  let rows: { slot: string; item: string }[] =
+    await tx`select slot,item from equipment where account=${account}`
+  if (
+    rows.some((r) => requiresMembership(String(r.item))) &&
+    !(await membershipActive(tx, account, at))
+  )
+    rows = rows.filter((r) => !requiresMembership(String(r.item)))
   return Object.fromEntries(rows.map((row) => [row.slot, row.item]))
 }
 async function validatedStats(tx: TransactionSql, account: string) {
@@ -193,7 +208,7 @@ export class PostgresProgress implements ProgressRepository {
         account,
         sessionDigest: String(row.digest),
         ...(row.authenticated_at ? { expiresAt: new Date(row.expires_at).getTime() } : {}),
-        appearance: await appearance(tx, account),
+        appearance: await appearance(tx, account, this.now()),
       }
     })
   }
@@ -416,11 +431,13 @@ export class PostgresProgress implements ProgressRepository {
       await lock(tx, account)
       if (!(await tx`select 1 from inventory where account=${account} and item=${id}`).length)
         throw new AccountError(403, 'Own this cosmetic before equipping it.')
+      if (!clear && requiresMembership(id) && !(await membershipActive(tx, account, this.now())))
+        throw new AccountError(403, 'This design needs an active VIP membership.')
       if (clear) await tx`delete from equipment where account=${account} and item=${id}`
       else
         await tx`insert into equipment(account,slot,item) values(${account},${item.slot},${id})
         on conflict(account,slot) do update set item=excluded.item`
-      return appearance(tx, account)
+      return appearance(tx, account, this.now())
     }).then((look) => {
       if (!clear) this.analytics.record({ name: 'cosmetic_equipped', account, detail: id })
       return look

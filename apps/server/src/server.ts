@@ -30,9 +30,16 @@ import {
 import { arenaRoom, type ArenaRoomOptions } from './arena-room.js'
 import { AnalyticsHttp, readAnalyticsOwners } from './analytics/http.js'
 import { AdminHttp } from './admin/http.js'
-import { readAdminEmails } from './admin/schema.js'
-import { PaymentsHttp, readPaymentAudience, readSupportEmail } from './payments/http.js'
+import { readAdminEmails, readPaymentOwners } from './admin/schema.js'
+import { PaymentOperations } from './payments/operations.js'
+import {
+  PaymentsHttp,
+  readMembershipAudience,
+  readPaymentAudience,
+  readSupportEmail,
+} from './payments/http.js'
 import type { PaymentStore } from './payments/orders.js'
+import { readPoliciesApproved } from './payments/config.js'
 
 /** How often server performance is persisted for the analytics dashboard. */
 const analyticsSampleMs = 5 * 60_000
@@ -49,11 +56,17 @@ export function createGameServer(options: {
   payments?: PaymentStore | null
   /** Admin portal emails that cannot be removed in the portal. Defaults to ADMIN_EMAILS. */
   adminEmails?: ReadonlySet<string>
+  /** Account IDs of payment owners. Defaults to PAYMENT_OWNER_ACCOUNTS. */
+  paymentOwners?: ReadonlySet<string>
   /**
    * Who sees sandbox payments. Defaults to PAYMENT_SANDBOX_AUDIENCE, then to `testers` (admins only)
    * when NODE_ENV is production. Live payments are always for everyone.
    */
   paymentAudience?: 'everyone' | 'testers'
+  /** Overrides COMMERCIAL_POLICIES_APPROVED: true when the current policy version was reviewed. */
+  policiesApproved?: boolean
+  /** Overrides VIP_MEMBERSHIP. */
+  membershipAudience?: 'off' | 'testers' | 'everyone'
   /** Purchase support address shown to players. Defaults to SUPPORT_EMAIL. */
   supportEmail?: string | null
 }) {
@@ -145,6 +158,16 @@ export function createGameServer(options: {
           options.payments ?? null,
           () => lobby.occupancy(),
           ops ? (event, fields) => ops.log(event, fields) : undefined,
+          {
+            owners: options.paymentOwners ?? readPaymentOwners(process.env),
+            operations: options.payments
+              ? new PaymentOperations(
+                  options.progression.repo.sql,
+                  options.payments,
+                  options.payments.now,
+                )
+              : null,
+          },
         )
       : undefined
   if (admin) void admin.restoreSettings().catch(() => {})
@@ -173,6 +196,8 @@ export function createGameServer(options: {
               options.supportEmail === undefined
                 ? readSupportEmail(process.env)
                 : options.supportEmail,
+            membership: options.membershipAudience ?? readMembershipAudience(process.env),
+            policiesApproved: options.policiesApproved ?? readPoliciesApproved(process.env),
           },
         )
       : undefined

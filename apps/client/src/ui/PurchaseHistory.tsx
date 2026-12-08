@@ -8,6 +8,7 @@ import {
   type PurchaseHistoryPage,
   type PurchaseRecord,
 } from '../network/payments'
+import { PolicyLinks } from './PolicyLinks'
 import './shop.css'
 
 const paymentLabel: Record<PurchaseRecord['status'], string> = {
@@ -24,7 +25,7 @@ const paymentLabel: Record<PurchaseRecord['status'], string> = {
 const deliveryLabel: Record<PurchaseRecord['fulfillment'], string> = {
   delivered: 'Delivered',
   pending: 'Delivering',
-  revoked: 'Removed after refund',
+  revoked: 'Access ended after refund',
   none: 'Nothing delivered',
 }
 const refundLabel: Record<PurchaseRecord['refund'], string> = {
@@ -228,9 +229,14 @@ export function PurchaseHistory({ signIn, shop }: { signIn: () => void; shop: ()
           ) : (
             'Questions about a purchase? Contact support with the order reference shown above.'
           )}{' '}
-          Refunds are returned to the original payment method; items from a refunded purchase are
-          removed from your account.
+          Refunds are returned to the original payment method. A full refund or chargeback ends the
+          access that payment bought, such as a season&apos;s premium track or a membership month,
+          and takes back the crystals and designs it delivered that are still unspent. Rewards
+          earned in play are never removed.
         </p>
+      )}
+      {state === 'ready' && (
+        <PolicyLinks pages={['refunds', 'terms', 'support']} label="Purchase policies" />
       )}
     </section>
   )

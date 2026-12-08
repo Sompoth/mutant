@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto'
 import {
   commercialOffersById,
   entitlementProduct,
+  membershipExclusives,
+  membershipRewards,
   premiumPassOffer,
   releasedOffer,
+  vipOffer,
 } from '@mutant-io/game-config'
 import type { Sql, TransactionSql } from 'postgres'
 import { AccountError } from '../progression/contracts.js'
@@ -13,9 +16,21 @@ import { premiumOffered } from '../progression/battle-pass.js'
 import { seasonAt, seasonById } from '../progression/season-calendar.js'
 import type { PaymentMode } from './config.js'
 import { checkProviderSetup, describeSetup } from './setup.js'
+import { reverseGrant } from './reversal.js'
+import {
+  benefitList,
+  membershipActive,
+  membershipUntil,
+  paidPeriods,
+  personalInsights,
+  recordPaidPeriod,
+  type MembershipPeriodView,
+} from './membership.js'
 import {
   checkoutOrigin,
   isReceiptUrl,
+  portalOrigin,
+  type SubscriptionSnapshot,
   type CheckoutOutcome,
   type CheckoutSession,
   type CheckoutSnapshot,
@@ -79,6 +94,27 @@ export interface OrderHistoryEntry extends OrderView {
   /** The provider has a receipt page for this order. */
   receipt: boolean
 }
+/** The account's VIP membership, as the membership page shows it. */
+export interface MembershipView {
+  amountMinor: number
+  currency: string
+  interval: 'month'
+  /** A paid, unrefunded period covers now. */
+  active: boolean
+  /** Benefits that need an active membership last until this time. */
+  accessUntil: string | null
+  /** The provider's subscription state, or `none` when the account never subscribed. */
+  status: string
+  /** The subscription will renew at the end of the current period. */
+  renews: boolean
+  cancelAtPeriodEnd: boolean
+  currentPeriodEnd: string | null
+  /** The player can open the provider's billing portal (payment method, invoices, cancellation). */
+  canManageBilling: boolean
+  periods: MembershipPeriodView[]
+  rewards: { id: string; kind: 'exclusive' | 'monthly'; owned: boolean }[]
+  benefits: typeof benefitList
+}
 export interface CheckoutLink {
   order: string
   /** A hosted Checkout page on the provider's origin. */
@@ -91,6 +127,8 @@ export class RetryLater extends Error {}
 export interface PaymentOptions {
   /** New purchases. Off pauses checkout only: webhooks, fulfillment, refunds and recovery go on. */
   checkoutEnabled?: boolean
+  /** Sandbox staging: webhooks come through the Stripe CLI, so no endpoint is checked. */
+  webhookForwarded?: boolean
 }
 
 type Order = {
@@ -253,7 +291,9 @@ export class PaymentStore {
     const rows = await this.sql`select o.*,
         (select coalesce(sum(r.amount_minor),0)::int from payment_refunds r where r.order_id=o.id and r.status='succeeded') refunded,
         exists(select 1 from payment_refunds r where r.order_id=o.id and r.status in ('pending','requires_action')) refunding,
-        exists(select 1 from purchase_fulfillments f join entitlement_revocations v on v.source=f.entitlement where f.order_id=o.id) revoked
+        -- A subscription is revoked only once every paid month's access has been taken back.
+        (exists(select 1 from purchase_fulfillments f where f.order_id=o.id) and not exists(select 1 from purchase_fulfillments f
+          where f.order_id=o.id and not exists(select 1 from entitlement_revocations v where v.source=f.entitlement))) revoked
       from payment_orders o
       where o.account=${account} and o.mode=${this.mode}
         and coalesce(o.status_reason,'') not in ('checkout unavailable','checkout never opened','superseded')
@@ -348,7 +388,9 @@ export class PaymentStore {
    * subscribed event in the adapter's API version. Until it passes, checkout is refused.
    */
   async verifySetup(): Promise<string[]> {
-    const result = await checkProviderSetup(this.provider, this.priceIds, this.publicOrigin)
+    const result = await checkProviderSetup(this.provider, this.priceIds, this.publicOrigin, {
+      webhookForwarded: this.options.webhookForwarded === true,
+    })
     this.unavailable = result.unavailable
     this.setup = { ok: result.problems.length === 0, at: this.now().getTime() }
     return describeSetup(result)
@@ -389,7 +431,8 @@ export class PaymentStore {
     if (!product?.enabled || !releasedOffer(offerId) || !priceId || this.unavailable.has(offerId))
       throw new AccountError(409, 'This product is not on sale.')
     await this.verifyPrice(offerId, priceId, Number(product.amount_minor), String(product.currency))
-    const season = offerId === premiumPassOffer ? await this.passSeason(requestedSeason, at) : null
+    const pass = offerId === premiumPassOffer ? await this.passSeason(requestedSeason, at) : null
+    const season = pass?.id ?? null
     const entitlement = entitlementProduct(offerId, season)
     const exclusive =
       product.purchase_limit === 'none'
@@ -397,13 +440,24 @@ export class PaymentStore {
         : [account, offerId, season].filter(Boolean).join('/')
     const order = randomUUID(),
       attempt = randomUUID()
-    const expiresAt = new Date(at.getTime() + checkoutMinutes * 60_000)
+    // A premium page closes by the season's end, so it cannot be paid once the season is over.
+    const expiresAt = new Date(
+      Math.min(at.getTime() + checkoutMinutes * 60_000, pass ? Date.parse(pass.endsAt) : Infinity),
+    )
     let reuse: string | null
     try {
       reuse = await this.sql.begin(async (tx) => {
         const [owner] =
           await tx`select 1 from profiles where id=${account} and closed_at is null for update`
         if (!owner) throw new AccountError(404, 'Account unavailable.')
+        // A temporary purchase restriction set by an owner. Play is not affected.
+        const [restricted] = await tx`select 1 from purchase_restrictions
+          where account=${account} and starts_at<=${at} and ends_at>${at} and lifted_at is null`
+        if (restricted)
+          throw new AccountError(
+            403,
+            'New purchases are temporarily unavailable on this account. Contact support for help.',
+          )
         if (product.purchase_limit !== 'none') {
           // A subscription is owned only while a paid period lasts, so a lapsed member can rejoin.
           const recurring = offer.billing === 'monthly'
@@ -562,7 +616,10 @@ export class PaymentStore {
       verified_at=${this.now()} where product=${product} and mode=${this.mode} and provider=${this.provider.name}`
   }
 
-  /** The premium pass is sold for an announced or running season, the current one by default. */
+  /**
+   * The premium pass is sold for an announced or running season, the current one by default, until
+   * the purchase cutoff before it ends. The order keeps this season whatever happens later.
+   */
   private async passSeason(requested: string | null, at: Date) {
     const season = requested ? await seasonById(this.sql, requested) : await seasonAt(this.sql, at)
     if (!season || !premiumOffered(season, at))
@@ -570,7 +627,7 @@ export class PaymentStore {
         409,
         'Premium is only available while the season is announced or running.',
       )
-    return season.id
+    return season
   }
 
   /**
@@ -673,6 +730,9 @@ export class PaymentStore {
    * with its line items, before anything is granted. Other events are used as signed.
    */
   private async authoritative(event: PaymentEvent): Promise<PaymentEvent> {
+    // Invoice webhooks no longer name the payment. It is read so a refund of this period matches.
+    if (event.kind === 'invoice-paid' && event.subscription && !event.paymentIntent)
+      return { ...event, paymentIntent: await this.provider.invoicePaymentIntent(event.invoice) }
     if (
       (event.kind !== 'checkout-completed' && event.kind !== 'checkout-async-succeeded') ||
       !event.paid ||
@@ -788,16 +848,44 @@ export class PaymentStore {
         return { outcome: expired ? 'expired' : 'payment-failed', order: order.id }
       }
       case 'refund': {
-        const order = await this.byPaymentIntent(tx, event.paymentIntent)
+        const period = await this.periodByPaymentIntent(tx, event.paymentIntent)
+        const order = period ? period.order : await this.byPaymentIntent(tx, event.paymentIntent)
         await tx`insert into payment_refunds(provider,mode,refund,order_id,payment_intent,amount_minor,currency,status,reason,created_at,updated_at)
           values(${this.provider.name},${this.mode},${event.refund},${order?.id ?? null},${event.paymentIntent},${event.amount},
             ${event.currency},${event.status},${event.reason},${at},${at})
           on conflict(provider,mode,refund) do update set status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at`
+        // A refund issued from the admin portal follows the provider's state.
+        await tx`update refund_requests set status=${refundState(event.status)},updated_at=${at}
+          where provider_refund=${event.refund} and status in ('submitted','pending','succeeded','failed')`
         if (!order) {
           // The refund may arrive before the payment it reverses. Keep retrying for a while.
           if (this.now().getTime() - at.getTime() < unmatchedRetryMs)
             throw new RetryLater('Refunded payment not recorded yet.')
           return { outcome: 'unmatched-refund', order: null }
+        }
+        if (period) {
+          // One billing period of a subscription: only that period's access ends.
+          const [total] =
+            await tx`select coalesce(sum(amount_minor),0)::int refunded from payment_refunds where provider=${this.provider.name}
+              and mode=${this.mode} and payment_intent=${event.paymentIntent} and status='succeeded'`
+          if (Number(total?.refunded ?? 0) < period.amount)
+            return { outcome: 'partial-refund', order: order!.id }
+          if (
+            await revokeEntitlement(tx, {
+              source: period.entitlement,
+              at,
+              reason: 'payment refunded',
+            })
+          ) {
+            await reverseGrant(tx, {
+              source: period.entitlement,
+              order: order!.id,
+              cause: 'refund',
+              at,
+            })
+            return { outcome: 'period-refunded', order: order!.id }
+          }
+          return { outcome: 'ignored', order: order!.id }
         }
         const [total] =
           await tx`select coalesce(sum(amount_minor),0)::int refunded from payment_refunds where order_id=${order.id} and status='succeeded'`
@@ -805,24 +893,45 @@ export class PaymentStore {
           return { outcome: 'partial-refund', order: order.id }
         if (order.status === 'refunded' || order.status === 'charged-back')
           return { outcome: 'ignored', order: order.id }
-        await this.revoke(tx, order.id, at, 'payment refunded')
+        await this.revoke(tx, order.id, at, 'payment refunded', 'refund')
         await tx`update payment_orders set status='refunded',exclusive_key=null,updated_at=${at} where id=${order.id}`
         return { outcome: 'refunded', order: order.id }
       }
       case 'dispute': {
-        const order = await this.byPaymentIntent(tx, event.paymentIntent)
+        const period = await this.periodByPaymentIntent(tx, event.paymentIntent)
+        const order = period ? period.order : await this.byPaymentIntent(tx, event.paymentIntent)
         await tx`insert into payment_disputes(provider,mode,dispute,order_id,payment_intent,amount_minor,currency,status,reason,created_at,updated_at)
           values(${this.provider.name},${this.mode},${event.dispute},${order?.id ?? null},${event.paymentIntent},${event.amount},
             ${event.currency},${event.status},${event.reason},${at},${at})
           on conflict(provider,mode,dispute) do update set status=excluded.status,updated_at=excluded.updated_at`
+        // Every dispute is reviewed by an owner. A dispute alone never restricts or bans anyone.
+        if (order)
+          await tx`insert into payment_support_cases(id,kind,account,order_id,reference,amount,status,opened_at)
+            values(${randomUUID()},'dispute',${order.account},${order.id},${event.dispute},${event.amount},'open',${at})
+            on conflict(kind,reference) do nothing`
         if (!order) {
           if (this.now().getTime() - at.getTime() < unmatchedRetryMs)
             throw new RetryLater('Disputed payment not recorded yet.')
           return { outcome: 'unmatched-dispute', order: null }
         }
+        if (period) {
+          if (event.status !== 'lost') return { outcome: 'disputed', order: order!.id }
+          await revokeEntitlement(tx, {
+            source: period.entitlement,
+            at,
+            reason: 'payment charged back',
+          })
+          await reverseGrant(tx, {
+            source: period.entitlement,
+            order: order!.id,
+            cause: 'chargeback',
+            at,
+          })
+          return { outcome: 'period-charged-back', order: order!.id }
+        }
         if (event.status === 'lost') {
           if (order.status === 'charged-back') return { outcome: 'ignored', order: order.id }
-          await this.revoke(tx, order.id, at, 'payment charged back')
+          await this.revoke(tx, order.id, at, 'payment charged back', 'chargeback')
           await tx`update payment_orders set status='charged-back',exclusive_key=null,updated_at=${at} where id=${order.id}`
           return { outcome: 'charged-back', order: order.id }
         }
@@ -848,6 +957,30 @@ export class PaymentStore {
         const [seen] = await tx`select 1 from purchase_fulfillments where invoice=${event.invoice}`
         if (seen) return { outcome: 'ignored', order: order.id }
         const outcome = await this.fulfill(tx, order, at, event.invoice, event.periodEnd)
+        if (outcome === 'fulfilled' && order.product === vipOffer) {
+          const [grant] =
+            await tx`select entitlement from purchase_fulfillments where invoice=${event.invoice}`
+          await recordPaidPeriod(tx, {
+            provider: this.provider.name,
+            mode: this.mode,
+            invoice: event.invoice,
+            order: order.id,
+            account: order.account,
+            subscription: event.subscription,
+            paymentIntent: event.paymentIntent,
+            amountMinor: event.amountPaid,
+            currency: event.currency,
+            periodEnd: event.periodEnd,
+            entitlement: String(grant!.entitlement),
+            at,
+          })
+          // A paid invoice proves an active subscription. Record it if no subscription event has
+          // arrived yet, so the player can manage it at once; a later event still updates it.
+          await tx`insert into payment_subscriptions(provider,mode,subscription,account,order_id,customer,status,cancel_at_period_end,current_period_end,updated_at)
+            values(${this.provider.name},${this.mode},${event.subscription},${order.account},${order.id},${event.customer},
+              'active',false,${event.periodEnd},${at})
+            on conflict(provider,mode,subscription) do nothing`
+        }
         return { outcome, order: order.id }
       }
       case 'subscription-changed': {
@@ -862,7 +995,9 @@ export class PaymentStore {
             ${event.status},${event.cancelAtPeriodEnd},${event.periodEnd},${at})
           on conflict(provider,mode,subscription) do update set status=excluded.status,customer=excluded.customer,
             cancel_at_period_end=excluded.cancel_at_period_end,current_period_end=excluded.current_period_end,updated_at=excluded.updated_at
-          where payment_subscriptions.updated_at<=excluded.updated_at`
+          where payment_subscriptions.status not in ('canceled','incomplete_expired')
+            and (payment_subscriptions.updated_at<=excluded.updated_at
+              or excluded.status in ('canceled','incomplete_expired'))`
         // Access is granted per paid period, so a cancelled subscription simply stops renewing.
         // An ended subscription releases its order so the player can subscribe again later.
         if (['canceled', 'incomplete_expired', 'unpaid'].includes(event.status))
@@ -881,6 +1016,22 @@ export class PaymentStore {
       join payment_attempts a on a.order_id=o.id and a.provider_session=${e.session}
       where o.id=${e.order} and o.mode=${this.mode} for update of o`
     return order ?? null
+  }
+
+  /** A subscription billing period paid by this payment intent, with its order locked. */
+  private async periodByPaymentIntent(tx: TransactionSql, intent: string | null) {
+    if (!intent) return null
+    const [row] = await tx`select order_id,entitlement,amount_minor from subscription_periods
+      where provider=${this.provider.name} and mode=${this.mode} and payment_intent=${intent}`
+    if (!row) return null
+    const [order] = await tx<
+      Order[]
+    >`select * from payment_orders where id=${row.order_id} for update`
+    return {
+      order: order!,
+      entitlement: String(row.entitlement),
+      amount: Number(row.amount_minor),
+    }
   }
 
   private async byPaymentIntent(tx: TransactionSql, intent: string | null) {
@@ -902,7 +1053,8 @@ export class PaymentStore {
       return 'ignored'
     // Money arrived for this order, so it is recorded even when it cannot be fulfilled.
     await tx`update payment_orders set status='paid',paid_at=${at},updated_at=${at},customer=${e.customer},
-      payment_intent=${e.paymentIntent},subscription=${e.subscription} where id=${order.id}`
+      payment_intent=${e.paymentIntent},subscription=${e.subscription},
+      amount_total_minor=${e.amountTotal && e.amountTotal > 0 ? e.amountTotal : null} where id=${order.id}`
     if (e.customer)
       await tx`insert into payment_customers(account,provider,mode,customer,created_at)
         values(${order.account},${this.provider.name},${this.mode},${e.customer},${at}) on conflict do nothing`
@@ -973,17 +1125,245 @@ export class PaymentStore {
     return 'fulfilled'
   }
 
+  /** The subscription this account can still manage: the newest one that has not ended. */
+  private async liveSubscription(account: string) {
+    const [row] = await this.sql`select * from payment_subscriptions
+      where account=${account} and provider=${this.provider.name} and mode=${this.mode}
+      order by (status in ('canceled','incomplete_expired')), updated_at desc limit 1`
+    return row ?? null
+  }
+
+  async membership(account: string): Promise<MembershipView> {
+    const at = this.now()
+    const [product] = await this
+      .sql`select amount_minor,currency from commercial_products where id=${vipOffer}`
+    const sub = await this.liveSubscription(account)
+    const [customer] = await this.sql`select 1 from payment_customers
+      where account=${account} and provider=${this.provider.name} and mode=${this.mode}`
+    const owned = new Set(
+      (await this.sql`select item from inventory where account=${account}`).map((r) =>
+        String(r.item),
+      ),
+    )
+    const until = await membershipUntil(this.sql, account, at)
+    const status = sub ? String(sub.status) : 'none'
+    const cancelAtPeriodEnd = !!sub?.cancel_at_period_end
+    return {
+      amountMinor: Number(product?.amount_minor ?? 0),
+      currency: String(product?.currency ?? 'usd'),
+      interval: 'month',
+      active: await membershipActive(this.sql, account, at),
+      accessUntil: until && until > at ? until.toISOString() : null,
+      status,
+      renews: ['active', 'trialing', 'past_due'].includes(status) && !cancelAtPeriodEnd,
+      cancelAtPeriodEnd,
+      currentPeriodEnd: sub?.current_period_end
+        ? new Date(sub.current_period_end as Date).toISOString()
+        : null,
+      canManageBilling: !!customer,
+      periods: await paidPeriods(this.sql, account, this.mode),
+      rewards: [
+        ...membershipExclusives.map((d) => ({
+          id: d.id,
+          kind: 'exclusive' as const,
+          owned: owned.has(d.id),
+        })),
+        ...membershipRewards.map((d) => ({
+          id: d.id,
+          kind: 'monthly' as const,
+          owned: owned.has(d.id),
+        })),
+      ],
+      benefits: benefitList,
+    }
+  }
+
+  /**
+   * A Customer Portal session for this account's customer record. The portal updates payment
+   * methods, shows invoices and cancels; its changes reach us as verified webhooks.
+   */
+  async billingPortal(account: string): Promise<string> {
+    const [customer] = await this.sql`select customer from payment_customers
+      where account=${account} and provider=${this.provider.name} and mode=${this.mode}`
+    if (!customer) throw new AccountError(409, 'No billing account yet.')
+    let url: string
+    try {
+      url = await this.provider.createPortalSession(
+        String(customer.customer),
+        `${this.publicOrigin}/?membership=1`,
+      )
+    } catch {
+      throw new AccountError(503, 'Billing management is unavailable. Try again shortly.')
+    }
+    if (!url.startsWith(portalOrigin + '/'))
+      throw new AccountError(503, 'Billing management is unavailable. Try again shortly.')
+    return url
+  }
+
+  /**
+   * Cancels at the end of the paid period, or resumes a pending cancellation. The provider's
+   * answer is recorded like its webhook; access already paid for is never shortened.
+   */
+  async setCancelAtPeriodEnd(account: string, cancel: boolean): Promise<MembershipView> {
+    const sub = await this.liveSubscription(account)
+    if (!sub || !['active', 'trialing', 'past_due'].includes(String(sub.status)))
+      throw new AccountError(409, 'There is no membership to change.')
+    let snap: SubscriptionSnapshot
+    try {
+      snap = await this.provider.updateSubscription(String(sub.subscription), cancel)
+    } catch {
+      throw new AccountError(503, 'Billing is unavailable. Nothing was changed.')
+    }
+    if (snap.subscription !== sub.subscription || snap.livemode !== (this.mode === 'live'))
+      throw new AccountError(503, 'Billing is unavailable. Nothing was changed.')
+    const at = this.now()
+    await this.sql.begin((tx) =>
+      this.transition(tx, {
+        id: 'local/' + randomUUID(),
+        type: 'customer.subscription.updated',
+        created: at,
+        livemode: snap.livemode,
+        kind: 'subscription-changed',
+        subscription: snap.subscription,
+        customer: snap.customer,
+        status: snap.status,
+        cancelAtPeriodEnd: snap.cancelAtPeriodEnd,
+        periodEnd: snap.periodEnd,
+        order: snap.order ?? String(sub.order_id),
+      }),
+    )
+    return this.membership(account)
+  }
+
+  /** Expanded personal analytics, a benefit of an active membership. */
+  async insights(account: string) {
+    const at = this.now()
+    if (!(await membershipActive(this.sql, account, at)))
+      throw new AccountError(403, 'Personal insights are a VIP membership benefit.')
+    return personalInsights(this.sql, account, at)
+  }
+
+  /**
+   * Stage 11.6 recovery: retries the grant of a paid one-time order that was not delivered, for
+   * example after a storage failure or a season that closed during checkout and was rescheduled.
+   * Mismatched payments and duplicates are never retried: they need a refund instead.
+   */
+  async retryFulfillment(id: string): Promise<string> {
+    const at = this.now()
+    return this.sql.begin(async (tx) => {
+      const [order] = await tx<Order[]>`select * from payment_orders where id=${id} for update`
+      if (!order) throw new AccountError(404, 'No such order.')
+      if (order.subscription)
+        throw new AccountError(409, 'Membership periods are granted by their paid invoices.')
+      if (order.status !== 'paid' && order.status !== 'review')
+        throw new AccountError(409, 'Only a paid order that was not delivered can be retried.')
+      if (
+        ['amount mismatch', 'line item mismatch', 'already owned'].includes(
+          order.status_reason ?? '',
+        )
+      )
+        throw new AccountError(409, 'This payment does not match its order. Refund it instead.')
+      const [done] = await tx`select 1 from purchase_fulfillments where order_id=${id}`
+      if (done) throw new AccountError(409, 'This order was already delivered.')
+      await tx`update payment_orders set status='paid',status_reason=null,updated_at=${at} where id=${id}`
+      return this.fulfill(tx, { ...order, status: 'paid' }, at, null, null)
+    })
+  }
+
+  /**
+   * Stage 11.6 recovery: asks the provider about one order and applies anything the server missed:
+   * the Checkout result, and every refund and dispute on its payments. Each observed state is
+   * applied as its own inbox event, so repeating a sync changes nothing.
+   */
+  async syncPayment(id: string) {
+    const [order] = await this
+      .sql`select * from payment_orders where id=${id} and mode=${this.mode}`
+    if (!order) throw new AccountError(404, 'No such order.')
+    let checkout: string | null = null
+    const [attempt] = await this.sql`select provider_session from payment_attempts
+      where order_id=${id} and provider_session is not null order by created_at desc limit 1`
+    if (order.status === 'open' && attempt) {
+      const snap = await this.provider.retrieveCheckout(String(attempt.provider_session))
+      await this.reconcile(snap)
+      checkout = snap.status
+    }
+    const intents = new Set<string>()
+    const [fresh] = await this.sql`select payment_intent from payment_orders where id=${id}`
+    if (fresh?.payment_intent) intents.add(String(fresh.payment_intent))
+    for (const p of await this
+      .sql`select payment_intent from subscription_periods where order_id=${id} and payment_intent is not null`)
+      intents.add(String(p.payment_intent))
+    const outcomes: string[] = []
+    for (const intent of intents) {
+      for (const r of await this.provider.listRefunds(intent)) {
+        if (r.livemode !== (this.mode === 'live')) continue
+        outcomes.push(
+          await this.apply({
+            kind: 'refund',
+            id: `retrieved:${r.refund}:${r.status}`,
+            type: 'refund.retrieved',
+            created: this.now(),
+            livemode: r.livemode,
+            refund: r.refund,
+            paymentIntent: r.paymentIntent,
+            amount: r.amount,
+            currency: r.currency,
+            status: r.status,
+            reason: r.reason,
+          }),
+        )
+      }
+      for (const d of await this.provider.listDisputes(intent)) {
+        if (d.livemode !== (this.mode === 'live')) continue
+        outcomes.push(
+          await this.apply({
+            kind: 'dispute',
+            id: `retrieved:${d.dispute}:${d.status}`,
+            type: 'charge.dispute.retrieved',
+            created: this.now(),
+            livemode: d.livemode,
+            dispute: d.dispute,
+            paymentIntent: d.paymentIntent,
+            amount: d.amount,
+            currency: d.currency,
+            status: d.status,
+            reason: d.reason,
+          }),
+        )
+      }
+    }
+    return { checkout, applied: outcomes.filter((o) => o !== 'duplicate').length, outcomes }
+  }
+
   private async review(tx: TransactionSql, order: string, at: Date, reason: string) {
     await tx`update payment_orders set status='review',status_reason=${reason},updated_at=${at} where id=${order}`
   }
 
-  /** Ends access granted by an order. Currency already credited is a policy decision (see docs). */
-  private async revoke(tx: TransactionSql, order: string, at: Date, reason: string) {
+  /**
+   * Ends access granted by an order and reverses what it delivered, under the refund policy
+   * (docs/refund-policy.md): purchased currency through compensating ledger entries, never below
+   * zero, and designs the order added. Spent crystals open a support case.
+   */
+  private async revoke(
+    tx: TransactionSql,
+    order: string,
+    at: Date,
+    reason: string,
+    cause: 'refund' | 'chargeback',
+  ) {
     const grants =
       await tx`select entitlement from purchase_fulfillments where order_id=${order} order by fulfilled_at`
-    for (const g of grants)
+    for (const g of grants) {
       await revokeEntitlement(tx, { source: String(g.entitlement), at, reason })
+      await reverseGrant(tx, { source: String(g.entitlement), order, cause, at })
+    }
   }
+}
+
+/** A refund request's state for the provider's refund status. */
+function refundState(status: string) {
+  if (status === 'succeeded' || status === 'failed' || status === 'canceled') return status
+  return 'pending'
 }
 
 /** An inbox payload: the normalized event with dates as ISO strings. */

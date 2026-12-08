@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import {
   earnedDesigns,
+  membershipDesigns,
   dayMs,
   genesisPassTrack,
   genesisSeason,
@@ -498,7 +499,7 @@ it(
       expect(migrated.catalog.some((c) => c.source)).toBe(false)
       expect(
         await db.sql`select count(*)::int n from cosmetic_catalog where currency='pass'`,
-      ).toEqual([{ n: 18 + earnedDesigns.length }])
+      ).toEqual([{ n: 18 + earnedDesigns.length + membershipDesigns.length }])
       expect((await repos[1]!.battlePass(owner, null)).tier).toBe(2)
       set(legacy.startsAt)
       await earn(owner, legacy, 220)

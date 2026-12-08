@@ -19,12 +19,19 @@ export default defineConfig(({ mode }) => {
     envDir: workspaceRoot,
     build: {
       rollupOptions: {
-        // The owner dashboard and the privacy policy are separate pages, so neither ships in the game bundle.
-        input: {
-          main: fileURLToPath(new URL('index.html', import.meta.url)),
-          admin: fileURLToPath(new URL('admin.html', import.meta.url)),
-          privacy: fileURLToPath(new URL('privacy.html', import.meta.url)),
-        },
+        // The owner dashboard and the policy pages are separate pages, so none ships in the game bundle.
+        input: Object.fromEntries(
+          [
+            'index',
+            'admin',
+            'privacy',
+            'terms',
+            'refund-policy',
+            'virtual-currency',
+            'subscription-terms',
+            'support',
+          ].map((page) => [page, fileURLToPath(new URL(page + '.html', import.meta.url))]),
+        ),
       },
     },
     server: {

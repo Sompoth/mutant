@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import type { AnalyticsReport, AnalyticsSection, AnalyticsCohort } from '@mutant-io/shared'
+import type {
+  AnalyticsReport,
+  AnalyticsSection,
+  AnalyticsCohort,
+  PaymentReportMode,
+} from '@mutant-io/shared'
 import { TrendChart } from './TrendChart'
 
 const base = '/arena-net/analytics/'
 const day = (t: number) => new Date(t).toISOString().slice(0, 10)
 const pct = (v: number | null) => (v === null ? '—' : (v * 100).toFixed(1) + '%')
 const num = (v: number | null) => (v === null ? '—' : v.toLocaleString())
+const money = (minor: number | null, currency: string) =>
+  minor === null
+    ? '—'
+    : new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: currency.toUpperCase(),
+      }).format(minor / 100)
 const duration = (s: number | null) => {
   if (s === null) return '—'
   const m = Math.floor(s / 60)
@@ -99,6 +111,93 @@ function Funnel({ steps }: { steps: { step: string; players: number }[] }) {
   )
 }
 
+/** Real-money commerce. Every amount excludes tax; definitions are in docs/analytics.md. */
+function Commerce({ report, query }: { report: AnalyticsReport; query: string }) {
+  const c = report.commerce
+  const $ = (minor: number | null) => money(minor, c.currency)
+  const s = c.subscriptions
+  return (
+    <Section id="commerce" title="Revenue and purchases" query={query}>
+      {c.mode === 'sandbox' ? (
+        <p className="banner" role="note">
+          Sandbox test payments: no real money moved, and none of this is revenue.
+        </p>
+      ) : (
+        <p className="note">
+          Real payments confirmed by Stripe, in {c.currency.toUpperCase()}, before tax. Refunds and
+          lost chargebacks are subtracted from the payments they reversed, so a recent range can
+          still fall.
+        </p>
+      )}
+      <div className="tiles">
+        <Tile label="Net revenue" value={$(c.netMinor)} note={`${$(c.grossMinor)} gross`} />
+        <Tile
+          label="Paying players"
+          value={num(c.payers)}
+          note={`${c.payments} payments · ${c.untrackedPayers} outside analytics`}
+        />
+        <Tile label="ARPPU" value={$(c.arppuMinor)} note="net revenue per paying player" />
+        <Tile
+          label="ARPU"
+          value={$(c.arpuMinor)}
+          note={`net revenue per active player (${c.activePlayers})`}
+        />
+        <Tile
+          label="Checkout completion"
+          value={pct(c.checkouts.rate)}
+          note={`${c.checkouts.completed} of ${c.checkouts.started} checkouts paid`}
+        />
+        <Tile
+          label="Visitor conversion"
+          value={pct(c.visitorConversion.rate)}
+          note={`${c.visitorConversion.converted} of ${c.visitorConversion.visitors} premium shop visitors paid`}
+        />
+        <Tile label="Offer previewers" value={num(c.previewers)} />
+        <Tile
+          label="Refund rate"
+          value={pct(c.refunds.rate)}
+          note={`${c.refunds.payments} payments · ${$(c.refundedMinor)}`}
+        />
+        <Tile
+          label="Dispute rate"
+          value={pct(c.disputes.rate)}
+          note={`${c.disputes.payments} payments · ${$(c.chargebackMinor)} lost`}
+        />
+        <Tile
+          label="Repeat purchasers"
+          value={pct(c.repeat.rate)}
+          note={`${c.repeat.repeaters} of ${c.repeat.buyers} bought more than one order`}
+        />
+      </div>
+      <Table
+        rows={c.products}
+        columns={[
+          ['Offer', (p) => p.product],
+          ['Payments', (p) => p.payments],
+          ['Payers', (p) => p.payers],
+          ['Gross', (p) => $(p.grossMinor)],
+          ['Refunded and lost', (p) => $(p.refundedMinor)],
+          ['Net', (p) => $(p.netMinor)],
+        ]}
+      />
+      {s.offered ? (
+        <div className="tiles">
+          <Tile label="Members" value={num(s.subscribers)} note="paid a membership month" />
+          <Tile label="New memberships" value={num(s.started)} />
+          <Tile
+            label="Renewal rate"
+            value={pct(s.retention)}
+            note={`${s.renewed} of ${s.renewalsDue} months that ended were renewed`}
+          />
+          <Tile label="Cancellations" value={num(s.cancellations)} />
+        </div>
+      ) : (
+        <p className="note">The membership is not on sale, so there is no subscription data.</p>
+      )}
+    </Section>
+  )
+}
+
 /** Inside the admin portal the dashboard is a section of the portal's page, not a page of its own. */
 export function Dashboard({ embedded = false }: { embedded?: boolean }) {
   const Frame = embedded ? 'section' : 'main',
@@ -107,11 +206,12 @@ export function Dashboard({ embedded = false }: { embedded?: boolean }) {
   const [owner, setOwner] = useState<{ owner: boolean; configured: boolean } | null>(null)
   const [from, setFrom] = useState(day(Date.now() - 29 * 86_400_000)),
     [to, setTo] = useState(today),
-    [cohort, setCohort] = useState<AnalyticsCohort>('player')
+    [cohort, setCohort] = useState<AnalyticsCohort>('player'),
+    [payments, setPayments] = useState<PaymentReportMode>('live')
   const [report, setReport] = useState<AnalyticsReport | null>(null),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(false)
-  const query = new URLSearchParams({ from, to, cohort }).toString()
+  const query = new URLSearchParams({ from, to, cohort, payments }).toString()
 
   useEffect(() => {
     fetch(base + 'owner', { credentials: 'same-origin', cache: 'no-store' })
@@ -208,6 +308,16 @@ export function Dashboard({ embedded = false }: { embedded?: boolean }) {
             <select value={cohort} onChange={(e) => setCohort(e.target.value as AnalyticsCohort)}>
               <option value="player">Players</option>
               <option value="internal">Internal test accounts</option>
+            </select>
+          </label>
+          <label>
+            Payments
+            <select
+              value={payments}
+              onChange={(e) => setPayments(e.target.value as PaymentReportMode)}
+            >
+              <option value="live">Real payments</option>
+              <option value="sandbox">Sandbox test payments</option>
             </select>
           </label>
           <button type="submit" disabled={loading}>
@@ -425,6 +535,8 @@ export function Dashboard({ embedded = false }: { embedded?: boolean }) {
               />
             </div>
           </Section>
+
+          <Commerce report={r} query={query} />
 
           <Section id="economy" title="Economy health" query={query}>
             <div className="split">

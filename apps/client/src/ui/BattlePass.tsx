@@ -11,6 +11,7 @@ import { trackView } from '../network/analytics'
 import { CosmeticPreview } from './CosmeticPreview'
 import { SeasonClock } from './SeasonClock'
 import { Icon } from './Icons'
+import { PassPurchase } from './PassPurchase'
 import './battle-pass.css'
 
 const pageSize = 10
@@ -150,7 +151,14 @@ function RewardCard({
     </div>
   )
 }
-export function BattlePass({ refresh }: { refresh: () => void }) {
+export function BattlePass({
+  refresh,
+  signIn = () => {},
+}: {
+  refresh: () => void
+  /** Leaves for sign-in. Premium purchases need a verified account. */
+  signIn?: () => void
+}) {
   const [view, setView] = useState<BattlePassView | null>(null)
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
@@ -309,9 +317,9 @@ export function BattlePass({ refresh }: { refresh: () => void }) {
             <strong>{view.premium ? 'Premium track active' : 'Premium track'}</strong>
             <small>
               {view.premium
-                ? 'Every reached premium tier is unlocked.'
+                ? `Owned for ${season.name}. Every reached premium tier is unlocked. A one-time purchase that does not renew.`
                 : view.premiumOffered
-                  ? 'Purchases open in a later update. Reached tiers unlock when premium is added.'
+                  ? 'Reached tiers unlock as soon as premium is added for this season.'
                   : 'Premium is no longer offered for this season.'}
             </small>
           </div>
@@ -333,6 +341,7 @@ export function BattlePass({ refresh }: { refresh: () => void }) {
             </button>
           )}
         </div>
+        <PassPurchase view={view} signIn={signIn} />
         <button
           className="lobby-primary pass-claim-all"
           disabled={busy || !view.claimable}

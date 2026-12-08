@@ -15,6 +15,7 @@ export * from './missions.js'
 export * from './shop-catalog.js'
 export * from './products.js'
 export * from './commerce.js'
+export * from './membership.js'
 export * from './seasonal-events.js'
 
 /** Server-controlled opponents choose ordinary player inputs at these intervals. */

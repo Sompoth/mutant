@@ -44,6 +44,9 @@ export function Portal() {
     )
   // Analytics owners who are not admins keep the dashboard. It shows its own access message.
   if (!me?.admin) return <Dashboard />
+  // Payment records are for payment owners only. The server enforces it; this hides the tab.
+  const visible = tabs.filter(([t]) => t !== 'payments' || me.paymentOwner)
+  const current = visible.some(([t]) => t === tab) ? tab : 'live'
 
   return (
     <div className="portal">
@@ -53,21 +56,21 @@ export function Portal() {
         <a href="/">Game</a>
       </header>
       <nav className="portal-nav" aria-label="Admin sections">
-        {tabs.map(([t, label]) => (
-          <a key={t} href={'#' + t} aria-current={t === tab ? 'page' : undefined}>
+        {visible.map(([t, label]) => (
+          <a key={t} href={'#' + t} aria-current={t === current ? 'page' : undefined}>
             {label}
           </a>
         ))}
       </nav>
       <main className="admin">
-        <h2 className="section-title">{tabs.find(([t]) => t === tab)![1]}</h2>
-        {tab === 'live' && <LiveOps />}
-        {tab === 'players' && <Players open={id} />}
-        {tab === 'reports' && <Reports />}
-        {tab === 'payments' && <Payments open={id} />}
-        {tab === 'analytics' && <Dashboard embedded />}
-        {tab === 'admins' && <Admins me={me.email ?? ''} />}
-        {tab === 'audit' && <Audit />}
+        <h2 className="section-title">{tabs.find(([t]) => t === current)![1]}</h2>
+        {current === 'live' && <LiveOps />}
+        {current === 'players' && <Players open={id} />}
+        {current === 'reports' && <Reports />}
+        {current === 'payments' && <Payments open={id} />}
+        {current === 'analytics' && <Dashboard embedded />}
+        {current === 'admins' && <Admins me={me.email ?? ''} />}
+        {current === 'audit' && <Audit />}
       </main>
     </div>
   )

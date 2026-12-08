@@ -72,7 +72,9 @@ test('browses, previews, buys with confirmation, refuses short balances and equi
       dialog.getByText(/% off|\bwas \d|\bonly \d+ left|\breviews?\b|\bsold\b/i),
     ).toHaveCount(0)
     const offers = dialog.getByRole('region', { name: 'Premium offers' })
-    await expect(offers.getByText('Not yet available').first()).toBeVisible()
+    // Payments are off: no unavailable offer is listed, only the note.
+    await expect(offers.getByText('No real-money purchase is available yet.')).toBeVisible()
+    await expect(offers.getByText('Not yet available')).toHaveCount(0)
     await expect(offers.getByRole('button', { name: /^Buy / })).toHaveCount(0)
 
     // Filters by category and rarity.

@@ -1,9 +1,12 @@
 import {
   cosmeticsById,
+  membershipBenefits,
   premiumPassOffer,
+  vipOffer,
   productsById,
   type Cosmetic,
 } from '@mutant-io/game-config'
+import type { PolicyPage } from '@mutant-io/shared'
 import type { CommercialOfferView } from '../network/payments'
 
 /**
@@ -31,7 +34,7 @@ export const premiumSections: { id: PremiumSection; title: string; note: string 
   {
     id: 'pass',
     title: 'Premium Battle Pass',
-    note: 'The premium reward track of the current season. Rewards are claimed by playing.',
+    note: 'A one-time purchase for the current season. It does not renew and does not carry over to later seasons.',
   },
   {
     id: 'rooms',
@@ -41,7 +44,7 @@ export const premiumSections: { id: PremiumSection; title: string; note: string 
   {
     id: 'vip',
     title: 'VIP membership',
-    note: 'A future monthly membership with profile flair. Cosmetic only.',
+    note: 'An optional monthly subscription. It renews each month until you cancel. Cosmetic only.',
   },
 ]
 
@@ -67,9 +70,12 @@ export function offerContents(offer: string): OfferContents {
       items: [],
       lines: [
         'Unlocks the premium track of the current Battle Pass season.',
-        'Tier rewards, including crystals and designs, are claimed as you level up.',
+        'Premium tiers you have already reached unlock at once; claim them as you play.',
+        'One-time purchase for this season. It does not renew.',
       ],
     }
+  if (offer === vipOffer)
+    return { crystals: 0, items: [], lines: membershipBenefits.map((b) => b.title) }
   const product = productsById.get(offer)
   const items = (product?.grant.items ?? [])
     .map((id) => cosmeticsById.get(id))
@@ -97,6 +103,50 @@ export function featuredOffers(offers: readonly CommercialOfferView[]) {
     .map((id) => offers.find((o) => o.id === id))
     .filter((o): o is CommercialOfferView => !!o && o.purchasable && !o.owned)
     .slice(0, 3)
+}
+
+/**
+ * The offers the shop lists: ones that can be bought now or are already owned. Unavailable options
+ * are not shown, apart from development simulations.
+ */
+export function listedOffers(
+  catalog: { enabled: boolean; offers: readonly CommercialOfferView[] } | null,
+  simulated: ReadonlySet<string> = new Set(),
+) {
+  if (!catalog) return []
+  return catalog.offers.filter(
+    (o) => (catalog.enabled && (o.purchasable || o.owned)) || simulated.has(o.id),
+  )
+}
+
+/** What a purchase commits to, said before the player continues to checkout. */
+export function purchaseTerms(offer: CommercialOfferView, price: string) {
+  if (offer.billing === 'monthly')
+    return `${price} per month, charged now and then automatically each month until you cancel. Cancel any time from the membership page; benefits stay until the end of the month you paid for. Cosmetic only.`
+  if (offer.id === premiumPassOffer)
+    return `${price} once, for the current season only. It does not renew and does not carry over to later seasons.`
+  const crystals = offerContents(offer.id).crystals
+  return crystals > 0
+    ? `${price} once. Crystals are in-game credits for cosmetics: they cannot be transferred to another account or exchanged for cash.`
+    : `${price} once.`
+}
+
+/** Said with every purchase: what arrives, when, and what the checkout page adds. */
+export function deliveryTerms(tax: 'calculated-at-checkout' | 'none' | undefined) {
+  return (
+    'A digital item, added to your account as soon as the payment is confirmed.' +
+    (tax === 'calculated-at-checkout'
+      ? ' Any sales tax or VAT is calculated from your billing address and shown on the checkout page before you pay.'
+      : '')
+  )
+}
+
+/** The policies that apply to an offer, linked from its confirmation. */
+export function offerPolicies(offer: CommercialOfferView): PolicyPage[] {
+  const pages: PolicyPage[] = ['terms', 'refunds']
+  if (offerContents(offer.id).crystals > 0) pages.push('virtual-currency')
+  if (offer.billing === 'monthly') pages.push('subscriptions')
+  return pages
 }
 
 export const billingNote: Record<CommercialOfferView['billing'], string> = {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shopDesigns, type Cosmetic } from '@mutant-io/game-config'
+import { membershipDesigns, shopDesigns, type Cosmetic } from '@mutant-io/game-config'
 import type { MarkBrush } from './cosmetic-marks'
 import { paintItem } from './cosmetic-marks'
 import { paintPattern } from './cosmetic-patterns'
@@ -32,23 +32,28 @@ const reach: Partial<Record<Cosmetic['slot'], number>> = {
   elimination: 2.6,
 }
 const drawn = shopDesigns.filter((d) => d.pattern && d.pattern !== 'glyph')
+// VIP designs. Monthly rewards reuse shop patterns, so they are checked for bounds only.
+const member = membershipDesigns.filter((d) => d.pattern)
 const samples = Array.from({ length: 24 }, (_, i) => ({ time: i * 0.37, age: i / 23 }))
 
 describe('procedural shop designs', () => {
-  it.each(drawn.map((d) => [d.id, d] as const))('%s stays within budget and bounds', (_, d) => {
-    for (const { time, age } of samples) {
-      const { brush, shapes } = recorder()
-      expect(paintPattern(brush, d.pattern!, time, age)).toBe(true)
-      expect(shapes.length).toBeLessThanOrEqual(64)
-      for (const s of shapes) {
-        expect(Number.isFinite(s.extent)).toBe(true)
-        expect(s.extent).toBeLessThanOrEqual(reach[d.slot] ?? 3)
-        // Translucent so health, mass and threat outlines remain visible beneath.
-        expect(s.alpha).toBeGreaterThanOrEqual(0)
-        expect(s.alpha).toBeLessThanOrEqual(0.9)
+  it.each([...drawn, ...member].map((d) => [d.id, d] as const))(
+    '%s stays within budget and bounds',
+    (_, d) => {
+      for (const { time, age } of samples) {
+        const { brush, shapes } = recorder()
+        expect(paintPattern(brush, d.pattern!, time, age)).toBe(true)
+        expect(shapes.length).toBeLessThanOrEqual(64)
+        for (const s of shapes) {
+          expect(Number.isFinite(s.extent)).toBe(true)
+          expect(s.extent).toBeLessThanOrEqual(reach[d.slot] ?? 3)
+          // Translucent so health, mass and threat outlines remain visible beneath.
+          expect(s.alpha).toBeGreaterThanOrEqual(0)
+          expect(s.alpha).toBeLessThanOrEqual(0.9)
+        }
       }
-    }
-  })
+    },
+  )
 
   it('draws something visibly different for every design', () => {
     const signature = (d: Cosmetic) => {

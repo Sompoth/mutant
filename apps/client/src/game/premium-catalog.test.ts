@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { commercialOffers, productsById } from '@mutant-io/game-config'
 import type { CommercialOfferView } from '../network/payments'
-import { featuredOffers, offerContents, premiumSections, sectionOf } from './premium-catalog'
+import {
+  deliveryTerms,
+  featuredOffers,
+  offerPolicies,
+  listedOffers,
+  offerContents,
+  premiumSections,
+  purchaseTerms,
+  sectionOf,
+} from './premium-catalog'
 
 const view = (id: string, extra: Partial<CommercialOfferView> = {}): CommercialOfferView => {
   const o = commercialOffers.find((c) => c.id === id)!
@@ -59,5 +68,53 @@ describe('premium catalog presentation', () => {
       'battle-pass.premium',
       'crystals.pack-1200',
     ])
+  })
+
+  it('lists only offers that can be bought or are owned, apart from development simulations', () => {
+    const offers = [
+      view('crystals.pack-500'),
+      view('bundle.starter', { purchasable: false, owned: true }),
+      view('membership.vip', { purchasable: false }),
+    ]
+    expect(listedOffers({ enabled: true, offers }).map((o) => o.id)).toEqual([
+      'crystals.pack-500',
+      'bundle.starter',
+    ])
+    // With payments off, nothing is listed unless development can simulate it.
+    expect(listedOffers({ enabled: false, offers })).toEqual([])
+    expect(
+      listedOffers({ enabled: false, offers }, new Set(['membership.vip'])).map((o) => o.id),
+    ).toEqual(['membership.vip'])
+    expect(listedOffers(null)).toEqual([])
+  })
+
+  it('discloses renewal for the membership and non-renewal for the season pass', () => {
+    const vip = purchaseTerms(view('membership.vip'), '$4.99')
+    expect(vip).toMatch(/per month/)
+    expect(vip).toMatch(/until you cancel/)
+    expect(vip).toMatch(/Cosmetic only/)
+    const pass = purchaseTerms(view('battle-pass.premium'), '$9.99')
+    expect(pass).toMatch(/does not renew/)
+    expect(pass).toMatch(/current season only/)
+  })
+
+  it('says crystals are nontransferable and not cash, and links the policies that apply', () => {
+    const pack = commercialOffers.find((o) => offerContents(o.id).crystals > 0)!
+    expect(purchaseTerms(view(pack.id), '$4.99')).toMatch(
+      /cannot be transferred to another account or exchanged for cash/,
+    )
+    expect(offerPolicies(view(pack.id))).toContain('virtual-currency')
+    expect(offerPolicies(view('membership.vip'))).toEqual(['terms', 'refunds', 'subscriptions'])
+    expect(offerPolicies(view('battle-pass.premium'))).toEqual(['terms', 'refunds'])
+    expect(deliveryTerms('none')).toMatch(/as soon as the payment is confirmed/)
+    expect(deliveryTerms('none')).not.toMatch(/tax/)
+    expect(deliveryTerms('calculated-at-checkout')).toMatch(/shown on the checkout page/)
+  })
+
+  it('sells no paid random rewards: every offer has fixed contents', () => {
+    for (const offer of commercialOffers) {
+      const c = offerContents(offer.id)
+      expect(c.crystals + c.items.length + c.lines.length).toBeGreaterThan(0)
+    }
   })
 })

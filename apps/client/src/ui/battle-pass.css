@@ -136,8 +136,29 @@
 }
 .pass-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: stretch;
+}
+.pass-purchase {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #8a7cc4;
+  background: #1a1830;
+  color: #d9ccff;
+}
+.pass-purchase > p {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: 13px;
+}
+.pass-purchase .shop-buy-money {
+  width: auto;
 }
 .pass-premium {
   flex: 1;
@@ -416,6 +437,14 @@
   }
   .pass-actions {
     flex-direction: column;
+    flex-wrap: nowrap;
+  }
+  .pass-purchase {
+    flex-basis: auto;
+  }
+  .pass-purchase .shop-confirm > button {
+    width: 100%;
+    white-space: normal;
   }
   .pass-claim-all {
     width: 100%;

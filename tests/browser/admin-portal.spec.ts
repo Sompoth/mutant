@@ -63,10 +63,18 @@ test('an admin manages a player, sees it in the audit log, and a guest sees no p
     await adjust.getByLabel('Reason').fill('Lost purchase support ticket')
     await adjust.getByRole('button', { name: 'Adjust balance' }).click()
     await expect(adjust.getByRole('status')).toHaveText('Done. Recorded in the audit log.')
-    await expect(page.getByText('+25 crystals · Lost purchase support ticket')).toBeVisible()
+    await expect(page.getByText('+25 coins · Lost purchase support ticket')).toBeVisible()
     expect(
-      (await db.sql`select crystals from profiles where id=${player}`)[0]!.crystals,
+      (await db.sql`select coins from profiles where id=${player}`)[0]!.coins,
     ).toBeGreaterThanOrEqual(25)
+    // Crystals are bought with money: an admin who is not a payment owner cannot add them, and
+    // the Payments section is not shown.
+    await adjust.getByLabel('Currency').selectOption('crystals')
+    await adjust.getByLabel('Amount (negative to remove)').fill('25')
+    await adjust.getByLabel('Reason').fill('Lost purchase support ticket')
+    await adjust.getByRole('button', { name: 'Adjust balance' }).click()
+    await expect(adjust.getByText('Only a payment owner can adjust crystals.')).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'Payments' })).toHaveCount(0)
 
     await nav.getByRole('link', { name: 'Audit log' }).click()
     const audit = page.getByRole('region', { name: 'Audit log' })

@@ -196,7 +196,7 @@ Do these in a **Stripe sandbox** first. Nothing here has been done yet, and none
 5. **Webhook endpoint** (Developers → Webhooks → Add destination):
    - URL: **`https://playmutant.io/arena-net/payments/stripe/webhook`**
    - API version: `2026-11-18.endive`, the version the SDK pins.
-   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `refund.created`, `refund.updated`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`.
+   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `refund.created`, `refund.updated`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `invoice.paid`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`.
    - Copy the signing secret into `STRIPE_SANDBOX_WEBHOOK_SECRET`.
 6. **Checkout settings.**
    - Payment methods (11.2): sessions are created with `allowed_payment_method_types: ["card", "link"]`, which filters whatever the Dashboard enables. Turn on Cards, Apple Pay, Google Pay and Link. Delayed methods (bank debits, transfers, vouchers) cannot appear even if enabled.

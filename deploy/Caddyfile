@@ -47,6 +47,11 @@ http://{$WWW_DOMAIN} {
 		X-Content-Type-Options nosniff
 		Referrer-Policy same-origin
 		Strict-Transport-Security "max-age=31536000"
+		# Stage 11.7: no page may be framed (clickjacking of purchase and admin buttons), no plugins,
+		# and no injected <base>. A full script policy is a launch item (PAYMENT_SECURITY_AND_COMPLIANCE_REPORT.md).
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 	}
 	@private path /ops /ops/* /arena-net/ops /arena-net/ops/*
 	handle @private {
@@ -100,7 +105,7 @@ http://{$WWW_DOMAIN} {
 	}
 	handle {
 		root * /srv
-		@entry path / /index.html
+		@entry path / /*.html
 		header @entry Cache-Control "no-cache"
 		@fingerprinted path /assets/*
 		header @fingerprinted Cache-Control "public, max-age=31536000, immutable"

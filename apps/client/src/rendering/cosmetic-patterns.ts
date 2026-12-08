@@ -212,6 +212,34 @@ export function paintPattern(
       brush.line(pts, 0.05, 0.9 - age * 0.8)
       return true
     }
+    case 'crown': {
+      // VIP: five slow points of light circling the nucleus, with a faint halo between them.
+      const spin = time * 0.35
+      ring(brush, 0, 0, 0.3, 0.018, 0.35)
+      for (let i = 0; i < 5; i++) {
+        const a = spin + (i / 5) * TAU
+        brush.line(
+          [Math.cos(a) * 0.3, Math.sin(a) * 0.3, Math.cos(a) * 0.42, Math.sin(a) * 0.42],
+          0.03,
+          0.55 + 0.3 * Math.sin(time * 2.2 + i),
+        )
+      }
+      return true
+    }
+    case 'stardust': {
+      // VIP: motes that drift behind the cell and twinkle as they fade.
+      for (let i = 0; i < 9; i++) {
+        const back = 1.0 + i * 0.22,
+          fade = 1 - i / 9
+        brush.dot(
+          -back,
+          Math.sin(time * 1.7 + i * 2.3) * 0.22 * (i / 9),
+          0.05 * fade + 0.012,
+          Math.max(0, 0.85 * fade * (0.6 + 0.4 * Math.sin(time * 5 + i * 1.9))),
+        )
+      }
+      return true
+    }
     default:
       return false
   }

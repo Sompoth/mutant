@@ -163,7 +163,7 @@ try {
       await hub(a, 'Battle Pass').click()
       const d = dialog(a, 'Battle Pass')
       await expect(d).toContainText(/Tier \d+/)
-      await expect(d).toContainText('Purchases open in a later update')
+      await expect(d).toContainText('Reached tiers unlock as soon as premium is added')
       const all = d.getByRole('button', { name: /^Claim all \(\d+\)$/ })
       if ((await all.count()) && (await all.first().isEnabled())) {
         results.passClaimed = await all.first().textContent()

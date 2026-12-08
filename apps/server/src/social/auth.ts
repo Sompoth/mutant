@@ -372,6 +372,15 @@ export class Identities {
         !recent(session.authenticated_at)
       )
         throw new AccountError(403, 'Sign in again before deleting your account.')
+      // A closed account cannot reach the billing portal, so a renewing membership would go on
+      // charging for benefits nobody can use. Cancelling first ends it with the paid month.
+      const renewing = await tx`select 1 from payment_subscriptions where account=${account}
+        and status in ('active','trialing','past_due') and not cancel_at_period_end limit 1`
+      if (renewing.length)
+        throw new AccountError(
+          409,
+          'Cancel your VIP membership before deleting your account, so it is not charged again.',
+        )
       // Transfer leadership in join order before its membership cascades.
       const groups =
         await tx`select g.id from social_groups g join group_members m on m.group_id=g.id where m.account=${account} and m.role='leader' order by g.id for update of g`

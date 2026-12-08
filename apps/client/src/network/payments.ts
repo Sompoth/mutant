@@ -1,3 +1,4 @@
+import type { PolicyStatus } from '@mutant-io/shared'
 import { GuestError, session } from './account'
 
 /**
@@ -23,6 +24,10 @@ export interface PaymentCatalog {
   signedIn: boolean
   /** Where players ask for purchase help, when configured. */
   supportEmail: string | null
+  /** The commercial policy version and whether the owner approved it. */
+  policies?: PolicyStatus
+  /** Whether Stripe adds tax at checkout. */
+  tax?: 'calculated-at-checkout' | 'none'
   offers: CommercialOfferView[]
 }
 export interface OrderStatus {
@@ -97,12 +102,13 @@ export const readPaymentCatalog = () => request<PaymentCatalog>('catalog')
  * Opens checkout for one offer. `requestId` is created when the player confirms, so a repeated click
  * or a retry returns the same checkout instead of a second one.
  */
-export async function startCheckout(offer: string, requestId: string) {
+export async function startCheckout(offer: string, requestId: string, season?: string) {
   await session()
   const result = await request<{ order: string; url: string }>('checkout', {
     offer,
     quantity: 1,
     requestId,
+    ...(season ? { season } : {}),
   })
   if (!result.url.startsWith(checkoutOrigin + '/') || !orderId.test(result.order))
     throw new GuestError(503, 'Checkout returned an unexpected address. No payment was taken.')
@@ -152,4 +158,75 @@ export function formatMoney(amountMinor: number, currency: string) {
     style: 'currency',
     currency: currency.toUpperCase(),
   }).format(amountMinor / 100)
+}
+
+/** The VIP membership page's view. Every field comes from the server's verified records. */
+export interface MembershipBenefitView {
+  id: string
+  title: string
+  description: string
+  /** `active`: only while a paid period lasts. `permanent`: kept after the membership ends. */
+  kind: 'active' | 'permanent'
+}
+export interface MembershipView {
+  amountMinor: number
+  currency: string
+  interval: 'month'
+  active: boolean
+  accessUntil: string | null
+  status: string
+  renews: boolean
+  cancelAtPeriodEnd: boolean
+  currentPeriodEnd: string | null
+  canManageBilling: boolean
+  periods: {
+    paidAt: string
+    periodEnd: string
+    amountMinor: number
+    currency: string
+    reward: string | null
+    rewardCrystals: number
+    refunded: boolean
+  }[]
+  rewards: { id: string; kind: 'exclusive' | 'monthly'; owned: boolean }[]
+  benefits: MembershipBenefitView[]
+}
+export interface MembershipInsights {
+  days: number
+  totals: {
+    lives: number
+    averageSeconds: number
+    longestSeconds: number
+    averagePeak: number
+    food: number
+    humans: number
+    bots: number
+    firstPlaces: number
+  }
+  daily: { day: string; lives: number; peak: number; seconds: number; bestRank: number | null }[]
+  species: { species: string; lives: number }[]
+}
+
+export const readMembership = () => request<MembershipView>('membership')
+export const readMembershipInsights = () => request<MembershipInsights>('membership/insights')
+/** Cancels at the end of the paid period (`true`) or keeps the membership renewing (`false`). */
+export const setMembershipCancel = (cancel: boolean) =>
+  request<MembershipView>('membership/cancel', { cancel })
+
+/** Stripe's Customer Portal lives here. Any other address from the server is refused. */
+export const portalOrigin = 'https://billing.stripe.com'
+export async function openBillingPortal() {
+  const { url } = await request<{ url: string }>('membership/portal', {})
+  if (!url.startsWith(portalOrigin + '/'))
+    throw new GuestError(503, 'Billing returned an unexpected address.')
+  location.assign(url)
+}
+
+/** The Customer Portal returns the player here. */
+export const membershipReturn = (href = location.href) =>
+  new URL(href).searchParams.has('membership')
+export function clearMembershipReturn() {
+  const url = new URL(location.href)
+  url.searchParams.delete('membership')
+  history.replaceState(null, '', url)
 }

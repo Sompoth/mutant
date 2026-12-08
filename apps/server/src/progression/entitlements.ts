@@ -1,7 +1,7 @@
 import type { Sql, TransactionSql } from 'postgres'
 import { premiumPassProduct } from '@mutant-io/game-config'
 import { AccountError } from './contracts.js'
-import { premiumOffered } from './battle-pass.js'
+import { premiumGrantable } from './battle-pass.js'
 import { seasonById } from './season-calendar.js'
 /** Trusted fulfillment boundary for future products. Each upstream event owns one immutable grant. */
 export interface EntitlementGrant {
@@ -59,7 +59,7 @@ export async function grantPremiumPassIn(tx: TransactionSql, f: PremiumPassFulfi
   if (!seen) {
     const s = await seasonById(tx, f.season)
     if (!s) throw new AccountError(404, 'Unknown season.')
-    if (!premiumOffered(s, f.at))
+    if (!premiumGrantable(s, f.at))
       throw new AccountError(
         409,
         'Premium is only available while the season is announced or running.',

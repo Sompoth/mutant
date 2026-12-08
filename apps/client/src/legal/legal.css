@@ -1,0 +1,89 @@
+/* Shared by the policy pages (Stage 11.7). Static HTML, so an owner can edit the text directly. */
+:root {
+  color-scheme: dark;
+  background: #080e15;
+  color: #e7eef5;
+  font:
+    16px/1.6 system-ui,
+    sans-serif;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 20px 64px;
+}
+a {
+  color: #8fd0ff;
+}
+a:focus-visible {
+  outline: 2px solid #8fd0ff;
+  outline-offset: 2px;
+}
+h1 {
+  font-size: 28px;
+  line-height: 1.25;
+}
+h2 {
+  font-size: 20px;
+  margin-top: 32px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 6px 8px;
+  border-bottom: 1px solid #22303f;
+}
+.placeholder,
+.todo {
+  border: 1px solid #a9822b;
+  background: #2a2213;
+  border-radius: 6px;
+}
+.placeholder {
+  padding: 8px 12px;
+}
+.todo {
+  padding: 0 4px;
+}
+.policy-status {
+  border: 1px solid #a9822b;
+  background: #2a2213;
+  padding: 10px 14px;
+  border-radius: 6px;
+  margin: 0 0 16px;
+}
+.policy-status[data-approved='true'] {
+  border-color: #22303f;
+  background: transparent;
+  color: #9aabbc;
+}
+.policy-nav ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.policy-nav a[aria-current='page'] {
+  color: #e7eef5;
+  text-decoration: none;
+}
+footer {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid #22303f;
+  color: #9aabbc;
+  font-size: 14px;
+}
+code {
+  font-size: 14px;
+}

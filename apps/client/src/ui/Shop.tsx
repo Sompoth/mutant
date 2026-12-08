@@ -20,6 +20,7 @@ import {
 } from './PremiumStore'
 import {
   featuredOffers,
+  listedOffers,
   offerContents,
   sectionOf,
   type PremiumSection,
@@ -147,8 +148,11 @@ export function Shop({
   refresh,
   signIn = () => {},
   openHistory,
+  openMembership,
 }: {
   refresh?: () => void
+  /** Opens the VIP membership page. */
+  openMembership?: () => void
   /** Leaves the shop for sign-in. Purchases need a verified account. */
   signIn?: () => void
   /** Opens the account's purchase history. */
@@ -252,7 +256,7 @@ export function Shop({
   const showBundle = (offer: { id: string }) => {
     setPreviewOffer(offer.id)
     setConfirming(false)
-    trackView('cosmetic_previewed', offer.id)
+    trackView('premium_offer_previewed', offer.id)
     heroRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }
   const pick = (id: string) => {
@@ -312,7 +316,10 @@ export function Shop({
                 j.id === 'designs' ||
                 (j.id === 'featured'
                   ? featured.length > 0 || featuredPremium.length > 0
-                  : !!catalog?.offers.some((o) => sectionOf(o.id) === j.id)),
+                  : listedOffers(
+                      catalog,
+                      new Set(view.developmentPurchases ? view.products.map((p) => p.id) : []),
+                    ).some((o) => sectionOf(o.id) === j.id)),
             )
             .map((j) => (
               <button key={j.id} onClick={() => jump(j.id)}>
@@ -573,6 +580,7 @@ export function Shop({
           preview={showBundle}
           previewing={previewOffer}
           anchors={anchor}
+          openMembership={openMembership}
           onSimulated={(operation, name) =>
             void run(async () => {
               await operation()

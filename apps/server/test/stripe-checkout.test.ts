@@ -11,6 +11,7 @@ import {
 } from './fake-stripe.js'
 import { createGameServer } from '../src/server.js'
 import { PaymentStore } from '../src/payments/orders.js'
+import { PaymentOperations } from '../src/payments/operations.js'
 import { StripeProvider } from '../src/payments/stripe-provider.js'
 import { subscribedEvents, webhookPath } from '../src/payments/provider.js'
 import { reconcile } from '../src/progression/schema.js'
@@ -195,6 +196,69 @@ describe('Stripe Checkout', () => {
     expect(await deliver('checkout.session.completed', fake.pay(session.id))).toBe('fulfilled')
     expect((await view(buyer.cookie, order)).status).toBe('fulfilled')
     expect((await checkout(buyer.cookie, { offer: 'bundle.starter' })).status).toBe(409)
+  })
+
+  it('adds Stripe Tax only when enabled, books revenue before tax and refunds the charged total', async () => {
+    // Untaxed checkout (the default) asks Stripe for no tax or billing address.
+    const plain = await verifiedBuyer()
+    const untaxed = await open(plain.cookie, 'crystals.pack-500')
+    const sent = fake.creates.at(-1)!.params
+    expect(sent['automatic_tax[enabled]']).toBeUndefined()
+    expect(sent.billing_address_collection).toBeUndefined()
+    expect(untaxed.session.amount_total).toBe(untaxed.session.amount_subtotal)
+
+    const taxed = new StripeProvider(
+      {
+        mode: 'sandbox',
+        secretKey: fakeSecretKey,
+        webhookSecret: fakeWebhookSecret,
+        automaticTax: true,
+      },
+      fake.client(),
+    )
+    const taxStore = new PaymentStore(db.sql, taxed, mapped, origin, now)
+    // Stripe Tax cannot price a Price that does not say whether tax is included.
+    const problems = await taxStore.verifySetup()
+    expect(problems).toContain(
+      'crystals.pack-500: price has no tax behavior, which Stripe Tax requires',
+    )
+    const ids = [...mapped.values()]
+    for (const id of ids) fake.prices.get(id)!.tax_behavior = 'exclusive'
+    try {
+      advance(15 * 60_000)
+      expect(await taxStore.verifySetup()).toEqual([])
+      const buyer = await verifiedBuyer()
+      const { order } = await taxStore.checkout(buyer.account, 'crystals.pack-500', null)
+      const params = fake.creates.at(-1)!.params
+      expect(params['automatic_tax[enabled]']).toBe('true')
+      expect(params.billing_address_collection).toBe('required')
+      const session = [...fake.sessions.values()].find((s) => s.client_reference_id === order)!
+      expect(session.amount_subtotal).toBe(499)
+      expect(session.amount_total).toBe(549)
+      expect(await deliver('checkout.session.completed', fake.pay(session.id))).toBe('fulfilled')
+      // Revenue is the catalog price; the charged total, tax included, bounds any refund.
+      expect(
+        await db.sql`select amount_minor,amount_total_minor from payment_orders where id=${order}`,
+      ).toEqual([{ amount_minor: 499, amount_total_minor: 549 }])
+      const [{ payment_intent }] =
+        (await db.sql`select payment_intent from payment_orders where id=${order}`) as unknown as [
+          { payment_intent: string },
+        ]
+      const preview = await new PaymentOperations(db.sql, taxStore, now).previewRefund(
+        plain.account,
+        {
+          order,
+          paymentIntent: payment_intent,
+          amountMinor: null,
+          policy: 'accidental-purchase',
+          reason: 'Tax test',
+        },
+      )
+      expect(preview.amountMinor).toBe(549)
+    } finally {
+      for (const id of ids) fake.prices.get(id)!.tax_behavior = 'unspecified'
+      advance(15 * 60_000)
+    }
   })
 
   it('refuses unknown, disabled, retired and malformed products', async () => {

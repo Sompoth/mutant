@@ -7,10 +7,15 @@ import {
   type CheckoutRequest,
   type CheckoutSession,
   type CheckoutSnapshot,
+  type DisputeSnapshot,
+  type FeeSnapshot,
   type PaymentEvent,
   type PaymentProvider,
   type ProviderPrice,
   type ReceiptReference,
+  type RefundRequest,
+  type RefundSnapshot,
+  type SubscriptionSnapshot,
   type WebhookEndpointView,
 } from './provider.js'
 
@@ -21,13 +26,16 @@ const idOf = (value: string | { id: string } | null | undefined) =>
 export class StripeProvider implements PaymentProvider {
   readonly name = 'stripe' as const
   readonly mode: PaymentConfig['mode']
+  readonly automaticTax: boolean
   private readonly stripe: Stripe
   private readonly webhookSecret: string
   constructor(
-    config: Pick<PaymentConfig, 'mode' | 'secretKey' | 'webhookSecret'>,
+    config: Pick<PaymentConfig, 'mode' | 'secretKey' | 'webhookSecret'> &
+      Partial<Pick<PaymentConfig, 'automaticTax'>>,
     client?: Stripe,
   ) {
     this.mode = config.mode
+    this.automaticTax = config.automaticTax === true
     this.webhookSecret = config.webhookSecret
     // The SDK pins its own API version, which the dashboard webhook endpoint must match.
     this.stripe =
@@ -61,6 +69,14 @@ export class StripeProvider implements PaymentProvider {
           ? { subscription_data: { metadata } }
           : { payment_intent_data: { metadata } }),
         allow_promotion_codes: false,
+        // Stripe Tax, when approved: tax is calculated from the billing address on Stripe's page.
+        ...(this.automaticTax
+          ? {
+              automatic_tax: { enabled: true },
+              billing_address_collection: 'required' as const,
+              ...(r.customer ? { customer_update: { address: 'auto' as const } } : {}),
+            }
+          : {}),
         success_url: r.successUrl,
         cancel_url: r.cancelUrl,
         expires_at: Math.floor(r.expiresAt.getTime() / 1000),
@@ -114,6 +130,14 @@ export class StripeProvider implements PaymentProvider {
       currency: price.currency,
       unitAmount: price.unit_amount,
       interval: price.recurring?.interval ?? null,
+      taxBehavior:
+        price.tax_behavior === 'inclusive'
+          ? 'inclusive'
+          : price.tax_behavior === 'exclusive'
+            ? 'exclusive'
+            : price.tax_behavior
+              ? 'unspecified'
+              : null,
     }
   }
 
@@ -128,6 +152,78 @@ export class StripeProvider implements PaymentProvider {
     })
     const charge = intent.latest_charge
     return charge && typeof charge === 'object' ? (charge.receipt_url ?? null) : null
+  }
+
+  async invoicePaymentIntent(invoice: string) {
+    for await (const p of this.stripe.invoicePayments.list({ invoice, limit: 10 }))
+      if (p.status === 'paid' && p.payment.type === 'payment_intent')
+        return idOf(p.payment.payment_intent)
+    return null
+  }
+
+  async createPortalSession(customer: string, returnUrl: string) {
+    const session = await this.stripe.billingPortal.sessions.create({
+      customer,
+      return_url: returnUrl,
+    })
+    return session.url
+  }
+
+  async updateSubscription(id: string, cancelAtPeriodEnd: boolean): Promise<SubscriptionSnapshot> {
+    const s = await this.stripe.subscriptions.update(id, {
+      cancel_at_period_end: cancelAtPeriodEnd,
+    })
+    const end = s.items?.data?.[0]?.current_period_end
+    return {
+      subscription: s.id,
+      customer: idOf(s.customer),
+      status: s.status,
+      cancelAtPeriodEnd: s.cancel_at_period_end,
+      periodEnd: end ? new Date(end * 1000) : null,
+      order: s.metadata?.order ?? null,
+      livemode: s.livemode,
+    }
+  }
+
+  async createRefund(r: RefundRequest): Promise<RefundSnapshot> {
+    const refund = await this.stripe.refunds.create(
+      { payment_intent: r.paymentIntent, amount: r.amount, metadata: r.metadata },
+      { idempotencyKey: 'refund-' + r.idempotencyKey },
+    )
+    return refundSnapshot(refund, this.mode === 'live')
+  }
+
+  async listRefunds(paymentIntent: string) {
+    const out: RefundSnapshot[] = []
+    for await (const r of this.stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 }))
+      out.push(refundSnapshot(r, this.mode === 'live'))
+    return out
+  }
+
+  async listDisputes(paymentIntent: string) {
+    const out: DisputeSnapshot[] = []
+    for await (const d of this.stripe.disputes.list({ payment_intent: paymentIntent, limit: 100 }))
+      out.push({
+        dispute: d.id,
+        paymentIntent: idOf(d.payment_intent),
+        amount: d.amount,
+        currency: d.currency,
+        status: d.status,
+        reason: d.reason,
+        created: new Date(d.created * 1000),
+        livemode: d.livemode,
+      })
+    return out
+  }
+
+  async paymentFee(paymentIntent: string): Promise<FeeSnapshot | null> {
+    const intent = await this.stripe.paymentIntents.retrieve(paymentIntent, {
+      expand: ['latest_charge.balance_transaction'],
+    })
+    const charge = intent.latest_charge
+    const bt = charge && typeof charge === 'object' ? charge.balance_transaction : null
+    if (!bt || typeof bt !== 'object') return null
+    return { feeMinor: bt.fee, netMinor: bt.net, currency: bt.currency }
   }
 
   async parseWebhook(rawBody: Buffer, signature: string | undefined): Promise<PaymentEvent> {
@@ -145,6 +241,20 @@ export class StripeProvider implements PaymentProvider {
 export class WebhookSignatureError extends Error {
   constructor() {
     super('Webhook signature verification failed.')
+  }
+}
+
+/** Refund objects carry no `livemode` flag; the key that read them decides the mode. */
+function refundSnapshot(r: Stripe.Refund, livemode: boolean): RefundSnapshot {
+  return {
+    refund: r.id,
+    paymentIntent: idOf(r.payment_intent),
+    amount: r.amount,
+    currency: r.currency,
+    status: r.status ?? 'pending',
+    reason: r.reason ?? null,
+    created: new Date(r.created * 1000),
+    livemode,
   }
 }
 
@@ -213,6 +323,7 @@ export function normalizeStripeEvent(event: Stripe.Event): PaymentEvent {
         paymentIntent: null,
       }
     }
+    case 'customer.subscription.created':
     case 'customer.subscription.updated':
     case 'customer.subscription.deleted': {
       const s = event.data.object
@@ -245,6 +356,7 @@ function checkout(s: Stripe.Checkout.Session): CheckoutOutcome {
     order: s.client_reference_id ?? null,
     paid: s.payment_status === 'paid',
     amountSubtotal: s.amount_subtotal ?? null,
+    amountTotal: s.amount_total ?? null,
     currency: s.currency ?? null,
     customer: idOf(s.customer),
     paymentIntent: idOf(s.payment_intent),

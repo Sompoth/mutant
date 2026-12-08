@@ -19,7 +19,9 @@ async function main() {
   const provider = new StripeProvider(config)
   console.log(`Stripe API ${provider.apiVersion}, sandbox, origin ${config.publicOrigin}`)
   console.log(`Mapped offers: ${[...config.priceIds.keys()].join(', ') || 'none'}`)
-  const setup = await checkProviderSetup(provider, config.priceIds, config.publicOrigin)
+  const setup = await checkProviderSetup(provider, config.priceIds, config.publicOrigin, {
+    webhookForwarded: config.webhookForwarded,
+  })
   const findings = describeSetup(setup)
   for (const line of findings) console.log('  problem: ' + line)
   if (!findings.length) console.log('Prices and webhook endpoint match this deployment.')

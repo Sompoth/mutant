@@ -1,4 +1,5 @@
 import { commercialOffersById } from '@mutant-io/game-config'
+import { commercialPolicyVersion } from '@mutant-io/shared'
 
 export type PaymentMode = 'sandbox' | 'live'
 
@@ -17,6 +18,20 @@ export interface PaymentConfig {
    * refunds and reconciliation for existing orders keep running.
    */
   checkoutEnabled: boolean
+  /**
+   * `STRIPE_TAX_ENABLED=true` asks Stripe Tax to calculate tax on the checkout page. Off unless set:
+   * Stripe Tax is a paid service and needs registrations, an origin address and tax codes first
+   * (docs/tax.md).
+   */
+  automaticTax: boolean
+  /** True when `COMMERCIAL_POLICIES_APPROVED` names the current policy version. */
+  policiesApproved: boolean
+  /**
+   * `STRIPE_SANDBOX_WEBHOOK_FORWARDING=true`: local sandbox staging only. Webhooks arrive through the
+   * Stripe CLI (`stripe listen`), so no dashboard endpoint for this origin exists to verify. Refused
+   * in live mode and in production.
+   */
+  webhookForwarded: boolean
 }
 
 const keyPrefix = {
@@ -52,9 +67,22 @@ export function readPaymentConfig(env: NodeJS.ProcessEnv): PaymentConfig | null 
   if (!origin) throw Error('PUBLIC_ORIGIN is required for payment return URLs.')
   const url = new URL(origin)
   if (url.origin !== origin) throw Error('PUBLIC_ORIGIN must be a canonical origin.')
+  const tax = env.STRIPE_TAX_ENABLED ?? 'false'
+  if (tax !== 'true' && tax !== 'false') throw Error('STRIPE_TAX_ENABLED must be true or false.')
+  const policiesApproved = readPoliciesApproved(env)
+  const forwarding = env.STRIPE_SANDBOX_WEBHOOK_FORWARDING ?? 'false'
+  if (forwarding !== 'true' && forwarding !== 'false')
+    throw Error('STRIPE_SANDBOX_WEBHOOK_FORWARDING must be true or false.')
+  if (forwarding === 'true' && (mode === 'live' || env.NODE_ENV === 'production'))
+    throw Error('STRIPE_SANDBOX_WEBHOOK_FORWARDING is for local sandbox staging only.')
   if (mode === 'live') {
     if (url.protocol !== 'https:') throw Error('Live payments require an HTTPS PUBLIC_ORIGIN.')
     if (env.NODE_ENV !== 'production') throw Error('Live payments require NODE_ENV=production.')
+    // Real customers buy only under terms the owner has read and approved.
+    if (!policiesApproved)
+      throw Error(
+        `Live payments require COMMERCIAL_POLICIES_APPROVED=${commercialPolicyVersion} after the owner reviews the policy pages.`,
+      )
   }
   return {
     enabled: true,
@@ -64,7 +92,26 @@ export function readPaymentConfig(env: NodeJS.ProcessEnv): PaymentConfig | null 
     priceIds: readPriceIds(env[prefix + 'PRICE_IDS'], prefix + 'PRICE_IDS'),
     publicOrigin: origin,
     checkoutEnabled: checkout === 'true',
+    automaticTax: tax === 'true',
+    policiesApproved,
+    webhookForwarded: forwarding === 'true',
   }
+}
+
+/**
+ * COMMERCIAL_POLICIES_APPROVED: the policy version the owner reviewed. Any other value, including
+ * an older version after the pages changed, leaves the pages marked as drafts.
+ */
+export function readPoliciesApproved(env: NodeJS.ProcessEnv) {
+  const value = env.COMMERCIAL_POLICIES_APPROVED?.trim()
+  if (!value) return false
+  if (!/^\d{4}-\d\d-\d\d$/.test(value))
+    throw Error(
+      'COMMERCIAL_POLICIES_APPROVED must be a policy version such as ' +
+        commercialPolicyVersion +
+        '.',
+    )
+  return value === commercialPolicyVersion
 }
 
 /** A JSON object from offer ID to `price_…`. Offers without a price stay unpurchasable. */

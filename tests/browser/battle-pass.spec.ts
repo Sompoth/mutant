@@ -233,7 +233,7 @@ test('an ordinary server shows the pass without development grants and refuses s
   const dialog = page.getByRole('dialog', { name: 'Battle Pass' })
   await expect(dialog.getByLabel('Battle Pass progress')).toContainText('Tier 0 / 50')
   await expect(dialog.getByRole('button', { name: 'Nothing to claim' })).toBeDisabled()
-  await expect(dialog.getByText(/Purchases open in a later update/)).toBeVisible()
+  await expect(dialog.getByText(/Reached tiers unlock as soon as premium is added/)).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Grant premium (development)' })).toHaveCount(0)
   await expect(
     dialog.getByRole('button', { name: 'Tier 1 premium reward: Pioneer Sigil. Locked' }),
@@ -253,5 +253,5 @@ test('an ordinary server shows the pass without development grants and refuses s
     ]
   })
   expect(statuses).toEqual([404, 409, 400])
-  await expect(dialog.getByText(/Purchases open in a later update/)).toBeVisible()
+  await expect(dialog.getByText(/Reached tiers unlock as soon as premium is added/)).toBeVisible()
 })

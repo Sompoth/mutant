@@ -1,13 +1,14 @@
 # Product analytics
 
-Product analytics live in the game's own PostgreSQL database. The server records most events where the fact happens. The browser reports only four screen views. Reports read the event table together with the authoritative game tables. No third-party analytics service is involved. [Stage report](../PRODUCT_ANALYTICS_REPORT.md)
+Product analytics live in the game's own PostgreSQL database. The server records most events where the fact happens. The browser reports only screen views and previews. Reports read the event table together with the authoritative game tables. No third-party analytics service is involved. [Stage report](../PRODUCT_ANALYTICS_REPORT.md)
 
 ## Data flow
 
 - **Server events.** Rooms, the ranked queue and request handlers call `AnalyticsCollector.record()`, which only appends to memory. Every 2 seconds, or at 500 rows, one `insert … select from jsonb_to_recordset` writes the batch with `on conflict (key) do nothing`. Memory holds at most 10,000 rows. When storage is behind, the oldest are dropped and counted. A failed batch returns to the queue in order.
 - **Transactional events.** Registration, Google sign-in completion, friend and party invitations and Battle Pass tiers are written inside the transaction that creates the fact, with `recordInTransaction`.
-- **Browser events.** `mission_viewed`, `battle_pass_viewed`, `shop_viewed` and `cosmetic_previewed` are posted to `POST /arena-net/analytics/events` with the session cookie. The client sends at most once per screen per page load and batches up to 25 events. The server validates names and IDs strictly. A design ID is the only accepted detail. Each account is limited to 120 events per minute.
+- **Browser events.** `mission_viewed`, `battle_pass_viewed`, `shop_viewed`, `cosmetic_previewed`, `premium_shop_viewed` and `premium_offer_previewed` are posted to `POST /arena-net/analytics/events` with the session cookie. The client sends at most once per screen, design or offer per page load and batches up to 25 events. The server validates names and IDs strictly. A design ID or offer ID on a preview is the only accepted detail. Each account is limited to 120 events per minute.
 - **Derived events.** `ranked_match_completed`, `reward_claimed` and `cosmetic_purchased` are never duplicated into the event table. Reports read `competitive_history`, the claim tables and `cosmetic_purchases`.
+- **Payments.** Checkouts, payments, refunds, disputes and memberships are never copied into the event table either. The commerce section reads `payment_orders`, `subscription_periods`, `payment_refunds`, `payment_disputes` and `payment_subscriptions`, which only record what the server verified with Stripe.
 - **Landing visits.** The pre-existing anonymous, opt-in playtest funnel (`playtest_visits`) supplies `landing_visit`. It has no account link.
 - **Server samples.** Every 5 minutes the server stores room and player counts, tick, snapshot and event-loop p95, and resident memory.
 
@@ -42,6 +43,8 @@ The simulation never sees analytics. `SeatAnalytics.observe` reads host state af
 | `ranked_queue_entered`, `ranked_queue_left`, `ranked_match_found`             | server  | Queue lifecycle. Left detail: `queued` or `declined`.                               |
 | `ranked_match_completed`                                                      | derived | A win, loss or draw in `competitive_history` with no reversal.                      |
 | `mission_viewed`, `battle_pass_viewed`, `shop_viewed`, `cosmetic_previewed`   | browser | Screen opened. Preview detail: design ID.                                           |
+| `premium_shop_viewed`                                                         | browser | The Shop opened while real-money offers were on sale.                               |
+| `premium_offer_previewed`                                                     | browser | A real-money bundle opened in the Shop preview. Detail: offer ID.                   |
 | `mission_completed`                                                           | server  | A room announced a mission target. Once per account, mission and UTC day.           |
 | `reward_claimed`                                                              | derived | Mission, login, Battle Pass, season and seasonal event claim tables.                |
 | `battle_pass_tier_unlocked`                                                   | server  | Once per account, season and tier.                                                  |
@@ -70,6 +73,36 @@ All days are UTC. The **last complete day** is the range end, or yesterday when 
 | Battle Pass engagement     | People who viewed the pass or unlocked a tier                 | Active people in the range                                                                                                                                                        |
 | Shop conversion            | Shop viewers who bought with virtual currency in the range    | People who viewed the Shop                                                                                                                                                        |
 | Currency sources and sinks | Positive and negative `currency_ledger` amounts by reason     | Entries in the range                                                                                                                                                              |
+
+## Commerce
+
+The **Revenue and purchases** section reads one payment mode at a time: `payments=live` (default) or `payments=sandbox`. Sandbox payments are test transactions: the dashboard labels them and they never count as revenue. A development server holds no live payments.
+
+- A **payment** is a one-time order Stripe confirmed (`paid_at` set after the server verified the session), or one paid membership invoice (`subscription_periods`). Open, expired and failed orders are never payments.
+- **Amounts** are in minor units of the catalog currency (USD) and **exclude tax**: a payment counts its catalog price (`amount_minor`), never the charged total. Refunds and lost chargebacks are scaled by price ÷ charged total, which removes the tax share they returned. Stripe fees are not subtracted.
+- **People.** Payers are grouped by person, like the other sections, and include closed and analytics-opted-out accounts so revenue agrees with Stripe. Steps that need browser events (visits, previews) can only count people who allow analytics. `untrackedPayers` says how many payers are outside them.
+- **Cohorts.** Internal test accounts are reported only with `cohort=internal`.
+
+| Metric                   | Numerator                                                                         | Denominator and window                                                             |
+| ------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Premium shop visitors    | People with `premium_shop_viewed`                                                 | Events in the range                                                                |
+| Offer previewers         | People with `premium_offer_previewed`                                             | Events in the range                                                                |
+| Checkouts started        | Orders created (one per confirmed checkout request; a retried click is one order) | Orders created in the range                                                        |
+| Checkout completion      | Those orders Stripe confirmed paid, at any time since                             | Checkouts started in the range                                                     |
+| Visitor conversion       | Premium shop visitors with a payment in the range                                 | Premium shop visitors                                                              |
+| Paying players           | Distinct people with a payment                                                    | Payments in the range                                                              |
+| Gross revenue            | Sum of payment prices                                                             | Payments in the range                                                              |
+| Net revenue              | Gross minus succeeded refunds and lost chargebacks on those payments, known now   | Payments in the range. A recent range can still fall as refunds arrive.            |
+| ARPPU                    | Net revenue                                                                       | Paying players                                                                     |
+| ARPU                     | Net revenue                                                                       | People with `active_day` in the range (opted-out payers are in the numerator only) |
+| Revenue by product       | Gross, refunded and lost, and net per offer                                       | Payments in the range                                                              |
+| Refund rate              | Payments with a succeeded refund                                                  | Payments in the range                                                              |
+| Dispute rate             | Payments with any dispute, whatever its outcome                                   | Payments in the range                                                              |
+| Repeat purchasers        | Payers with more than one paid order. Membership renewals are not repeats.        | Paying players                                                                     |
+| Membership renewal rate  | Paid months that ended in the range and were followed by another paid month       | Paid months whose period ended in the range, up to now                             |
+| Membership cancellations | Memberships set to cancel, or cancelled, with the change in the range             | —                                                                                  |
+
+The section runs inside the report's read-only transaction, on indexes added by schema version 25. It never touches the room process or the simulation.
 
 ## Privacy and retention
 

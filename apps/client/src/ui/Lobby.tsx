@@ -21,7 +21,12 @@ import { usesLabel } from '../game/arena-hud'
 import type { PresentationSettings } from '../game/preferences'
 import { loadDirectory, prepareEntry, type ArenaEntry } from '../network/lobby'
 import { FieldDialog } from './FieldDialog'
-import { clearPurchaseReturn, purchaseReturn } from '../network/payments'
+import {
+  clearMembershipReturn,
+  clearPurchaseReturn,
+  membershipReturn,
+  purchaseReturn,
+} from '../network/payments'
 import type { FieldSection } from './FieldBook'
 import { ModeSelection } from './ModeSelection'
 import { modeChoice, type LobbyMode } from '../game/lobby-modes'
@@ -30,6 +35,7 @@ import { LobbyNavigation } from './LobbyNavigation'
 import { LobbyRail, ProgressDetails, type ProgressPanel } from './LobbyRail'
 import { StandingsCard, StandingsPanel } from './Standings'
 import { Roadmap } from './Roadmap'
+import { PolicyLinks } from './PolicyLinks'
 
 const SeasonDetails = lazy(() =>
   import('./SeasonDetails').then((m) => ({ default: m.SeasonDetails })),
@@ -44,6 +50,7 @@ const PurchaseStatus = lazy(() =>
 const PurchaseHistory = lazy(() =>
   import('./PurchaseHistory').then((m) => ({ default: m.PurchaseHistory })),
 )
+const Membership = lazy(() => import('./Membership').then((m) => ({ default: m.Membership })))
 const SeasonalEvents = lazy(() =>
   import('./SeasonalEvents').then((m) => ({ default: m.SeasonalEvents })),
 )
@@ -55,6 +62,7 @@ type Panel =
   | 'How to play'
   | 'Purchase status'
   | 'Purchase history'
+  | 'VIP membership'
   | 'Leaderboard'
   | 'Roadmap'
   | ProgressPanel
@@ -98,9 +106,11 @@ export function Lobby({
   const [panel, setPanel] = useState<Panel | null>(() =>
     purchase
       ? 'Purchase status'
-      : new URL(location.href).searchParams.has('room')
-        ? 'Join room'
-        : null,
+      : membershipReturn()
+        ? 'VIP membership'
+        : new URL(location.href).searchParams.has('room')
+          ? 'Join room'
+          : null,
   )
   const [options, setOptions] = useState({ ...defaultPrivateSettings })
   const [password, setPassword] = useState('')
@@ -151,6 +161,7 @@ export function Lobby({
     setError('')
     setPanel(null)
     if (panel === 'Purchase status') clearPurchaseReturn()
+    if (panel === 'VIP membership') clearMembershipReturn()
     if (
       panel &&
       [
@@ -161,6 +172,7 @@ export function Lobby({
         'Login rewards',
         'Purchase status',
         'Purchase history',
+        'VIP membership',
       ].includes(panel)
     )
       refreshAccount()
@@ -272,6 +284,7 @@ export function Lobby({
                 <button onClick={() => openPanel('How to play')}>How to play</button>
                 <button onClick={() => openPanel('Roadmap')}>Roadmap</button>
               </nav>
+              <PolicyLinks className="lobby-policies" label="Terms and policies" />
             </section>
             {preview(() => openPanel('Collection'), playNow)}
             <LobbyRail
@@ -328,7 +341,7 @@ export function Lobby({
           )}
           {panel === 'Battle Pass' && (
             <Suspense fallback={<p role="status">Loading Battle Pass…</p>}>
-              <BattlePass refresh={refreshAccount} />
+              <BattlePass refresh={refreshAccount} signIn={signIn} />
             </Suspense>
           )}
           {(panel === 'Missions' || panel === 'Achievements' || panel === 'Login rewards') && (
@@ -635,12 +648,18 @@ export function Lobby({
                 refresh={refreshAccount}
                 signIn={signIn}
                 openHistory={() => openPanel('Purchase history')}
+                openMembership={() => openPanel('VIP membership')}
               />
             </Suspense>
           )}
           {panel === 'Purchase history' && (
             <Suspense fallback={<p role="status">Loading purchases…</p>}>
               <PurchaseHistory signIn={signIn} shop={() => openPanel('Shop')} />
+            </Suspense>
+          )}
+          {panel === 'VIP membership' && (
+            <Suspense fallback={<p role="status">Loading membership…</p>}>
+              <Membership signIn={signIn} />
             </Suspense>
           )}
           {panel === 'Collection' && (

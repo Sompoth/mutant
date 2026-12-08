@@ -6,7 +6,9 @@ import { PaymentStore } from '../src/payments/orders.js'
 
 it('lets only verified admins use the portal, records every change and survives restart', async () => {
   const db = await testDatabase(),
-    mail: string[] = []
+    mail: string[] = [],
+    // Payment owners by account ID. The boss is added once registered.
+    owners = new Set<string>()
   // A store with no provider calls is enough to exercise the checkout switch.
   const store = new PaymentStore(
     db.sql,
@@ -19,6 +21,7 @@ it('lets only verified admins use the portal, records every change and survives 
     progression: db.service,
     payments: store,
     adminEmails: new Set(['boss@example.test']),
+    paymentOwners: owners,
     analyticsOwners: new Set(),
     socialConfig: {
       origin: 'https://game.invalid',
@@ -56,6 +59,7 @@ it('lets only verified admins use the portal, records every change and survives 
     const player = await register('player@example.test')
     const boss = await register('boss@example.test')
     const playerId = await db.repo.authenticate(player.split('=')[1])
+    const bossId = await db.repo.authenticate(boss.split('=')[1])
 
     // Guests, players and missing sessions all see the same 404.
     for (const cookie of ['', guest, player]) {
@@ -70,11 +74,12 @@ it('lets only verified admins use the portal, records every change and survives 
       admin: true,
       email: 'boss@example.test',
       configured: true,
+      paymentOwner: false,
     })
     // Changes need the portal's request header and a same-site request.
     const adjust = {
       account: playerId,
-      currency: 'crystals',
+      currency: 'coins',
       amount: 50,
       reason: 'Support ticket 7',
     }
@@ -88,14 +93,27 @@ it('lets only verified admins use the portal, records every change and survives 
     const found = await json(await call('/admin/players?q=player%40example', boss))
     expect(found).toHaveLength(1)
     expect(found[0]).toMatchObject({ account: playerId, email: 'player@example.test' })
-    const before = (await json(await call('/admin/player?id=' + playerId, boss))).crystals
+    const before = (await json(await call('/admin/player?id=' + playerId, boss))).coins
     await json(await call('/admin/player/adjust', boss, adjust))
     const detail = await json(await call('/admin/player?id=' + playerId, boss))
-    expect(detail.crystals).toBe(before + 50)
+    expect(detail.coins).toBe(before + 50)
     expect(detail.adjustments[0]).toMatchObject({ amount: 50, reason: 'Support ticket 7' })
     expect(
       (await call('/admin/player/adjust', boss, { ...adjust, amount: -1_000_000 })).status,
     ).toBe(400)
+    // Stage 11.6: no unrestricted grants. Coins are capped; crystals are bought with money, so
+    // only a payment owner changes them, and a credit must name a support case of the account.
+    expect((await call('/admin/player/adjust', boss, { ...adjust, amount: 10_001 })).status).toBe(
+      400,
+    )
+    const crystals = { ...adjust, currency: 'crystals' }
+    expect((await call('/admin/player/adjust', boss, crystals)).status).toBe(403)
+    // Payment records are hidden from admins who are not payment owners.
+    for (const path of ['/admin/payments', '/admin/orders', '/admin/finance/dashboard'])
+      expect((await call(path, boss)).status).toBe(404)
+    owners.add(bossId)
+    expect((await json(await call('/admin/me', boss))).paymentOwner).toBe(true)
+    expect((await call('/admin/player/adjust', boss, crystals)).status).toBe(400)
 
     await json(await call('/admin/player/restrict', boss, { account: playerId, reason: 'Spam' }))
     expect(

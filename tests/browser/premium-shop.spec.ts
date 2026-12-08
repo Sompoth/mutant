@@ -1,137 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
-import { createServer } from 'node:net'
-import { resolve } from 'node:path'
-import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
-import { createGameServer } from '../../apps/server/src/server.js'
-import { PaymentStore } from '../../apps/server/src/payments/orders.js'
-import { StripeProvider } from '../../apps/server/src/payments/stripe-provider.js'
-import { subscribedEvents, webhookPath } from '../../apps/server/src/payments/provider.js'
-import { testDatabase } from '../../apps/server/test/database.js'
+import { expect, test } from '@playwright/test'
 import {
-  FakeStripe,
-  fakePriceIds,
-  fakeSecretKey,
-  fakeWebhookSecret,
-} from '../../apps/server/test/fake-stripe.js'
-import { openArenaSite } from './arena-site.js'
-
-/** Set PREMIUM_SCREENSHOTS to a directory to keep the review captures. */
-async function capture(page: Page, name: string, info: TestInfo, fullPage = false) {
-  const dir = process.env.PREMIUM_SCREENSHOTS
-  if (dir) await mkdir(resolve(dir), { recursive: true })
-  await page.screenshot({ path: dir ? resolve(dir, name) : info.outputPath(name), fullPage })
-}
-async function fits(page: Page) {
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
-  ).toBe(true)
-}
-async function freePort() {
-  const probe = createServer()
-  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
-  const port = (probe.address() as { port: number }).port
-  await new Promise<void>((r) => probe.close(() => r()))
-  return port
-}
-
-/** Offers an operator would enable for the premium shop. VIP stays unmapped, as it is unreleased. */
-const enabledOffers = [
-  'crystals.pack-500',
-  'crystals.pack-1200',
-  'crystals.pack-2600',
-  'bundle.starter',
-  'bundle.legendary',
-  'battle-pass.premium',
-  'room.customization',
-]
-
-async function premiumServer(options: Partial<Parameters<typeof createGameServer>[0]> = {}) {
-  const db = await testDatabase()
-  const fake = await new FakeStripe().listen()
-  const port = await freePort()
-  const site = await openArenaSite('http://127.0.0.1:' + port, process.env.LOBBY_RELEASE_DIR)
-  fake.registerWebhook(site.origin + webhookPath, subscribedEvents)
-  const store = new PaymentStore(
-    db.sql,
-    new StripeProvider(
-      { mode: 'sandbox', secretKey: fakeSecretKey, webhookSecret: fakeWebhookSecret },
-      fake.client(),
-    ),
-    new Map(enabledOffers.map((id) => [id, fakePriceIds.get(id)!])),
-    site.origin,
-  )
-  await store.syncPriceMappings()
-  expect(await store.verifySetup()).toEqual([])
-  const game = createGameServer({
-    handleSignals: false,
-    progression: db.service,
-    payments: store,
-    supportEmail: 'help@example.test',
-    ...options,
-  })
-  await game.multiplayer.listen(port, '127.0.0.1')
-  async function verified(email = randomUUID() + '@example.test') {
-    const key = await db.repo.session()
-    const account = await db.repo.authenticate(key)
-    await db.sql`insert into identities(account,email,google_sub) values(${account},${email},${randomUUID()})`
-    await db.sql`update guest_sessions set authenticated_at=now() where account=${account}`
-    return { key, account }
-  }
-  return {
-    db,
-    fake,
-    site,
-    game,
-    origin: site.origin,
-    gameOrigin: 'http://127.0.0.1:' + port,
-    verified,
-    async close() {
-      await site.site.close()
-      await game.multiplayer.gracefullyShutdown(false).catch(() => {})
-      await fake.close()
-      await db.close()
-    },
-  }
-}
-type Premium = Awaited<ReturnType<typeof premiumServer>>
-
-/** Stripe's hosted page pays at once and returns the browser, as a completed payment would. */
-async function hostedCheckout(page: Page, premium: Premium) {
-  const visited: string[] = []
-  await page.context().route('https://checkout.stripe.com/**', async (route) => {
-    const id = new URL(route.request().url()).pathname.split('/').pop()!
-    visited.push(id)
-    premium.fake.pay(id)
-    await route.fulfill({
-      status: 303,
-      headers: { location: premium.fake.sessions.get(id)!.success_url },
-    })
-  })
-  // Stripe's receipt pages.
-  await page.context().route('https://pay.stripe.com/**', (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<title>Stripe receipt</title><h1>Receipt</h1>',
-    }),
-  )
-  return visited
-}
-async function openShop(page: Page) {
-  await page.getByRole('button', { name: 'Shop', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Shop' })
-  await expect(dialog.getByRole('region', { name: 'Premium offers' })).toBeVisible()
-  return dialog
-}
-async function signedInPage(browser: Browser, premium: Premium, key: string, isMobile: boolean) {
-  const context = await browser.newContext(
-    isMobile
-      ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
-      : { viewport: { width: 1440, height: 900 } },
-  )
-  await context.addCookies([{ name: 'mutant_guest', value: key, url: premium.origin }])
-  return context
-}
+  capture,
+  fits,
+  hostedCheckout,
+  openShop,
+  premiumServer,
+  signedInPage,
+} from './premium-harness.js'
 
 test('premium shop: sections, previews, sign-in, purchase, delivery and history for two accounts', async ({
   page,
@@ -151,7 +27,6 @@ test('premium shop: sections, previews, sign-in, purchase, delivery and history 
       'Starter bundle',
       'Legendary cosmetic bundles',
       'Premium Battle Pass',
-      'VIP membership',
     ])
       await expect(offers.getByRole('region', { name: section })).toBeVisible()
     // Private room customization is unreleased: hidden even though a Stripe price is mapped.
@@ -178,10 +53,9 @@ test('premium shop: sections, previews, sign-in, purchase, delivery and history 
     await expect(
       dialog.getByText(/% off|\bwas \$|\bonly \d+ left|\bsale\b|\bends in\b|\bhurry\b/i),
     ).toHaveCount(0)
-    // The unreleased membership is listed at its server price but cannot be bought.
-    const vip = offers.getByRole('region', { name: 'VIP membership' }).getByRole('listitem')
-    await expect(vip).toContainText('Not yet available')
-    await expect(vip.getByRole('button', { name: /^Buy / })).toHaveCount(0)
+    // The membership has no Stripe price here, so it is not listed at all.
+    await expect(offers.getByRole('region', { name: 'VIP membership' })).toHaveCount(0)
+    await expect(offers.getByText('Not yet available')).toHaveCount(0)
     // Jump links reach each section.
     await dialog
       .getByRole('navigation', { name: 'Shop sections' })
@@ -312,7 +186,7 @@ test('premium shop: sections, previews, sign-in, purchase, delivery and history 
     history = a.getByRole('dialog', { name: 'Purchase history' })
     record = history.getByRole('listitem').filter({ hasText: '500 Crystals' })
     await expect(record).toContainText('Refunded')
-    await expect(record).toContainText('Removed after refund')
+    await expect(record).toContainText('Access ended after refund')
     await expect(history.getByRole('listitem')).toHaveCount(2)
     await fits(a)
     await capture(a, `premium-history-${size}.png`, info)

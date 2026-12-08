@@ -160,6 +160,33 @@ code {
 .portal table {
   margin-bottom: 4px;
 }
+/* Stage 11.6 payment sections. */
+.sub-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+.sub-nav button {
+  background: none;
+  border-color: var(--line);
+  color: var(--text-secondary);
+}
+.sub-nav button[aria-current='page'] {
+  color: var(--text-primary);
+  border-color: #8fd0ff;
+}
+.facts code.id {
+  margin-right: 8px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 @media (max-width: 640px) {
   .portal-head {
     flex-wrap: wrap;

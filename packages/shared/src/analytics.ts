@@ -101,6 +101,14 @@ export const analyticsEvents = {
     source: 'browser',
     description: 'A shop design was opened for preview. Detail: design ID.',
   },
+  premium_shop_viewed: {
+    source: 'browser',
+    description: 'The Shop opened with real-money offers on sale (payments enabled).',
+  },
+  premium_offer_previewed: {
+    source: 'browser',
+    description: 'A real-money offer was opened for preview in the Shop. Detail: offer ID.',
+  },
   cosmetic_purchased: {
     source: 'derived',
     description: 'A cosmetic_purchases row: a virtual-currency purchase. Detail: design ID.',
@@ -124,7 +132,11 @@ export const browserEvents = [
   'battle_pass_viewed',
   'shop_viewed',
   'cosmetic_previewed',
+  'premium_shop_viewed',
+  'premium_offer_previewed',
 ] as const
+/** Browser events that name what was previewed. Every other browser event carries no detail. */
+const detailedEvents: readonly string[] = ['cosmetic_previewed', 'premium_offer_previewed']
 export type BrowserEvent = (typeof browserEvents)[number]
 
 /** One browser report. `id` is a random per-event UUID, so a retried batch records nothing twice. */
@@ -152,8 +164,10 @@ export function validBrowserBatch(value: unknown): value is { events: BrowserAna
       uuid.test(id) &&
       (browserEvents as readonly unknown[]).includes(name) &&
       (detail === undefined
-        ? name !== 'cosmetic_previewed'
-        : name === 'cosmetic_previewed' && typeof detail === 'string' && detailPattern.test(detail))
+        ? !detailedEvents.includes(name as string)
+        : detailedEvents.includes(name as string) &&
+          typeof detail === 'string' &&
+          detailPattern.test(detail))
     )
   })
 }
@@ -247,6 +261,11 @@ export interface AnalyticsReport {
     purchases: { item: string; purchases: number; coins: number; crystals: number }[]
     equipped: { item: string; players: number }[]
   }
+  /**
+   * Real-money commerce from verified payment records, for one payment mode. Amounts are in minor
+   * units of `currency` and exclude tax. Definitions: docs/analytics.md#commerce.
+   */
+  commerce: CommerceReport
   economy: {
     flows: { currency: string; reason: string; credits: number; debits: number; entries: number }[]
     balances: { currency: string; total: number; holders: number; median: number | null }[]
@@ -273,6 +292,62 @@ export interface AnalyticsReport {
   landing: { visits: number; returning: number; consented: true } | null
 }
 
+export type PaymentReportMode = 'live' | 'sandbox'
+export interface CommerceReport {
+  /** Sandbox figures are test payments and never revenue. */
+  mode: PaymentReportMode
+  currency: string
+  /** People who opened the Shop while real-money offers were on sale. */
+  shopVisitors: number
+  /** People who previewed a real-money offer. */
+  previewers: number
+  /** Orders created by checkout requests in the range, and how many of them Stripe confirmed paid. */
+  checkouts: { started: number; starters: number; completed: number; rate: number | null }
+  /** Shop visitors who made a verified payment in the range. */
+  visitorConversion: { visitors: number; converted: number; rate: number | null }
+  /** Distinct people with a verified payment in the range, and those with recorded activity. */
+  payers: number
+  /** Payers without recorded activity: opted out of analytics or since deleted. */
+  untrackedPayers: number
+  /** People with a recorded active day in the range: the ARPU denominator. */
+  activePlayers: number
+  /** Verified payments: one-time orders and each paid membership month. */
+  payments: number
+  grossMinor: number
+  /** Refunds that succeeded on those payments, tax share removed. */
+  refundedMinor: number
+  /** Chargebacks lost on those payments, tax share removed. */
+  chargebackMinor: number
+  netMinor: number
+  arppuMinor: number | null
+  arpuMinor: number | null
+  refunds: { payments: number; rate: number | null }
+  disputes: { payments: number; rate: number | null }
+  /** People who paid for more than one order in the range. Membership renewals are not repeats. */
+  repeat: { buyers: number; repeaters: number; rate: number | null }
+  products: {
+    product: string
+    payments: number
+    payers: number
+    grossMinor: number
+    /** Refunds and lost chargebacks together, tax share removed. */
+    refundedMinor: number
+    netMinor: number
+  }[]
+  subscriptions: {
+    /** The membership is on sale, or was bought in this mode. */
+    offered: boolean
+    subscribers: number
+    started: number
+    /** Paid months that ended in the range, and how many renewed. */
+    renewalsDue: number
+    renewed: number
+    retention: number | null
+    /** Memberships set to cancel or cancelled in the range. */
+    cancellations: number
+  }
+}
+
 export const analyticsSections = [
   'active',
   'retention',
@@ -283,6 +358,7 @@ export const analyticsSections = [
   'missions',
   'battle-pass',
   'shop',
+  'commerce',
   'economy',
   'server',
 ] as const

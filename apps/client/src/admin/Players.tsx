@@ -66,8 +66,9 @@ function ReasonForm({
 function PlayerDetail({ id, back }: { id: string; back: () => void }) {
   const [player, setPlayer] = useState<AdminPlayerDetail | null>(null)
   const [error, setError] = useState('')
-  const [currency, setCurrency] = useState<'coins' | 'crystals'>('crystals')
+  const [currency, setCurrency] = useState<'coins' | 'crystals'>('coins')
   const [amount, setAmount] = useState('')
+  const [supportCase, setSupportCase] = useState('')
   const load = useCallback(() => {
     get<AdminPlayerDetail>('player?id=' + id).then(setPlayer, (e: Error) => setError(e.message))
   }, [id])
@@ -118,6 +119,9 @@ function PlayerDetail({ id, back }: { id: string; back: () => void }) {
               currency,
               amount: Number(amount),
               reason,
+              ...(currency === 'crystals' && supportCase.trim()
+                ? { case: supportCase.trim() }
+                : {}),
             }).then(load)
           }
         >
@@ -127,8 +131,8 @@ function PlayerDetail({ id, back }: { id: string; back: () => void }) {
               value={currency}
               onChange={(e) => setCurrency(e.target.value as typeof currency)}
             >
-              <option value="crystals">Crystals</option>
               <option value="coins">Coins</option>
+              <option value="crystals">Crystals (payment owners)</option>
             </select>
           </label>
           <label>
@@ -137,12 +141,24 @@ function PlayerDetail({ id, back }: { id: string; back: () => void }) {
               required
               type="number"
               step={1}
-              min={-100000}
-              max={100000}
+              min={currency === 'coins' ? -10000 : -100000}
+              max={currency === 'coins' ? 10000 : 5000}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
             />
           </label>
+          {currency === 'crystals' && (
+            <>
+              <label>
+                Payment support case ID (required to add crystals)
+                <input value={supportCase} onChange={(e) => setSupportCase(e.target.value)} />
+              </label>
+              <small className="note">
+                Crystals are bought with money. Only payment owners change them, with a recent
+                sign-in, and additions must belong to a support case.
+              </small>
+            </>
+          )}
         </ReasonForm>
         <ReasonForm
           label={p.restricted ? 'Lift restriction' : 'Restrict player'}

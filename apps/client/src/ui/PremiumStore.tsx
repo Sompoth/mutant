@@ -8,15 +8,21 @@ import {
   type PaymentCatalog,
 } from '../network/payments'
 import { simulateDevelopmentPurchase } from '../network/account'
+import { trackView } from '../network/analytics'
 import {
   billingNote,
+  deliveryTerms,
+  listedOffers,
+  offerPolicies,
   offerContents,
   offerRarity,
   premiumSections,
+  purchaseTerms,
   sectionOf,
   type PremiumSection,
 } from '../game/premium-catalog'
 import { CosmeticPreview } from './CosmeticPreview'
+import { PolicyLinks } from './PolicyLinks'
 import { Icon } from './Icons'
 
 /** The server's catalog, loaded once per shop visit. */
@@ -35,7 +41,7 @@ export function usePaymentCatalog() {
   return { catalog, unreachable }
 }
 
-export type CheckoutPlace = 'card' | 'hero' | 'featured'
+export type CheckoutPlace = 'card' | 'hero' | 'featured' | 'pass'
 /**
  * One checkout at a time for the whole shop. A confirmation carries its own request key, so a
  * repeated click or a retried request returns the same checkout instead of a second one, and the
@@ -46,14 +52,16 @@ export function useCheckout() {
     offer: string
     request: string
     place: CheckoutPlace
+    /** The Battle Pass season a premium purchase is for. The order keeps it. */
+    season?: string | undefined
   } | null>(null)
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
   const inFlight = useRef(false)
-  const choose = useCallback((offer: string, place: CheckoutPlace) => {
+  const choose = useCallback((offer: string, place: CheckoutPlace, season?: string) => {
     if (inFlight.current) return
     setError('')
-    setConfirming({ offer, request: crypto.randomUUID(), place })
+    setConfirming({ offer, request: crypto.randomUUID(), place, season })
   }, [])
   const cancel = useCallback(() => {
     if (!inFlight.current) setConfirming(null)
@@ -64,7 +72,7 @@ export function useCheckout() {
     setOpening(true)
     setError('')
     try {
-      const { url } = await startCheckout(confirming.offer, confirming.request)
+      const { url } = await startCheckout(confirming.offer, confirming.request, confirming.season)
       location.assign(url)
     } catch (e) {
       inFlight.current = false
@@ -98,6 +106,8 @@ export function OfferAction({
   place,
   signIn,
   simulate,
+  season,
+  terms,
 }: {
   offer: CommercialOfferView
   catalog: PaymentCatalog
@@ -105,6 +115,10 @@ export function OfferAction({
   place: CheckoutPlace
   signIn: () => void
   simulate?: (() => void) | undefined
+  /** For a premium pass bought from a season's own page. */
+  season?: string | undefined
+  /** Replaces the standard terms in the confirmation. */
+  terms?: string | undefined
 }) {
   const confirmButton = useRef<HTMLButtonElement>(null)
   const here = checkout.confirming?.offer === offer.id && checkout.confirming.place === place
@@ -112,7 +126,8 @@ export function OfferAction({
     if (here) confirmButton.current?.focus()
   }, [here])
   const price = formatMoney(offer.amountMinor, offer.currency)
-  if (catalog.enabled && offer.owned) return <span className="shop-owned">Owned</span>
+  if (catalog.enabled && offer.owned)
+    return <span className="shop-owned">{offer.billing === 'monthly' ? 'Member' : 'Owned'}</span>
   if (!catalog.enabled || !offer.purchasable)
     return simulate ? (
       <button className="shop-action" onClick={simulate}>
@@ -126,9 +141,9 @@ export function OfferAction({
       <button
         className="shop-action shop-buy-money"
         disabled={checkout.opening}
-        onClick={() => checkout.choose(offer.id, place)}
+        onClick={() => checkout.choose(offer.id, place, season)}
       >
-        Buy {price}
+        {offer.billing === 'monthly' ? `Subscribe ${price}/month` : `Buy ${price}`}
       </button>
     )
   if (!catalog.signedIn)
@@ -149,10 +164,12 @@ export function OfferAction({
   return (
     <div className="shop-confirm" role="group" aria-label="Confirm purchase">
       <p>
-        Buy {offer.name} for {price}
-        {offer.billing === 'monthly' ? ' per month' : ''}? You will continue to Stripe&apos;s secure
-        checkout to pay. Nothing is added until the payment is confirmed.
+        {offer.billing === 'monthly' ? 'Subscribe to ' : 'Buy '}
+        {offer.name}? {terms ?? purchaseTerms(offer, price)} {deliveryTerms(catalog.tax)} You will
+        continue to Stripe&apos;s secure checkout to pay. Nothing is added until the payment is
+        confirmed.
       </p>
+      <PolicyLinks pages={offerPolicies(offer)} label="Purchase terms" />
       <button
         ref={confirmButton}
         className="lobby-primary"
@@ -160,7 +177,11 @@ export function OfferAction({
         aria-busy={checkout.opening}
         onClick={() => void checkout.proceed()}
       >
-        {checkout.opening ? 'Opening checkout…' : 'Continue to secure checkout'}
+        {checkout.opening
+          ? 'Opening checkout…'
+          : offer.billing === 'monthly'
+            ? 'Subscribe on secure checkout'
+            : 'Continue to secure checkout'}
       </button>
       <button className="shop-action" disabled={checkout.opening} onClick={checkout.cancel}>
         Cancel
@@ -230,6 +251,7 @@ function OfferCard({
   preview,
   previewing,
   simulate,
+  details,
 }: {
   offer: CommercialOfferView
   catalog: PaymentCatalog
@@ -238,6 +260,8 @@ function OfferCard({
   preview: ((offer: CommercialOfferView) => void) | undefined
   previewing: boolean
   simulate: (() => void) | undefined
+  /** Opens the page that explains this offer in full (the membership page). */
+  details?: (() => void) | undefined
 }) {
   const contents = offerContents(offer.id)
   const rarity = offerRarity(contents)
@@ -272,6 +296,11 @@ function OfferCard({
             {previewing ? 'Previewing' : 'Preview on organism'}
           </button>
         )}
+        {details && (
+          <button className="shop-action" onClick={details}>
+            {offer.owned ? 'Manage membership' : 'Membership details'}
+          </button>
+        )}
       </div>
     </li>
   )
@@ -291,6 +320,7 @@ export function PremiumStore({
   previewing,
   onSimulated,
   anchors,
+  openMembership,
 }: {
   view: ShopView
   catalog: PaymentCatalog | null
@@ -301,10 +331,15 @@ export function PremiumStore({
   previewing: string | null
   onSimulated: (operation: () => Promise<ShopView>, name: string) => void
   anchors: (section: PremiumSection) => (node: HTMLElement | null) => void
+  openMembership?: (() => void) | undefined
 }) {
-  const offers = catalog?.offers ?? []
   const open = !!catalog?.enabled
+  // A premium shop visit: the Shop opened while real-money offers were on sale. Once per page load.
+  useEffect(() => {
+    if (open) trackView('premium_shop_viewed')
+  }, [open])
   const simulated = new Set(view.developmentPurchases ? view.products.map((p) => p.id) : [])
+  const offers = listedOffers(catalog, simulated)
   let body: ReactNode
   if (!catalog) body = unreachable ? null : <p role="status">Loading premium offers…</p>
   else
@@ -335,6 +370,7 @@ export function PremiumStore({
                     ? () => onSimulated(() => simulateDevelopmentPurchase(offer.id), offer.name)
                     : undefined
                 }
+                details={section.id === 'vip' && open ? openMembership : undefined}
               />
             ))}
           </ul>
@@ -351,13 +387,14 @@ export function PremiumStore({
         <p>
           Real-money prices are in US dollars and set by the server. Payment is taken on
           Stripe&apos;s secure checkout page; MUTANT.IO never sees your card details. Purchases need
-          a signed-in account.
+          a signed-in account. Everything sold is cosmetic and shows its exact contents; there are
+          no random paid rewards.
           {catalog?.mode === 'sandbox' && ' Test mode: no real money is charged.'}
         </p>
       ) : (
         <p>
-          Crystal packs, bundles and memberships will open with payment processing in a later
-          update. No real-money purchase is available yet.
+          Real-money offers will open with payment processing in a later update. No real-money
+          purchase is available yet.
         </p>
       )}
       {unreachable && <p role="alert">Premium offers could not be loaded.</p>}
@@ -368,6 +405,7 @@ export function PremiumStore({
         </p>
       )}
       {body}
+      {open && <PolicyLinks label="Shop policies" />}
     </section>
   )
 }

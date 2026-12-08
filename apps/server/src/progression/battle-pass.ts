@@ -1,4 +1,5 @@
 import {
+  battlePassDefaults,
   cosmeticCatalog,
   cosmeticsById,
   passDuplicatePolicy,
@@ -63,8 +64,16 @@ export async function premiumEntitlement(
   return grant ? String(grant.source) : null
 }
 /** Premium may be fulfilled from the season's announcement until its end. Claims continue through the grace period. */
-export const premiumOffered = (s: SeasonDefinition, at: Date) =>
+/**
+ * A paid premium pass can be granted from the announcement until the season ends, so a checkout
+ * opened before the cutoff and paid in its last minutes is still delivered.
+ */
+export const premiumGrantable = (s: SeasonDefinition, at: Date) =>
   at.getTime() >= Date.parse(s.upcomingAt) && at.getTime() < Date.parse(s.endsAt)
+/** Premium is sold from the announcement until the purchase cutoff before the season ends. */
+export const premiumOffered = (s: SeasonDefinition, at: Date) =>
+  at.getTime() >= Date.parse(s.upcomingAt) &&
+  at.getTime() < Date.parse(s.endsAt) - battlePassDefaults.purchaseCutoffMinutes * 60_000
 const claimOpen = (s: SeasonDefinition, at: Date) =>
   at.getTime() >= Date.parse(s.startsAt) && at.getTime() < Date.parse(s.claimUntil)
 

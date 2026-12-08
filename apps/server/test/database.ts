@@ -38,6 +38,11 @@ export async function testDatabase(now?: () => Date, rankedSettings?: RankedSett
 
 /** Removes exactly what migration 18 added, so an upgrade test can start from version 17. */
 export async function dropPaymentSchema(sql: import('postgres').Sql) {
+  // Migration 23's paid membership periods reference orders.
+  // Migrations 23 and 24 reference orders and grants.
+  await sql`drop table if exists payment_fees, refund_requests, purchase_restrictions, payment_support_cases, economy_reversals`
+  await sql`drop table if exists subscription_periods`
+  await sql`delete from schema_versions where version in (23,24,25)`
   await sql`drop view commercial_entitlements`
   await sql`drop table payment_reconciliations, payment_subscriptions, payment_disputes, payment_refunds, purchase_fulfillments,
     payment_events, payment_attempts, payment_orders, payment_customers, commercial_price_mappings,

@@ -18,9 +18,12 @@ import {
   checkoutSchema,
   fulfillmentSchema,
   paymentSchema,
+  paymentTotalsSchema,
   seedCommercialProducts,
   disableUnreleasedOffers,
 } from '../payments/schema.js'
+import { membershipSchema, seedMembershipCatalog } from '../payments/membership.js'
+import { operationsSchema } from '../payments/reversal.js'
 
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
 export function connectDatabase(url?: string, schema = 'public') {
@@ -217,6 +220,22 @@ export async function migrate(
       // Stage 11.4: offers the game cannot deliver yet are switched off with a recorded change.
       await disableUnreleasedOffers(tx, clock())
       await tx`insert into schema_versions(version) values(22)`
+    }
+    if (!versions.some((v) => v.version === 23)) {
+      // Stage 11.5: one immutable row per paid membership period, and the member-only designs.
+      await tx.unsafe(membershipSchema)
+      await seedMembershipCatalog(tx)
+      await tx`insert into schema_versions(version) values(23)`
+    }
+    if (!versions.some((v) => v.version === 24)) {
+      // Stage 11.6: economy reversals, support cases, purchase restrictions, refund requests, fees.
+      await tx.unsafe(operationsSchema)
+      await tx`insert into schema_versions(version) values(24)`
+    }
+    if (!versions.some((v) => v.version === 25)) {
+      // Stage 11.7: the charged total, which includes tax when Stripe Tax is enabled.
+      await tx.unsafe(paymentTotalsSchema)
+      await tx`insert into schema_versions(version) values(25)`
     }
   })
 }

@@ -5,56 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#080e15" />
     <link rel="icon" type="image/svg+xml" href="/mutant-mark.svg" />
-    <title>MUTANT.IO · Privacy policy</title>
-    <style>
-      :root {
-        color-scheme: dark;
-        background: #080e15;
-        color: #e7eef5;
-        font:
-          16px/1.6 system-ui,
-          sans-serif;
-      }
-      main {
-        max-width: 760px;
-        margin: 0 auto;
-        padding: 32px 20px 64px;
-      }
-      a {
-        color: #8fd0ff;
-      }
-      h1 {
-        font-size: 28px;
-      }
-      h2 {
-        font-size: 20px;
-        margin-top: 32px;
-      }
-      table {
-        border-collapse: collapse;
-        width: 100%;
-      }
-      th,
-      td {
-        text-align: left;
-        vertical-align: top;
-        padding: 6px 8px;
-        border-bottom: 1px solid #22303f;
-      }
-      .placeholder {
-        border: 1px solid #a9822b;
-        background: #2a2213;
-        padding: 8px 12px;
-        border-radius: 6px;
-      }
-    </style>
+    <title>MUTANT.IO · Privacy Policy</title>
+    <script type="module" src="/src/legal/legal.ts"></script>
   </head>
   <body>
     <main>
-      <h1>Privacy policy</h1>
-      <p>
-        Last updated 6 December 2026. This page describes what MUTANT.IO stores, why, and for how
-        long.
+      <nav class="policy-nav" aria-label="Policies" data-policy-nav></nav>
+      <h1>Privacy Policy</h1>
+      <p class="policy-status" role="note" data-policy-status>
+        Draft. This text has not been reviewed by the operator and is not yet in force.
+      </p>
+      <p>This page describes what MUTANT.IO stores, why, and for how long.</p>
+      <p class="placeholder">
+        Data controller (operator legal name and address), legal bases for processing, and the
+        rights and complaint routes that apply where you live: to be supplied or reviewed by the
+        operator before publication.
       </p>
 
       <h2>What the game stores</h2>
@@ -95,6 +60,16 @@
           </td>
         </tr>
         <tr>
+          <th scope="row">Purchases</th>
+          <td>
+            For each real-money purchase: the product, price, currency, time, status, any refund or
+            dispute, and Stripe's reference numbers for the payment and customer. If you subscribe,
+            the membership status and billing periods. Payment is entered on Stripe's own page; the
+            game never receives or stores card numbers, and sends Stripe only internal reference
+            numbers, not your name or game profile.
+          </td>
+        </tr>
+        <tr>
           <th scope="row">Abuse protection</th>
           <td>
             Rate limits key on a one-way digest of your network address or account. Each key expires
@@ -110,13 +85,16 @@
         a design (each counted once per page load), joining and leaving a room, milestones such as
         your first food, split, evolution, absorption and death, respawns, ranked queue entries,
         mission completions, Battle Pass tiers, equipped designs, friend and party invitations,
-        sign-in method and the first day you were active. Each event holds a name, a time, the game
-        mode and, where relevant, a mission name, design ID or count.
+        sign-in method, the first day you were active, opening the premium shop, previewing a paid
+        offer and starting a checkout. Each event holds a name, a time, the game mode and, where
+        relevant, a mission name, design ID or count.
       </p>
       <p>
         Analytics events never contain passwords, sign-in tokens, email addresses, network
-        addresses, chat, names you type or device fingerprints. Purchases and rewards are counted
-        from records the game already keeps for your balance.
+        addresses, chat, names you type, card details or device fingerprints. Purchases, refunds and
+        rewards are counted from the records the game already keeps for your balance and orders.
+        Revenue figures are totals; test-mode payments are reported separately and never counted as
+        revenue.
       </p>
       <p>
         If you sign in to an existing account from a guest session, we link that guest's analytics
@@ -151,6 +129,28 @@
         </li>
       </ul>
 
+      <h2>Who else receives data</h2>
+      <ul>
+        <li>
+          <strong>Stripe</strong> processes payments under its own privacy policy. It receives what
+          you enter on its checkout page (such as card details, email and billing address) and an
+          internal order number from the game.
+        </li>
+        <li><strong>Google</strong>, only if you choose Google sign-in.</li>
+        <li>
+          <span class="todo"
+            >Hosting provider, email provider and any other processors: to be listed by the
+            operator.</span
+          >
+        </li>
+      </ul>
+
+      <h2>Children</h2>
+      <p class="placeholder">
+        Minimum age, parental consent for purchases and any child-privacy rules that apply: to be
+        decided by the operator before publication.
+      </p>
+
       <h2>How long we keep data</h2>
       <table>
         <tr>
@@ -175,14 +175,23 @@
           <th scope="row">Account and progress</th>
           <td>Until you delete the account.</td>
         </tr>
+        <tr>
+          <th scope="row">Purchase records</th>
+          <td>
+            Kept after account deletion, without your profile, for accounting, tax and fraud
+            prevention.
+            <span class="todo">Retention period: to be set by the operator.</span>
+          </td>
+        </tr>
       </table>
 
-      <h2>Contact</h2>
-      <p class="placeholder" id="contact">
-        Operator contact details will be published here before this policy goes live.
-      </p>
+      <h2 id="contact">Contact</h2>
+      <p>Privacy questions: <span data-support-email>loading…</span></p>
 
-      <p><a href="/">Return to the game</a></p>
+      <footer>
+        Policy version <span data-policy-version></span>. Questions:
+        <a href="/support.html">Contact and Support</a>.
+      </footer>
     </main>
   </body>
 </html>

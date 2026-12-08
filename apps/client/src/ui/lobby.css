@@ -1521,3 +1521,19 @@
     transition: none;
   }
 }
+.lobby-policies {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 10px;
+  margin-top: 4px;
+}
+.lobby-policies a {
+  font-size: 10px;
+  color: #8fa3ab;
+  padding: 3px 1px;
+}
+.lobby-policies a:hover,
+.lobby-policies a:focus-visible {
+  color: #a8ffd6;
+}

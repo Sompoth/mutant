@@ -107,7 +107,7 @@ export class AnalyticsHttp {
         res.setHeader('Content-Type', 'text/csv; charset=utf-8')
         res.setHeader(
           'Content-Disposition',
-          `attachment; filename="mutant-${section}-${range.cohort}-${range.from}-${range.to}.csv"`,
+          `attachment; filename="mutant-${section}-${section === 'commerce' ? range.payments + '-' : ''}${range.cohort}-${range.from}-${range.to}.csv"`,
         )
         return res.end(csv)
       }

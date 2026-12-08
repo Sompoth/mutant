@@ -820,3 +820,163 @@ a.shop-action {
     flex: 1;
   }
 }
+
+/* Stage 11.5 VIP membership page. */
+.membership {
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #d5e3ea;
+}
+.membership p {
+  margin: 0;
+}
+.membership h4 {
+  margin: 0 0 6px;
+  font: 600 16px/1.2 var(--display, sans-serif);
+}
+.membership > section,
+.membership-head {
+  padding: 12px 14px;
+  border: 1px solid var(--line, #708c9c40);
+  border-radius: 8px;
+  background: #0f1a2699;
+}
+.membership-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: baseline;
+  justify-content: space-between;
+  border-color: #e7c67666;
+  background: linear-gradient(110deg, #2c241855, #14202e);
+}
+.membership-head h3 {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.membership-price {
+  margin: 0;
+  font: 600 20px/1 var(--display, sans-serif);
+  color: #ffe3a3;
+}
+.membership-price small {
+  color: var(--muted, #acbdc6);
+  font-size: 13px;
+}
+.membership-terms ul,
+.membership-benefits ul,
+.membership-periods ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.membership-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.membership-actions > button {
+  width: auto;
+}
+.membership-benefits li {
+  display: grid;
+  gap: 2px;
+}
+.membership-benefits span {
+  color: var(--muted, #acbdc6);
+}
+.membership-kind {
+  justify-self: start;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid #708c9c80;
+}
+.membership-kind.kind-permanent {
+  border-color: #80efd080;
+  color: var(--mint, #80efd0);
+}
+.membership-rewards ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+}
+.membership-rewards li {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line, #708c9c40);
+  border-radius: 8px;
+  text-align: center;
+  opacity: 0.7;
+}
+.membership-rewards li.owned {
+  opacity: 1;
+  border-color: #e7c67680;
+}
+.membership-rewards small {
+  color: var(--muted, #acbdc6);
+}
+.membership-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.membership-tiles div {
+  padding: 8px 10px;
+  border: 1px solid var(--line, #708c9c40);
+  border-radius: 8px;
+}
+.membership-tiles dt {
+  color: var(--muted, #acbdc6);
+  font-size: 12px;
+}
+.membership-tiles dd {
+  margin: 2px 0 0;
+  font: 600 20px/1.1 var(--display, sans-serif);
+  font-variant-numeric: tabular-nums;
+}
+.membership-daily {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.membership-daily caption {
+  text-align: left;
+  color: var(--muted, #acbdc6);
+  padding-bottom: 4px;
+}
+.membership-daily th,
+.membership-daily td {
+  padding: 4px 6px;
+  border-bottom: 1px solid #708c9c30;
+  text-align: right;
+}
+.membership-daily th:first-child {
+  text-align: left;
+}
+/* Policy links in the shop, checkout confirmation and purchase history. */
+.policy-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.policy-links a {
+  color: #8ce4cf;
+}
+.shop-confirm .policy-links {
+  flex-basis: 100%;
+}

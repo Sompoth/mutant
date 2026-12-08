@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readdir } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { earnedDesigns, progressionRules, shopDesigns } from '@mutant-io/game-config'
+import {
+  earnedDesigns,
+  membershipDesigns,
+  progressionRules,
+  shopDesigns,
+} from '@mutant-io/game-config'
 import { testDatabase } from './database.js'
 import type { LifeReceipt } from '../src/progression/contracts.js'
 import { PostgresProgress } from '../src/progression/postgres.js'
@@ -175,9 +180,9 @@ describe('PostgreSQL progression', () => {
     expect(await db.sql`select id from cosmetic_catalog where currency='crystals'`).toHaveLength(
       shopDesigns.filter((d) => d.currency === 'crystals').length,
     )
-    // Battle Pass designs and the event and ranked designs that are only earned, never bought.
+    // Battle Pass, event, ranked and membership designs: only earned, never bought.
     expect(await db.sql`select id from cosmetic_catalog where currency='pass'`).toHaveLength(
-      18 + earnedDesigns.length,
+      18 + earnedDesigns.length + membershipDesigns.length,
     )
   })
   it('recovers a durably queued life after a real failed transaction, including an ambiguous replay', async () => {

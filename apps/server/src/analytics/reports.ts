@@ -1,13 +1,16 @@
 import type { Sql, TransactionSql } from 'postgres'
 import { passTierAt, passTrack, type SeasonDefinition } from '@mutant-io/game-config'
-import { playtestMask, type AnalyticsReport } from '@mutant-io/shared'
+import { playtestMask, type AnalyticsReport, type PaymentReportMode } from '@mutant-io/shared'
 import { AccountError } from '../progression/contracts.js'
+import { commerceReport } from './commerce.js'
 
 export type ReportCohort = 'player' | 'internal'
 export interface ReportRange {
   from: string
   to: string
   cohort: ReportCohort
+  /** Which payment records the commerce section reads. Sandbox payments are never revenue. */
+  payments: PaymentReportMode
 }
 const dayPattern = /^\d{4}-\d\d-\d\d$/
 const dayMs = 86_400_000
@@ -23,6 +26,7 @@ export function reportRange(query: URLSearchParams, now: Date): ReportRange {
   const to = query.get('to') ?? today
   const from = query.get('from') ?? isoDay(Date.parse(to) - 29 * dayMs)
   const cohort = query.get('cohort') ?? 'player'
+  const payments = query.get('payments') ?? 'live'
   if (
     !dayPattern.test(from) ||
     !dayPattern.test(to) ||
@@ -31,13 +35,14 @@ export function reportRange(query: URLSearchParams, now: Date): ReportRange {
     from > to ||
     to > today ||
     Date.parse(to) - Date.parse(from) > 400 * dayMs ||
-    (cohort !== 'player' && cohort !== 'internal')
+    (cohort !== 'player' && cohort !== 'internal') ||
+    (payments !== 'live' && payments !== 'sandbox')
   )
     throw new AccountError(
       400,
       'Choose a UTC date range of up to 400 days ending today or earlier.',
     )
-  return { from, to, cohort }
+  return { from, to, cohort, payments }
 }
 
 /**
@@ -45,7 +50,7 @@ export function reportRange(query: URLSearchParams, now: Date): ReportRange {
  * that account. Closed accounts, opted-out accounts and the other cohort are excluded throughout.
  * Bots and sandbox play never have accounts, so they never appear.
  */
-function people(db: TransactionSql, cohort: ReportCohort) {
+export function people(db: TransactionSql, cohort: ReportCohort) {
   return db`select p.id account, o.id person from profiles p
     left join analytics_aliases a on a.guest=p.id
     join profiles o on o.id=coalesce(a.account,p.id)
@@ -248,6 +253,8 @@ export async function analyticsReport(
       union all select 'crystals', coalesce(sum(crystals),0)::bigint, (count(*) filter (where crystals>0))::int,
         percentile_cont(0.5) within group (order by crystals) filter (where crystals>0) from b`
 
+    const commerce = await commerceReport(db, r.cohort, r.payments, from, to, end, now)
+
     const samples =
       await db`select at, rooms, players, tick_p95, snapshot_p95, loop_p95, rss_mib from analytics_server_samples
       where at>=${from}::date and at<${end}::date order by at`
@@ -365,6 +372,7 @@ export async function analyticsReport(
         })),
         equipped: equipped.map((q) => ({ item: q.item, players: q.players })),
       },
+      commerce,
       economy: {
         flows: flows.map((f) => ({
           currency: f.currency,
@@ -467,6 +475,44 @@ export function reportCsv(report: AnalyticsReport, section: string): string {
         ['item', 'purchases', 'coins', 'crystals'],
         report.shop.purchases.map((p) => [p.item, p.purchases, p.coins, p.crystals]),
       )
+    case 'commerce': {
+      const c = report.commerce
+      // One row per product, then a totals row; amounts are minor units, tax excluded.
+      return table(
+        [
+          'payment_mode',
+          'currency',
+          'product',
+          'payments',
+          'payers',
+          'gross_minor',
+          'refunded_and_lost_minor',
+          'net_minor',
+        ],
+        [
+          ...c.products.map((p) => [
+            c.mode,
+            c.currency,
+            p.product,
+            p.payments,
+            p.payers,
+            p.grossMinor,
+            p.refundedMinor,
+            p.netMinor,
+          ]),
+          [
+            c.mode,
+            c.currency,
+            'all',
+            c.payments,
+            c.payers,
+            c.grossMinor,
+            c.refundedMinor + c.chargebackMinor,
+            c.netMinor,
+          ],
+        ],
+      )
+    }
     case 'economy':
       return table(
         ['currency', 'reason', 'credits', 'debits', 'entries'],

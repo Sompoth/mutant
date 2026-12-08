@@ -17,6 +17,7 @@ export async function checkProviderSetup(
   provider: PaymentProvider,
   priceIds: ReadonlyMap<string, string>,
   publicOrigin: string,
+  options: { webhookForwarded?: boolean } = {},
 ): Promise<ProviderSetup> {
   const problems: string[] = []
   const unavailable = new Map<string, string>()
@@ -34,13 +35,22 @@ export async function checkProviderSetup(
               ? 'price amount or currency differs from the catalog'
               : price.interval !== (offer.billing === 'monthly' ? 'month' : null)
                 ? 'price billing interval differs from the catalog'
-                : null
+                : provider.automaticTax &&
+                    price.taxBehavior !== 'inclusive' &&
+                    price.taxBehavior !== 'exclusive'
+                  ? 'price has no tax behavior, which Stripe Tax requires'
+                  : null
       if (reason) unavailable.set(offerId, reason)
     } catch {
       unavailable.set(offerId, 'price could not be read')
     }
   }
   const url = publicOrigin + webhookPath
+  // Local sandbox staging: the Stripe CLI forwards signed events, and the mode is sandbox only.
+  if (options.webhookForwarded) {
+    if (live) problems.push('webhook forwarding is not allowed in live mode')
+    return { problems, unavailable }
+  }
   try {
     const endpoint = (await provider.webhookEndpoints()).find((e) => e.url === url && e.enabled)
     if (!endpoint) problems.push('no enabled webhook endpoint for ' + url)

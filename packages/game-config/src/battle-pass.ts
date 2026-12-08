@@ -41,6 +41,12 @@ export const battlePassDefaults = {
     coins: { Common: 10, Rare: 25, Epic: 50, Legendary: 100 },
   } as DuplicatePolicy,
   maximumCurrencyReward: 100_000,
+  /**
+   * New premium checkouts close this long before the season ends, and a premium Checkout page
+   * expires no later than the season's end, so a pending order can never be paid into the next
+   * season. Stripe requires a Checkout page to stay open at least 30 minutes.
+   */
+  purchaseCutoffMinutes: 30,
 } as const
 
 export const premiumPassProduct = (season: string) => battlePassDefaults.productPrefix + season

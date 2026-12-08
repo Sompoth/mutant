@@ -23,6 +23,8 @@ import { seasonalEventTemplates } from '@mutant-io/game-config'
 import { scheduleSeasonalEvent } from '../progression/seasonal-events.js'
 import { rateLimit } from '../social/auth.js'
 import type { PaymentStore } from '../payments/orders.js'
+import type { PaymentOperations } from '../payments/operations.js'
+import { orderRow } from '../payments/operations.js'
 import { validEmail } from './schema.js'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -70,6 +72,36 @@ async function body(req: IncomingMessage) {
 interface Admin {
   account: string
   email: string
+  /** When this session last proved the password or Google sign-in. */
+  authenticatedAt: Date
+  /** A payment owner: PAYMENT_OWNER_ACCOUNTS lists this account. */
+  owner: boolean
+}
+
+/** Financial changes need a sign-in this recent. */
+export const reauthenticateMinutes = 15
+/** Coins an admin may add or remove in one support adjustment. */
+export const coinAdjustmentLimit = 10_000
+/** Crystals an owner may credit in one adjustment, always against a support case of the account. */
+export const crystalCreditLimit = 5_000
+/** Admin routes that read or change payment records. Only payment owners reach them. */
+const financial = (path: string) =>
+  path === '/admin/payments' ||
+  path.startsWith('/admin/payments/') ||
+  path === '/admin/orders' ||
+  path === '/admin/order' ||
+  path.startsWith('/admin/finance/')
+const text = (value: unknown, max: number, what: string) => {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > max)
+    throw bad(`Give ${what} of 1 to ${max} characters.`)
+  return value.trim()
+}
+function dateParam(value: string | null, fallback: Date) {
+  if (!value) return fallback
+  if (!/^\d{4}-\d\d-\d\d$/.test(value)) throw bad('Use dates such as 2026-12-01.')
+  const d = new Date(value + 'T00:00:00Z')
+  if (Number.isNaN(d.getTime())) throw bad('Use dates such as 2026-12-01.')
+  return d
 }
 
 /**
@@ -86,6 +118,14 @@ export class AdminHttp {
     readonly payments: PaymentStore | null,
     readonly occupancy: () => { rooms: number; connectedHumans: number; livingBots: number },
     private readonly log?: (event: string, fields: Record<string, string | number>) => void,
+    /**
+     * Payment owners by stable account ID (PAYMENT_OWNER_ACCOUNTS), and the Stage 11.6 payment
+     * operations. An owner must also be an admin. Nobody else sees payment records.
+     */
+    readonly finance: {
+      owners: ReadonlySet<string>
+      operations: PaymentOperations | null
+    } = { owners: new Set(), operations: null },
   ) {}
   private get sql() {
     return this.repo.sql
@@ -104,15 +144,21 @@ export class AdminHttp {
     if (!secret || !/^[0-9a-f]{64}$/.test(secret)) return null
     const account = await this.repo.authenticate(secret).catch(() => null)
     if (!account) return null
-    const [row] = await this.sql`select i.email from identities i
+    const [row] = await this.sql`select i.email,s.authenticated_at from identities i
       join guest_sessions s on s.account=i.account join profiles p on p.id=i.account
       where i.account=${account} and s.digest=${digest(secret)}
         and s.authenticated_at is not null and p.closed_at is null`
     if (!row) return null
     const email = String(row.email).toLowerCase()
-    if (this.configured.has(email)) return { account, email }
+    const who = {
+      account,
+      email,
+      authenticatedAt: new Date(row.authenticated_at as Date),
+      owner: this.finance.owners.has(account),
+    }
+    if (this.configured.has(email)) return who
     const [listed] = await this.sql`select 1 from admin_users where email=${email}`
-    return listed ? { account, email } : null
+    return listed ? who : null
   }
 
   /** True when this account may see owner analytics as an admin. */
@@ -138,12 +184,21 @@ export class AdminHttp {
           admin: !!who,
           email: who?.email ?? null,
           configured: this.configured.size > 0 || Number(count?.n) > 0,
+          paymentOwner: !!who?.owner,
         }
         return res.end(JSON.stringify(me))
       }
       const who = await this.admin(req)
       if (!who) throw hidden()
       await rateLimit(this.sql, 'admin', who.account, 240, 60)
+      if (financial(path)) {
+        // The same 404 as a missing route: other admins do not learn that payment tools exist.
+        if (!who.owner) throw hidden()
+        if (req.method === 'POST') {
+          await rateLimit(this.sql, 'finance-write', who.account, 30, 600)
+          this.reauthenticated(who)
+        }
+      }
       const url = new URL(req.url ?? '/', 'http://localhost')
       const q = (key: string) => url.searchParams.get(key)
       let data: unknown
@@ -184,9 +239,39 @@ export class AdminHttp {
         return this.admins()
       case '/admin/audit':
         return this.audit(q('before'))
+      case '/admin/finance/dashboard': {
+        const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z')
+        const to = new Date(dateParam(q('to'), today).getTime() + 86_400_000)
+        const from = dateParam(q('from'), new Date(to.getTime() - 30 * 86_400_000))
+        const product = q('product')
+        return this.ops().dashboard({
+          from,
+          to,
+          product: product && product !== 'all' ? product : null,
+        })
+      }
+      case '/admin/finance/search':
+        return this.ops().search(q('q') ?? '', q('status'), q('product'))
+      case '/admin/finance/order':
+        return this.ops().evidence(await this.order(account(q('id'))))
+      case '/admin/finance/cases':
+        return this.ops().cases({ status: q('status') === 'all' ? null : (q('status') ?? 'open') })
+      case '/admin/finance/restrictions':
+        return this.ops().restrictions(q('account') ? account(q('account')) : undefined)
       default:
         throw hidden()
     }
+  }
+
+  private ops() {
+    const ops = this.finance.operations
+    if (!ops) throw new AccountError(409, 'Payments are not enabled on this server.')
+    return ops
+  }
+  /** Financial changes need a recent sign-in, not only a long-lived session. */
+  private reauthenticated(who: Admin) {
+    if (Date.now() - who.authenticatedAt.getTime() > reauthenticateMinutes * 60_000)
+      throw new AccountError(401, 'Sign in again to confirm this action.')
   }
 
   private async write(path: string, body: Record<string, unknown>, who: Admin): Promise<unknown> {
@@ -228,7 +313,30 @@ export class AdminHttp {
           amount = body.amount,
           currency = body.currency
         if (currency !== 'coins' && currency !== 'crystals') throw bad('Choose coins or crystals.')
-        if (typeof amount !== 'number') throw bad('Enter a whole amount.')
+        if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount === 0)
+          throw bad('Enter a whole amount.')
+        let supportCase: string | null = null
+        if (currency === 'coins') {
+          if (Math.abs(amount) > coinAdjustmentLimit)
+            throw bad(
+              `Adjust at most ${coinAdjustmentLimit.toLocaleString('en-US')} coins at a time.`,
+            )
+        } else {
+          // Crystals are bought with money: only owners change them, never as a free grant.
+          if (!who.owner) throw new AccountError(403, 'Only a payment owner can adjust crystals.')
+          await rateLimit(this.sql, 'finance-write', who.account, 30, 600)
+          this.reauthenticated(who)
+          if (amount > 0) {
+            if (amount > crystalCreditLimit)
+              throw bad(
+                `Credit at most ${crystalCreditLimit.toLocaleString('en-US')} crystals at a time.`,
+              )
+            supportCase = account(body.case)
+            const [c] = await this
+              .sql`select 1 from payment_support_cases where id=${supportCase} and account=${target}`
+            if (!c) throw bad('Crystal credits must name a payment support case of this account.')
+          }
+        }
         const source = randomUUID()
         await adjustBalance(this.sql, {
           source,
@@ -238,7 +346,13 @@ export class AdminHttp {
           reason: why,
           at: now,
         })
-        await this.record(who, 'player.adjust', target, { currency, amount, reason: why, source })
+        await this.record(who, 'player.adjust', target, {
+          currency,
+          amount,
+          reason: why,
+          source,
+          ...(supportCase ? { case: supportCase } : {}),
+        })
         return { source }
       }
       case '/admin/player/cohort': {
@@ -312,6 +426,112 @@ export class AdminHttp {
         )
         return summary
       }
+      case '/admin/finance/refund/preview': {
+        const order = account(body.order)
+        const amount = body.amountMinor
+        if (amount !== null && amount !== undefined && typeof amount !== 'number')
+          throw bad('Enter the amount in cents.')
+        if (typeof body.paymentIntent !== 'string' || typeof body.policy !== 'string')
+          throw bad('Choose a payment and a policy reason.')
+        const preview = await this.ops().previewRefund(who.account, {
+          order,
+          paymentIntent: body.paymentIntent,
+          amountMinor: typeof amount === 'number' ? amount : null,
+          policy: body.policy,
+          reason: text(body.reason, 200, 'a reason'),
+        })
+        await this.record(who, 'finance.refund-preview', order, {
+          request: preview.request,
+          amountMinor: preview.amountMinor,
+          currency: preview.currency,
+          full: preview.fullRefund,
+          policy: body.policy,
+        })
+        return preview
+      }
+      case '/admin/finance/refund/confirm': {
+        const request = account(body.request)
+        const typed = typeof body.confirmation === 'string' ? body.confirmation : ''
+        try {
+          const result = await this.ops().confirmRefund(who.account, request, typed)
+          await this.record(who, 'finance.refund', request, {
+            refund: result.refund,
+            status: result.status,
+          })
+          return result
+        } catch (e) {
+          await this.record(who, 'finance.refund-refused', request, {
+            error: e instanceof AccountError ? e.message : 'unavailable',
+          })
+          throw e
+        }
+      }
+      case '/admin/finance/refund/retry': {
+        const request = account(body.request)
+        try {
+          const result = await this.ops().retryRefund(who.account, request)
+          await this.record(who, 'finance.refund-retry', request, {
+            refund: result.refund,
+            status: result.status,
+          })
+          return result
+        } catch (e) {
+          await this.record(who, 'finance.refund-retry-refused', request, {
+            error: e instanceof AccountError ? e.message : 'unavailable',
+          })
+          throw e
+        }
+      }
+      case '/admin/finance/case/resolve': {
+        const id = account(body.case)
+        const resolution = typeof body.resolution === 'string' ? body.resolution : ''
+        const note = text(body.note, 300, 'a note')
+        const days = typeof body.days === 'number' ? body.days : undefined
+        const result = await this.ops().resolveCase(who.account, id, { resolution, note, days })
+        await this.record(who, 'finance.case-' + resolution, id, {
+          recovered: result.recovered,
+          remaining: result.remaining,
+          ...(days ? { days } : {}),
+        })
+        return result
+      }
+      case '/admin/finance/restrict': {
+        const target = account(body.account)
+        const days = typeof body.days === 'number' ? body.days : 0
+        const why = reason(body.reason)
+        const result = await this.ops().restrict(who.account, {
+          account: target,
+          reason: why,
+          days,
+        })
+        await this.record(who, 'finance.restrict', target, { days, reason: why, id: result.id })
+        return result
+      }
+      case '/admin/finance/lift': {
+        const id = account(body.restriction)
+        const result = await this.ops().lift(who.account, id)
+        await this.record(who, 'finance.lift', result.account, { id })
+        return result
+      }
+      case '/admin/finance/fees': {
+        const result = await this.ops().verifyFees()
+        await this.record(who, 'finance.verify-fees', null, result)
+        return result
+      }
+      case '/admin/finance/retry-fulfillment': {
+        const order = account(body.order)
+        const result = await this.requireStore().retryFulfillment(order)
+        await this.record(who, 'finance.retry-fulfillment', order, { outcome: String(result) })
+        return { outcome: result }
+      }
+      case '/admin/finance/sync': {
+        const order = account(body.order)
+        const result = await this.requireStore().syncPayment(order)
+        await this.record(who, 'finance.sync', order, {
+          result: JSON.stringify(result).slice(0, 500),
+        })
+        return result
+      }
       case '/admin/seasons': {
         const definition = body.definition as never
         await scheduleSeason(this.sql, definition, now)
@@ -376,6 +596,11 @@ export class AdminHttp {
       default:
         throw hidden()
     }
+  }
+
+  private requireStore() {
+    if (!this.payments) throw new AccountError(409, 'Payments are not enabled on this server.')
+    return this.payments
   }
 
   /** Runs a change and its audit entry in one transaction. */
@@ -505,18 +730,7 @@ export class AdminHttp {
     }))
   }
   private async orderRows(query: Promise<Record<string, unknown>[]>): Promise<AdminOrderRow[]> {
-    return (await query).map((o) => ({
-      id: String(o.id),
-      account: String(o.account),
-      product: String(o.product),
-      mode: String(o.mode),
-      amountMinor: Number(o.amount_minor),
-      currency: String(o.currency),
-      status: String(o.status),
-      statusReason: (o.status_reason as string | null) ?? null,
-      createdAt: iso(o.created_at)!,
-      updatedAt: iso(o.updated_at)!,
-    }))
+    return (await query).map(orderRow)
   }
   private async orders(status: string | null, query: string | null) {
     const term = (query ?? '').trim()

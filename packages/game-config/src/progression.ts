@@ -1,4 +1,5 @@
 import { shopDesigns } from './shop-catalog.js'
+import { membershipDesigns } from './membership.js'
 import { earnedDesigns } from './seasonal-events.js'
 export type CosmeticSlot =
   | 'skin'
@@ -23,7 +24,7 @@ export interface Cosmetic {
   glyph: string
   variant: 1 | 2
   /** Battle Pass designs cannot be bought. The season's reward track is their only source. */
-  source?: 'battle-pass' | 'event' | 'ranked'
+  source?: 'battle-pass' | 'event' | 'ranked' | 'membership' | 'membership-reward'
   description?: string
   /** Stage 10.5 procedural design drawn by the client. `glyph` designs show their glyph only. */
   pattern?: string
@@ -368,6 +369,7 @@ export const cosmeticCatalog: readonly Cosmetic[] = [
   ),
   ...shopDesigns,
   ...earnedDesigns,
+  ...membershipDesigns,
 ]
 /** Designs a player may buy. Battle Pass designs never enter a season's coin catalog. */
 export const shopCatalog = () => cosmeticCatalog.filter((item) => !item.source)

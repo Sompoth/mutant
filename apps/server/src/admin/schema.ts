@@ -32,5 +32,20 @@ export function readAdminEmails(env: NodeJS.ProcessEnv) {
     if (!email.test(e)) throw Error('ADMIN_EMAILS must list email addresses separated by commas.')
   return new Set(list)
 }
+const accountId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/**
+ * Server-only. PAYMENT_OWNER_ACCOUNTS lists the account IDs (UUIDs, not emails, so a changed email
+ * cannot gain access) of the admins who may see payment records, refund and resolve disputes.
+ */
+export function readPaymentOwners(env: NodeJS.ProcessEnv) {
+  const list = (env.PAYMENT_OWNER_ACCOUNTS ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+  for (const e of list)
+    if (!accountId.test(e))
+      throw Error('PAYMENT_OWNER_ACCOUNTS must list account IDs separated by commas.')
+  return new Set(list)
+}
 export const validEmail = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 254 && email.test(value)

@@ -43,7 +43,10 @@ const payments = paymentConfig
       paymentConfig.priceIds,
       paymentConfig.publicOrigin,
       () => new Date(),
-      { checkoutEnabled: paymentConfig.checkoutEnabled },
+      {
+        checkoutEnabled: paymentConfig.checkoutEnabled,
+        webhookForwarded: paymentConfig.webhookForwarded,
+      },
     )
   : null
 if (payments)

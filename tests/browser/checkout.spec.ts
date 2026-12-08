@@ -94,10 +94,9 @@ test('buys through hosted Checkout with confirmation, cancellation, pending and 
     let offers = dialog.getByRole('region', { name: 'Premium offers' })
     await expect(offers.getByText('Test mode', { exact: true })).toBeVisible()
     await expect(offers.getByText(/never sees your card details/)).toBeVisible()
-    // Disabled offers stay listed as unavailable.
-    await expect(offers.getByRole('listitem').filter({ hasText: '7,000 Crystals' })).toContainText(
-      'Not yet available',
-    )
+    // Offers that cannot be bought are not listed.
+    await expect(offers.getByRole('listitem').filter({ hasText: '7,000 Crystals' })).toHaveCount(0)
+    await expect(offers.getByText('Not yet available')).toHaveCount(0)
     const pack = offers.getByRole('listitem').filter({ hasText: '500 Crystals' }).first()
     await pack.getByRole('button', { name: 'Buy $4.99' }).click()
     await expect(pack.getByRole('group', { name: 'Sign in to purchase' })).toBeVisible()
@@ -120,7 +119,7 @@ test('buys through hosted Checkout with confirmation, cancellation, pending and 
     const card = offers.getByRole('listitem').filter({ hasText: '500 Crystals' }).first()
     await card.getByRole('button', { name: 'Buy $4.99' }).click()
     const confirm = card.getByRole('group', { name: 'Confirm purchase' })
-    await expect(confirm).toContainText('Buy 500 Crystals for $4.99?')
+    await expect(confirm).toContainText('Buy 500 Crystals? $4.99 once.')
     await expect(confirm.getByRole('button', { name: 'Continue to secure checkout' })).toBeFocused()
     await offers.scrollIntoViewIfNeeded()
     await fits(page)

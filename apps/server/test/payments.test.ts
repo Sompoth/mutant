@@ -7,6 +7,7 @@ import {
   premiumPassOffer,
   productsById,
 } from '@mutant-io/game-config'
+import { commercialPolicyVersion } from '@mutant-io/shared'
 import { dropPaymentSchema, testDatabase } from './database.js'
 import { createGameServer } from '../src/server.js'
 import { migrate, reconcile } from '../src/progression/schema.js'
@@ -46,6 +47,27 @@ class TestProvider implements PaymentProvider {
   })
   readonly apiVersion = Stripe.API_VERSION
   async receiptUrl() {
+    return null
+  }
+  async invoicePaymentIntent() {
+    return null
+  }
+  async createPortalSession(): Promise<string> {
+    throw Error('Not used by these tests.')
+  }
+  async updateSubscription(): Promise<never> {
+    throw Error('Not used by these tests.')
+  }
+  async createRefund(): Promise<never> {
+    throw Error('Not used by these tests.')
+  }
+  async listRefunds() {
+    return []
+  }
+  async listDisputes() {
+    return []
+  }
+  async paymentFee() {
     return null
   }
   async createCheckout(r: CheckoutRequest) {
@@ -299,9 +321,47 @@ describe('payments', () => {
       PUBLIC_ORIGIN: 'https://playmutant.io',
       STRIPE_LIVE_SECRET_KEY: 'rk_live_' + 'b'.repeat(24),
       STRIPE_LIVE_WEBHOOK_SECRET: webhookSecret,
+      COMMERCIAL_POLICIES_APPROVED: commercialPolicyVersion,
     }
     expect(() => readPaymentConfig(live)).toThrow(/NODE_ENV=production/)
     expect(readPaymentConfig({ ...live, NODE_ENV: 'production' })!.mode).toBe('live')
+    // Live payments wait for the owner's approval of the current policy pages.
+    const unapproved = { ...live, NODE_ENV: 'production', COMMERCIAL_POLICIES_APPROVED: '' }
+    expect(() => readPaymentConfig(unapproved)).toThrow(/COMMERCIAL_POLICIES_APPROVED/)
+    expect(() =>
+      readPaymentConfig({ ...unapproved, COMMERCIAL_POLICIES_APPROVED: '2026-01-01' }),
+    ).toThrow(/after the owner reviews/)
+    expect(() => readPaymentConfig({ ...unapproved, COMMERCIAL_POLICIES_APPROVED: 'yes' })).toThrow(
+      /policy version/,
+    )
+    // Sandbox runs on drafts, and says so.
+    expect(config.policiesApproved).toBe(false)
+    // Webhook forwarding through the Stripe CLI is for local sandbox staging only.
+    expect(config.webhookForwarded).toBe(false)
+    expect(
+      readPaymentConfig({ ...sandbox, STRIPE_SANDBOX_WEBHOOK_FORWARDING: 'true' })!
+        .webhookForwarded,
+    ).toBe(true)
+    expect(() =>
+      readPaymentConfig({
+        ...sandbox,
+        STRIPE_SANDBOX_WEBHOOK_FORWARDING: 'true',
+        NODE_ENV: 'production',
+      }),
+    ).toThrow(/local sandbox staging only/)
+    expect(() =>
+      readPaymentConfig({
+        ...live,
+        NODE_ENV: 'production',
+        STRIPE_SANDBOX_WEBHOOK_FORWARDING: 'true',
+      }),
+    ).toThrow(/local sandbox staging only/)
+    // Stripe Tax is a paid service: off unless the owner turns it on.
+    expect(config.automaticTax).toBe(false)
+    expect(readPaymentConfig({ ...sandbox, STRIPE_TAX_ENABLED: 'true' })!.automaticTax).toBe(true)
+    expect(() => readPaymentConfig({ ...sandbox, STRIPE_TAX_ENABLED: 'on' })).toThrow(
+      /STRIPE_TAX_ENABLED/,
+    )
     expect(() =>
       readPaymentConfig({ ...live, NODE_ENV: 'production', PUBLIC_ORIGIN: 'http://playmutant.io' }),
     ).toThrow(/HTTPS/)
@@ -676,6 +736,31 @@ describe('payments', () => {
       const [grant] =
         await db.sql`select ends_at from commercial_entitlements where order_id=${vip.order}`
       expect(new Date(grant!.ends_at).getTime()).toBe(Math.floor(periodEnd.getTime() / 1000) * 1000)
+      // The paid invoice alone records the membership: Stripe may send no subscription update
+      // after a Checkout subscription starts. A renewing membership blocks account deletion.
+      expect(
+        await db.sql`select status,cancel_at_period_end from payment_subscriptions where subscription='sub_1'`,
+      ).toEqual([{ status: 'active', cancel_at_period_end: false }])
+      await db.sql`update guest_sessions set authenticated_at=now() where account=${buyer.account}`
+      const close = () =>
+        fetch(base + '/social/auth/delete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Mutant-Request': '1',
+            cookie: buyer.cookie,
+          },
+          body: JSON.stringify({ confirmation: 'DELETE' }),
+        })
+      const refused = await close()
+      expect(refused.status).toBe(409)
+      expect(await refused.text()).toMatch(/Cancel your VIP membership/)
+      expect(
+        await db.sql`select closed_at from profiles where id=${buyer.account} and closed_at is null`,
+      ).toHaveLength(1)
+      // A change made through the game is stamped with the server's clock, in milliseconds; Stripe's
+      // events carry whole seconds. A deletion in the same second must still end the membership.
+      await db.sql`update payment_subscriptions set updated_at=${new Date(now.getTime() + 900)} where subscription='sub_1'`
       await deliver(
         stripeEvent(
           'customer.subscription.deleted',
@@ -685,6 +770,27 @@ describe('payments', () => {
             customer: 'cus_test_1',
             status: 'canceled',
             cancel_at_period_end: false,
+            metadata: { order: vip.order },
+            items: { data: [{ current_period_end: unix(periodEnd) }] },
+          },
+          now,
+        ),
+      )
+      expect(
+        (await db.sql`select status from payment_subscriptions where subscription='sub_1'`)[0]!
+          .status,
+      ).toBe('canceled')
+      // Stripe can deliver an older update in the same second, after the deletion. Cancellation is
+      // final: the stale update must not bring the membership back.
+      await deliver(
+        stripeEvent(
+          'customer.subscription.updated',
+          {
+            id: 'sub_1',
+            object: 'subscription',
+            customer: 'cus_test_1',
+            status: 'active',
+            cancel_at_period_end: true,
             metadata: { order: vip.order },
             items: { data: [{ current_period_end: unix(periodEnd) }] },
           },
@@ -777,7 +883,7 @@ it('migrates a version 17 database to the latest without changing balances, inve
     await migrate(db.sql)
     await migrate(db.sql)
     expect(await fingerprint()).toBe(before)
-    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(22)
+    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(25)
     expect(await db.sql`select id from commercial_products`).toHaveLength(9)
     expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(9)
     expect(await reconcile(db.sql)).toEqual([])

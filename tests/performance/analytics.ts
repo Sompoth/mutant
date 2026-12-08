@@ -16,6 +16,7 @@ import { publicWorld } from '../../apps/server/src/arena-room.js'
 import { BotPopulation } from '../../apps/server/src/bots/population.js'
 import { AnalyticsCollector } from '../../apps/server/src/analytics/collector.js'
 import { analyticsReport, reportRange } from '../../apps/server/src/analytics/reports.js'
+import { commerceReport } from '../../apps/server/src/analytics/commerce.js'
 import { SeatAnalytics } from '../../apps/server/src/analytics/seat.js'
 import { PostgresProgress } from '../../apps/server/src/progression/postgres.js'
 import { connectDatabase, localDatabase } from '../../apps/server/src/progression/schema.js'
@@ -28,7 +29,8 @@ function argument(name: string, fallback: number) {
 }
 const ticks = argument('ticks', 6000),
   seed = argument('seed', 1701),
-  eventCount = argument('events', 50_000)
+  eventCount = argument('events', 50_000),
+  paymentCount = argument('payments', 5_000)
 const quantile = (values: number[], q: number) => {
   const s = [...values].sort((a, b) => a - b)
   return s[Math.min(s.length - 1, Math.floor(q * s.length))] ?? 0
@@ -152,8 +154,25 @@ const storage = await (async () => {
       }
     }
     await collector.close()
+    // Verified payments for the commerce section: one order per account-day pattern over 60 days,
+    // a tenth of them sandbox, with refunds on 5% and disputes on 1%.
+    await sql`insert into payment_orders(id,account,product,entitlement_product,provider,mode,amount_minor,currency,status,payment_intent,created_at,updated_at,paid_at)
+      select gen_random_uuid(), (${accounts}::uuid[])[1 + i % ${accounts.length}], 'crystals.pack-500', 'crystals.pack-500', 'stripe',
+        case when i % 10 = 0 then 'sandbox' else 'live' end, 499, 'usd', 'fulfilled', 'pi_p' || i,
+        now() - (i % 60) * interval '1 day', now() - (i % 60) * interval '1 day', now() - (i % 60) * interval '1 day'
+      from generate_series(0, ${paymentCount - 1}) i`
+    await sql`insert into payment_refunds(provider,mode,refund,order_id,payment_intent,amount_minor,currency,status,created_at,updated_at)
+      select 'stripe', mode, 're_' || payment_intent, id, payment_intent, amount_minor, 'usd', 'succeeded', paid_at, paid_at
+      from payment_orders where substr(payment_intent, 5)::int % 20 = 0`
+    await sql`insert into payment_disputes(provider,mode,dispute,order_id,payment_intent,amount_minor,currency,status,reason,created_at,updated_at)
+      select 'stripe', mode, 'dp_' || payment_intent, id, payment_intent, amount_minor, 'usd', 'lost', 'fraudulent', paid_at, paid_at
+      from payment_orders where substr(payment_intent, 5)::int % 100 = 3`
+    // Table statistics, as autovacuum keeps them on a populated database. Without them the planner
+    // sees freshly loaded tables as empty and the report can exceed the statement timeout.
+    await sql`analyze`
     const [count] = await sql<{ n: number }[]>`select count(*)::int n from analytics_events`
-    const reports: number[] = []
+    const reports: number[] = [],
+      commerce: number[] = []
     for (let i = 0; i < 3; i++) {
       const t = performance.now()
       await analyticsReport(
@@ -164,6 +183,14 @@ const storage = await (async () => {
         'development',
       )
       reports.push(performance.now() - t)
+      const c = performance.now()
+      await sql.begin('isolation level repeatable read read only', (db) => {
+        const today = new Date().toISOString().slice(0, 10)
+        const from = new Date(Date.now() - 29 * day).toISOString().slice(0, 10)
+        const end = new Date(Date.now() + day).toISOString().slice(0, 10)
+        return commerceReport(db, 'player', 'live', from, today, end, new Date())
+      })
+      commerce.push(performance.now() - c)
     }
     const [size] = await sql<
       { bytes: string }[]
@@ -176,6 +203,8 @@ const storage = await (async () => {
       flushMeanMs: round(mean(flushes), 2),
       flushP95Ms: round(quantile(flushes, 0.95), 2),
       report30DayMs: reports.map((r) => round(r, 1)),
+      paymentOrders: paymentCount,
+      commerce30DayMs: commerce.map((r) => round(r, 1)),
       tableMiB: round(Number(bytes) / 1048576, 2),
       bytesPerRow: Math.round(Number(bytes) / n),
     }

@@ -153,3 +153,18 @@ export async function seedCommercialProducts(tx: TransactionSql, at: Date) {
       values(${o.id},${o.amountMinor},${o.currency},${o.enabledByDefault},'initial catalog',${at})`
   }
 }
+
+/**
+ * Schema version 25 (Stage 11.7). The amount the customer was charged, including any tax Stripe Tax
+ * added. Null for orders paid before it was recorded, whose total equals `amount_minor`. Refunds are
+ * limited by the charged total; revenue figures use `amount_minor`, which excludes tax. The indexes
+ * serve the commerce report's range scans and its per-payment refund and dispute lookups.
+ */
+export const paymentTotalsSchema = `
+alter table payment_orders add column amount_total_minor integer check(amount_total_minor>0);
+create index order_paid on payment_orders(mode,paid_at) where paid_at is not null;
+create index order_created on payment_orders(mode,created_at);
+create index period_created on subscription_periods(mode,created_at);
+create index refund_payment on payment_refunds(mode,payment_intent);
+create index dispute_payment on payment_disputes(mode,payment_intent);
+`

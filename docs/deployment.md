@@ -77,7 +77,8 @@ The Linux host has 3 vCPUs and 3,814 MiB usable RAM. Container memory ceilings a
 The portal is at `/admin.html`. An admin signs in to the game with their admin email, through Google or a verified email account, and then opens the page.
 
 - **First admin.** Set `ADMIN_EMAILS` in `production.env` to a comma-separated list. These admins cannot be removed in the portal, so the owner cannot be locked out. They can add and remove other admins on the Admins tab.
-- **What it changes.** Players (balance adjustments, restrictions, refunds of shop purchases), reports, the checkout pause, payment reconciliation, and scheduled seasons, events and collections. Every change is written to the audit log, which the database refuses to edit or delete.
+- **What it changes.** Players (coin adjustments of up to 10,000, restrictions, refunds of shop purchases), reports, the checkout pause, payment reconciliation, and scheduled seasons, events and collections. Every change is written to the audit log, which the database refuses to edit or delete.
+- **Payment owners.** Set `PAYMENT_OWNER_ACCOUNTS` to the account IDs (shown on the admin's player page) of the admins who may see payments, refund, handle disputes and change crystals. Account IDs are used rather than emails so a changed email never grants access. Other admins do not see the Payments tab and get 404 from its API. Payment actions need a sign-in within the last 15 minutes and are limited to 30 per 10 minutes. See [refund-policy.md](refund-policy.md).
 - **Settings.** A checkout pause made in the portal is saved and outlives a restart. It overrides `PAYMENT_CHECKOUT_ENABLED` until an admin changes it again.
 - **Proxy.** Caddy sends `/arena-net/admin/*` to the server with a 64 KB body limit, for season and event definitions. Other game requests keep the 4 KB limit.
 
@@ -86,7 +87,10 @@ The portal is at `/admin.html`. An admin signs in to the game with their admin e
 Payments are disabled in production. When they are enabled:
 
 - **Sandbox on the public host.** `PAYMENT_SANDBOX_AUDIENCE` defaults to `testers` in production: a sandbox catalog, checkout and purchase history are visible to admins only, and ordinary players see the shop with real-money offers unavailable. Never set it to `everyone` on the public host.
-- **Support.** `SUPPORT_EMAIL` is shown to players in the shop, on the purchase status screen and in purchase history, with the order reference. Leave it empty until a support mailbox exists.
+- **VIP membership.** `VIP_MEMBERSHIP` defaults to `off` in production: the membership is not listed, cannot be bought and its page answers 404. `testers` shows it to admins only. Do not set `everyone` until the membership is approved for players. Webhooks for existing subscriptions are processed whatever the setting.
+- **Support.** `SUPPORT_EMAIL` is shown to players in the shop, on the purchase status screen, in purchase history and on the policy pages, with the order reference. Leave it empty until a support mailbox exists.
+- **Policy pages.** `/terms.html`, `/privacy.html`, `/refund-policy.html`, `/virtual-currency.html`, `/subscription-terms.html` and `/support.html` are static drafts in `apps/client/`. Placeholders mark what the owner must supply. After review, set `COMMERCIAL_POLICIES_APPROVED` to the version in `packages/shared/src/policies.ts`; the draft notice then disappears. Live payments refuse to start without it. Changing a page means raising that version and approving again.
+- **Tax.** `STRIPE_TAX_ENABLED=true` turns on Stripe Tax at Checkout. It is a paid Stripe service and stays `false` until approved. Every mapped Price needs a tax behavior first, or its offer becomes unavailable. See [tax.md](tax.md).
 - **Pausing sales.** Set `PAYMENT_CHECKOUT_ENABLED=false` to stop new purchases. Keep `PAYMENTS_ENABLED=true` while any order can still be paid, refunded or disputed. With payments disabled the webhook answers 404 and Stripe gives up after three days.
 - **Recovery.** The server retries its payment inbox every 15 s, and compares open orders with Stripe every 10 minutes. To run a comparison by hand, after an outage for example:
 
