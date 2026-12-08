@@ -144,8 +144,8 @@ These need the owner, and in places a lawyer or tax adviser, before real payment
 7. **Processors and retention.** Hosting and email providers to list on the privacy page; a retention period for purchase records.
 8. **Full Content Security Policy.** Script and style sources need a nonce or hash plan, because Vite injects module scripts. Only frame, base and object restrictions are set now.
 9. **Development tooling advisories.** Vitest 4 upgrade (clears the `vitest`, `@vitest/mocker` and `tinypool` advisories) and a `typescript-eslint` update for `minimatch`.
-10. **Real Stripe verification.** A run with real Stripe sandbox keys (`pnpm payments:sandbox-check`, then test purchases, refunds, a dispute and, if approved, Stripe Tax) has not been done on this machine.
-11. **Deployment.** Not deployed. Migration 25 needs a PostgreSQL backup first, as every migration does.
+10. **Real Stripe verification.** Done in the Stage 11 release: 15 of 15 sandbox scenarios passed with real Stripe test mode. Subscription renewal, a real test dispute and Stripe Tax remain untested against Stripe ([STAGE_11_RELEASE_REPORT.md](STAGE_11_RELEASE_REPORT.md)).
+11. **Deployment.** Deployed on December 8, 2026 with payments disabled, after a database checkpoint ([STAGE_11_RELEASE_REPORT.md](STAGE_11_RELEASE_REPORT.md)).
 
 ## 7. Verification
 

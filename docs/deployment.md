@@ -195,3 +195,19 @@ Restore the pre-activation checkpoint into a new database only when data written
 The approved Stage 10 release `b07ba570d0ae9941510dd50699e10edcb65a050d` activated on December 7, 2026 at 04:24 UTC and migrated production to schema 17. Its database checkpoint before activation is `/opt/mutant-io/backups/online-20261207T042150Z-ACMWgt`, taken from release `7b635af0c9ed424f7b7a9691d67ce360c87896b3`. When restarting the stack by hand, restart the server before the database so the server's final analytics flush can reach it. [Production results](../STAGE_10_RELEASE_REPORT.md)
 
 Client-only release `e4372138ae666bbe103cb4a9250351333d1c5a06` replaced it on December 7, 2026 at 13:53 UTC with no migration. Its checkpoint is `/opt/mutant-io/backups/online-20261207T135136Z-uAAIYW`. To roll back, run release `b07ba57`'s `activate.sh`; both use schema 17.
+
+## Stage 11 real-money payments
+
+Stage 11 migrates the schema from 17 to 25: payment orders, events and fulfillments (18), checkout request keys (19), the webhook inbox (20), the admin portal (21), unreleased offers (22), membership periods (23), refunds, disputes and reversals (24) and charged totals (25). Every step is additive. A rehearsal restored the pre-activation checkpoint into a separate database on the host and migrated it in under a second; profiles, balances and inventory were unchanged and the ledger reconciled.
+
+`tests/deployment/payment-preflight.mjs` prints read-only counts (schema, balances, payment orders and integrity counters) without identifiers or credentials:
+
+```sh
+compose exec -T server node --input-type=module - < payment-preflight.mjs
+```
+
+Release `b476d062801f2a583657a3865794a72f59cd40a4` activated on December 8, 2026 at 00:57 UTC with payments **disabled** (`production.env` sets no payment variables). Its checkpoint is `/opt/mutant-io/backups/online-20261208T005653Z-N54tsZ`, taken from release `e4372138`. Admins and payment owners (`ADMIN_EMAILS`, `PAYMENT_OWNER_ACCOUNTS`) are not configured yet. Turning payments on follows [payments-activation.md](payments-activation.md). [Release report](../STAGE_11_RELEASE_REPORT.md)
+
+### Stage 11 rollback
+
+While no payment exists, run release `e4372138`'s `activate.sh`; the schema stays at 25 and the older release ignores the payment tables. Once live orders exist, never restore an older backup over the live database and roll back only to a Stage 11 release, because older releases cannot process webhooks. See [payments-activation.md §4](payments-activation.md#4-rollback-that-preserves-payments).
