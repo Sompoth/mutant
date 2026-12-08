@@ -44,6 +44,7 @@ import {
   beginAbility,
   purchaseFailure,
   abilityPackFailure,
+  packGrantFailure,
   packMassFailure,
   activeForm,
   activeAbility,
@@ -75,6 +76,13 @@ interface DeferredContact {
   rewind: RewindDecision
   endpointCandidate: boolean
   sweptCandidate: boolean
+}
+/** One-time boosts for a single life. The host has already charged them. */
+export interface LifeBoost {
+  /** Starting mass when larger than the owner's usual start. */
+  startMass?: number
+  /** Multiplies the mass gained from food for this life. */
+  foodGrowth?: number
 }
 export interface RivalDecision {
   tick: number
@@ -117,6 +125,10 @@ export class Arena {
     decayed: 0,
     expired: 0,
     departed: 0,
+    /** Mass removed from cells above their owner's `cellMassLimit`. */
+    capped: 0,
+    /** Extra food mass from a life's growth multiplier. */
+    boosted: 0,
   }
   private spikeContacts = new Map<number, Set<number>>()
   /** Ticks a rival pose may be rewound for an attacker's view. 0 disables compensation. */
@@ -317,6 +329,30 @@ export class Arena {
     owner.cells.add(cell)
     return cell
   }
+  /**
+   * Adds an owner with a host-granted growth boost. Modes without growth boosts ignore it, so every
+   * owner there starts with the mode's mass and has no cell limit.
+   */
+  addBoostedPlayer(
+    position: Point,
+    boost: { startMass: number; cellMassLimit: number },
+    life?: LifeBoost,
+  ) {
+    if (!this.mode.growthBoosts) return this.addPlayer(position)
+    const player = this.addPlayer(
+      position,
+      this.lifeStart(boost.startMass, boost.cellMassLimit, life),
+    )
+    player.startMass = boost.startMass
+    player.cellMassLimit = boost.cellMassLimit
+    if (life?.foodGrowth && life.foodGrowth > 1) player.foodGrowth = life.foodGrowth
+    return player
+  }
+  /** A one-time boost's starting mass, when larger, held under the owner's cell limit. */
+  private lifeStart(base: number, limit: number | undefined, life: LifeBoost | undefined) {
+    const start = Math.max(base, life?.startMass ?? 0)
+    return limit === undefined ? start : Math.min(start, limit)
+  }
   addPlayer(position: Point, mass: number = this.mode.startingMass): Player {
     if (radiusForMass(mass) > this.size / 2) throw new RangeError('Spawn mass exceeds arena size')
     const player: Player = {
@@ -409,7 +445,8 @@ export class Arena {
     this.rewindHistory.clear()
     this.relocated.length = this.pelletTurns.length = this.cellTurns.length = 0
   }
-  respawn(id: number, base?: Point): boolean {
+  /** `life` applies one-time boosts to this life in modes with growth boosts. */
+  respawn(id: number, base?: Point, life?: LifeBoost): boolean {
     if (this.mode.respawn === 'eliminated') return false
     const player = this.players.get(id)
     if (!player || player.diedAt === null) return false
@@ -422,19 +459,26 @@ export class Arena {
     if (point) {
       this.deathPoints.delete(id)
       this.worldEvents.respawn(id)
-      this.startLife(player, point)
+      this.startLife(player, point, this.mode.growthBoosts ? life : undefined)
       return true
     }
     return false
   }
-  private startLife(player: Player, point: Point) {
-    this.newCell(player, point, this.mode.startingMass)
+  private startLife(player: Player, point: Point, life?: LifeBoost) {
+    const start = this.lifeStart(
+      player.startMass ?? this.mode.startingMass,
+      player.cellMassLimit,
+      life,
+    )
+    this.newCell(player, point, start)
+    if (life?.foodGrowth && life.foodGrowth > 1) player.foodGrowth = life.foodGrowth
+    else delete player.foodGrowth
     Object.assign(player, {
       ...neutralEvolution(this.mode.abilities ? counterToolStartingUses : 0),
       bornAt: this.tick,
       diedAt: null,
       protectedUntil: 0,
-      peakMass: this.mode.startingMass,
+      peakMass: start,
       foodEaten: 0,
       cellsEaten: 0,
       opponentsDefeated: 0,
@@ -446,7 +490,7 @@ export class Arena {
       ejectAt: this.tick,
       aim: { x: 1, y: 0 },
     })
-    this.massFlow.spawned += this.mode.startingMass
+    this.massFlow.spawned += start
   }
   startDuelRound(owners: readonly [number, number], round: number, shieldSeconds: number) {
     const first = this.players.get(owners[0]),
@@ -547,7 +591,40 @@ export class Arena {
       this.index.update(cell)
     }
   }
+  /** A replica adopts the pack currency its host announces, which an operator may configure. */
+  adoptPackCurrency(currency: GameModeRules['packCurrency']) {
+    if (this.mode.packCurrency !== currency)
+      (this as { mode: GameModeRules }).mode = { ...this.mode, packCurrency: currency }
+  }
+  /** Packs cost crystals here: the host grants them, and mass never buys one. */
+  private get crystalPacks() {
+    return this.mode.packCurrency === 'crystals'
+  }
+  /**
+   * Adds one pack the host charged to the owner's account (crystals or a free credit). Returns
+   * why it cannot, before the host charges anything.
+   */
+  grantPack(id: number, pack: Species | CounterTool): string | undefined {
+    const failure = this.packFailure(id, pack)
+    if (failure) return failure
+    const player = this.players.get(id)!
+    if (isSpecies(pack))
+      player.charges[pack] = (player.charges[pack] ?? 0) + speciesRules[pack].ability.charges
+    else player.toolCharges[pack] += counterTools[pack].pack.uses
+    return undefined
+  }
+  /** Why `grantPack` would refuse now. Hosts check before charging the account. */
+  packFailure(id: number, pack: Species | CounterTool): string | undefined {
+    const player = this.players.get(id)
+    if (!player || !this.mode.abilities) return 'Packs are unavailable here.'
+    if (isSpecies(pack) && !this.mode.evolution) return 'Abilities are unavailable here.'
+    return packGrantFailure(player, pack)
+  }
   private buyAbility(player: Player, id: Species, mass: number) {
+    if (this.crystalPacks) {
+      this.actionFailures.set(player.id, 'Ability packs here cost crystals.')
+      return
+    }
     const failure = abilityPackFailure(player, id, mass)
     if (failure) {
       this.actionFailures.set(player.id, failure)
@@ -559,6 +636,10 @@ export class Arena {
     player.charges[id] = (player.charges[id] ?? 0) + pack.charges
   }
   private buyTool(player: Player, tool: CounterTool) {
+    if (this.crystalPacks) {
+      this.actionFailures.set(player.id, 'Counter-tool packs here cost crystals.')
+      return
+    }
     const { cost, uses } = counterTools[tool].pack
     const mass = groupCenter(player).mass
     const failure = packMassFailure(mass, cost)
@@ -582,8 +663,8 @@ export class Arena {
       if (!isSpecies(equip)) return
       const failure =
         input.ability && this.mode.abilities
-          ? castFailure(player, this.tick, equip, mass)
-          : purchaseFailure(player, equip, mass)
+          ? castFailure(player, this.tick, equip, mass, this.crystalPacks)
+          : purchaseFailure(player, equip, mass, this.crystalPacks)
       if (failure || (equip !== player.species && activeAbility(player, this.tick))) {
         this.actionFailures.set(player.id, failure ?? 'Switch after the active ability ends.')
         return
@@ -907,7 +988,11 @@ export class Arena {
   private absorb(player: Player, cell: Cell, target: Exclude<Entity, { kind: 'hazard' }>) {
     if (target.kind === 'food') this.worldEvents.collect(player.id, target)
     this.remove(target)
-    setMass(cell, cell.mass + target.mass, this.size)
+    // A life's growth multiplier adds mass for food only, never for pellets or cells.
+    const extra =
+      target.kind === 'food' && player.foodGrowth ? target.mass * (player.foodGrowth - 1) : 0
+    this.massFlow.boosted += extra
+    setMass(cell, cell.mass + target.mass + extra, this.size)
     const pickup = target.kind === 'food' ? target.pickup : undefined
     if (target.kind === 'food' && this.mode.abilities && pickup && isSpecies(pickup))
       this.startAbility(player, pickup, cell, target)
@@ -1082,6 +1167,17 @@ export class Arena {
             setMass(cell, cell.mass - loss, this.size)
             this.index.update(cell)
           }
+        }
+    }
+    // A cell above its owner's limit sheds the excess after every source of growth in this step.
+    for (const player of this.players.values()) {
+      const limit = player.cellMassLimit
+      if (limit === undefined) continue
+      for (const cell of player.cells)
+        if (cell.mass > limit) {
+          this.massFlow.capped += cell.mass - limit
+          setMass(cell, limit, this.size)
+          this.index.update(cell)
         }
     }
     const ranked: { player: Player; mass: number }[] = []

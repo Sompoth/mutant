@@ -303,7 +303,6 @@ export async function mountArena(
     const margin = Math.max(arenaConfig.bucketSize, 100 / zoom),
       alpha = session.clock.alpha
     let foodCount = 0
-    const ownLabel = session.world.player.cells.size === 1 ? 'YOU  ' : ''
     const trail = seconds - lastTrail > 0.11
     session.collectDrawBodies(
       candidates,
@@ -476,11 +475,14 @@ export async function mountArena(
         const prefix =
           (badge ? badge + ' ' : '') +
           (clan && !clanImage ? (clanGlyph ?? '[' + clan.name + ']') + ' ' : '') +
-          (e.kind === 'hazard' ? 'HAZARD  ' : own ? ownLabel : session.isBot(e.owner) ? 'AI  ' : '')
+          (e.kind === 'hazard' ? 'HAZARD  ' : own ? '' : session.isBot(e.owner) ? 'AI  ' : '')
+        // Opponents' mass shows only with a scout pass, with their cell limit when the host sent it.
+        const limit = e.kind === 'cell' && !own ? session.limits.get(e.owner) : undefined
         view.label.set(
           prefix,
-          Math.round(e.mass),
+          own || e.kind !== 'cell' || session.seesMass ? Math.round(e.mass) : null,
           own ? 0xaeffe4 : kind === 'phage' ? 0xffc893 : 0xdfc5ff,
+          limit === undefined ? '' : ' / ' + limit,
         )
         view.label.node.scale.set(1 / zoom)
         view.label.node.position.set(px, py - e.radius - 8 / zoom)

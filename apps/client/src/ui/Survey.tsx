@@ -37,7 +37,9 @@ export function Leaderboard({ state }: { state: View }) {
                   )}
                   {row.name}
                 </span>
-                <strong>{Math.round(row.mass)}</strong>
+                <strong title={row.local || state.seesMass ? undefined : 'A scout pass shows mass'}>
+                  {row.local || state.seesMass ? Math.round(row.mass) : '—'}
+                </strong>
               </li>
             ))}
           </ol>

@@ -199,6 +199,7 @@ export default function FieldBook({
                 view={profile}
                 join={join}
                 inArena={inArena}
+                self={me.username}
               />
             ) : tab === 'Clans' && !me.clans ? (
               <section className="social-section">

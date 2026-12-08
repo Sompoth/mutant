@@ -79,6 +79,12 @@ export interface Admission {
   sessionDigest?: string
   account: string
   appearance: Appearance
+  /** Account level and spending priority, for the Endless growth boost. */
+  growth?: { level: number; priority: number }
+  /** Crystals and free pack credits for crystal arenas. */
+  packs?: import('@mutant-io/shared').PackWallet
+  /** An active scout pass: the owner sees other players' mass and cell mass limit. */
+  scout?: boolean
   /** The account's clan mark, shown above its cells. */
   clan?: import('@mutant-io/shared').ClanMark
 }
@@ -89,6 +95,29 @@ export interface ProgressRepository {
   logout(secret: string): Promise<string | undefined>
   ticket(account: string, secret: string): Promise<string>
   admit(ticket: string): Promise<Admission>
+  /** Spends one use of each armed life boost for an Endless life that is about to begin. */
+  useLifeBoosts?(
+    account: string,
+  ): Promise<{ used: string[]; uses: string[]; startMass?: number; foodGrowth?: number }>
+  /** Gives back life boost uses for a life that could not begin. */
+  restoreLifeBoosts?(account: string, uses: readonly string[]): Promise<void>
+  /** Pays for one arena pack, a free credit first. Returns the purchase and the new wallet. */
+  buyArenaPack?(
+    account: string,
+    pack: unknown,
+  ): Promise<{
+    id: string
+    paidWith: 'credit' | 'crystals'
+    wallet: import('@mutant-io/shared').PackWallet
+  }>
+  /** Returns a paid pack the arena could not grant as a free credit. */
+  returnArenaPack?(account: string, purchase: string): Promise<void>
+  /** Arms an owned life boost in its slot, or disarms the slot with null. */
+  armLifeBoost?(
+    account: string,
+    slot: unknown,
+    product: unknown,
+  ): Promise<import('@mutant-io/shared').LifeBoostView>
   profile(account: string): Promise<GuestProfile>
   buy(account: string, item: string, expected?: { price: number; currency: string }): Promise<void>
   shop(

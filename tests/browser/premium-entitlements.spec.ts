@@ -70,7 +70,7 @@ test('VIP membership: terms before purchase, activation from a verified invoice,
     const confirm = dialog.getByRole('group', { name: 'Confirm purchase' })
     await expect(confirm).toContainText('$4.99 per month')
     await expect(confirm).toContainText('until you cancel')
-    await expect(confirm).toContainText('Cosmetic only')
+    await expect(confirm).toContainText('Payments count toward your Endless priority level.')
     await capture(page, `vip-confirm-${size}.png`, info)
     await confirm.getByRole('button', { name: 'Subscribe on secure checkout' }).click()
     await page.waitForURL(/[?&]purchase=.+&result=success/)

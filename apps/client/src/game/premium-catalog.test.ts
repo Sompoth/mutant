@@ -92,7 +92,8 @@ describe('premium catalog presentation', () => {
     const vip = purchaseTerms(view('membership.vip'), '$4.99')
     expect(vip).toMatch(/per month/)
     expect(vip).toMatch(/until you cancel/)
-    expect(vip).toMatch(/Cosmetic only/)
+    // Payments raise the Endless priority level, so the terms no longer call VIP cosmetic only.
+    expect(vip).toMatch(/Endless priority level/)
     const pass = purchaseTerms(view('battle-pass.premium'), '$9.99')
     expect(pass).toMatch(/does not renew/)
     expect(pass).toMatch(/current season only/)

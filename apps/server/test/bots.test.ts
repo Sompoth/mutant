@@ -1,3 +1,4 @@
+import { MassArena } from './mass-arena.js'
 import { describe, expect, it } from 'vitest'
 import {
   arenaConfig as rules,
@@ -6,7 +7,7 @@ import {
   counterTools,
   speciesRules,
 } from '@mutant-io/game-config'
-import { Arena, groupCenter, ticksFor, type Player, type PlayerInput } from '@mutant-io/simulation'
+import { groupCenter, ticksFor, type Player, type PlayerInput } from '@mutant-io/simulation'
 import { ARENA_PROTOCOL, isInputFrame } from '@mutant-io/shared'
 import { BotBrain } from '../src/bots/brain.js'
 import { BotPopulation } from '../src/bots/population.js'
@@ -21,7 +22,7 @@ function target(input: PlayerInput) {
 }
 describe('local AI decisions', () => {
   it('keeps a regrouping bot’s equipment input out of other idle players', () => {
-    const arena = new Arena(122, 0),
+    const arena = new MassArena(122, 0),
       bot = arena.addPlayer(origin, 600),
       guest = arena.addPlayer({ x: 3000, y: 3000 }, 600)
     arena.step(new Map([[bot.id, { steering: { mode: 'idle' }, split: true }]]))
@@ -35,7 +36,7 @@ describe('local AI decisions', () => {
     expect(guest.species).toBeNull()
   })
   it('responds to public event regions at decisions without acquiring a hidden rival', () => {
-    const a = new Arena(13, 0),
+    const a = new MassArena(13, 0),
       player = a.addPlayer(origin)
     a.worldEvents.trigger(a, 'golden-rain', { x: origin.x + 1100, y: origin.y })
     for (const [personality, activity] of [
@@ -48,7 +49,7 @@ describe('local AI decisions', () => {
       expect(brain.decision.targetId).toBeUndefined()
       expect(brain.nextDecision).toBeGreaterThan(a.tick)
     }
-    const b = new Arena(14, 0),
+    const b = new MassArena(14, 0),
       survivor = b.addPlayer(origin),
       brain = new BotBrain('Survivor', 'normal')
     b.worldEvents.trigger(b, 'black-hole', { x: origin.x + 85, y: origin.y })
@@ -57,7 +58,7 @@ describe('local AI decisions', () => {
     expect(target(escape).x).toBeLessThan(origin.x)
   })
   it('prefers productive local food, keeps a competitive target and forgets hidden or eaten bodies', () => {
-    const world = new Arena(2, 0),
+    const world = new MassArena(2, 0),
       p = world.addPlayer(origin),
       brain = new BotBrain('Farmer', 'normal')
     const patch = world.addFood({ x: origin.x + 85, y: origin.y })
@@ -85,7 +86,7 @@ describe('local AI decisions', () => {
     expect(world.entities.has(hidden.id)).toBe(true)
   })
   it('flees edible threats, drops shielded or out-of-view prey, and recovers from a corner', () => {
-    const world = new Arena(8, 0),
+    const world = new MassArena(8, 0),
       p = world.addPlayer(origin, 72),
       brain = new BotBrain('Survivor', 'normal')
     const prey = world.addPlayer({ x: origin.x + 145, y: origin.y }, 40)
@@ -115,7 +116,7 @@ describe('local AI decisions', () => {
     expect(Math.hypot(escape.x - predator.x, escape.y - predator.y)).toBeGreaterThan(150)
   })
   it('walks away from an unreachable wall target and chooses reachable food', () => {
-    const world = new Arena(71, 0),
+    const world = new MassArena(71, 0),
       player = world.addPlayer({ x: tuning.edgeClearance + 5, y: origin.y })
     world.addFood({ x: 2 * rules.foodRadius, y: origin.y })
     const brain = new BotBrain('Farmer', 'normal')
@@ -127,7 +128,7 @@ describe('local AI decisions', () => {
   })
 
   it('uses legal split edges, respects cooldown and per-cell mass, then regroups', () => {
-    const world = new Arena(1, 0),
+    const world = new MassArena(1, 0),
       p = world.addPlayer(origin, 128),
       brain = new BotBrain('Hunter', 'hard')
     const prey = world.addPlayer({ x: origin.x + 137, y: origin.y }, 38)
@@ -157,7 +158,7 @@ describe('local AI decisions', () => {
     expect(brain.decision.activity).toBe('regroup')
   })
   it('avoids an obstructing hazard and only spends mass for an aligned, eligible target', () => {
-    const world = new Arena(5, 0),
+    const world = new MassArena(5, 0),
       p = world.addPlayer(origin, 120)
     const other = world.addPlayer({ x: origin.x + 280, y: origin.y }, 70)
     const hazard = world.addHazard({ x: origin.x + 130, y: origin.y })
@@ -179,7 +180,7 @@ describe('local AI decisions', () => {
   })
   it('changes reaction time and aim across difficulties while preserving physical rules', () => {
     const runs = (['easy', 'normal', 'hard'] as const).map((difficulty) => {
-      const world = new Arena(18, 0),
+      const world = new MassArena(18, 0),
         p = world.addPlayer(origin)
       const prey = world.addPlayer({ x: origin.x + 220, y: origin.y }, 24),
         brain = new BotBrain('Hunter', difficulty)
@@ -201,7 +202,7 @@ describe('local AI decisions', () => {
 
 describe('room population budget', () => {
   it('stages births, bounds thinking, rotates personalities and retires safely as humans join', () => {
-    const world = new Arena(31, 0),
+    const world = new MassArena(31, 0),
       bots = new BotPopulation(world, 40, 'normal')
     const inputs = new Map<number, PlayerInput>()
     function advance(humans: Player[], ticks: number) {
@@ -243,7 +244,7 @@ describe('room population budget', () => {
     ])
   })
   it('waits after mass deaths, replaces at most one life per adjustment and respawns far from death', () => {
-    const world = new Arena(73, 0),
+    const world = new MassArena(73, 0),
       bots = new BotPopulation(world, 3, 'easy', 0)
     const inputs = new Map<number, PlayerInput>()
     function tick() {
@@ -294,7 +295,7 @@ it.each([
 ] as const)(
   'lets %s choose a species and spend its real ability against a threat',
   (personality, species) => {
-    const arena = new Arena(33, 0),
+    const arena = new MassArena(33, 0),
       p = arena.addPlayer(origin, 510)
     arena.addPlayer({ x: origin.x + 210, y: origin.y }, 900)
     const brain = new BotBrain(personality, 'normal'),
@@ -310,7 +311,7 @@ it.each([
 )
 
 it('refills a depleted wave only when threatened and able to pay', () => {
-  const arena = new Arena(82, 0, 'off')
+  const arena = new MassArena(82, 0, 'off')
   const player = arena.addPlayer(origin)
   player.toolCharges.wave = 0
   const brain = new BotBrain('Survivor', 'normal')
@@ -331,7 +332,7 @@ it('refills a depleted wave only when threatened and able to pay', () => {
 })
 
 it('rebuys and casts its defensive pack from one input when the pack has run out', () => {
-  const arena = new Arena(33, 0),
+  const arena = new MassArena(33, 0),
     p = arena.addPlayer(origin, 420)
   arena.addPlayer({ x: origin.x + 220, y: origin.y }, 900)
   p.species = 'titan'
@@ -346,7 +347,7 @@ it('rebuys and casts its defensive pack from one input when the pack has run out
 })
 
 it('drops a previously observed target on the next decision when it phases', () => {
-  const a = new Arena(44, 0),
+  const a = new MassArena(44, 0),
     bot = a.addPlayer(origin, 650),
     prey = a.addPlayer({ x: origin.x + 180, y: origin.y }, 500)
   a.setPlayerMass(prey.id, 310)

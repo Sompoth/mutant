@@ -183,6 +183,15 @@ export class ProgressionService {
         res.end(JSON.stringify({ ticket: await this.repo.ticket(account, secret!) }))
         return
       }
+      if (action === 'arm-boost') {
+        const { product, ...rest } = data
+        fields(rest, 'slot')
+        if (product !== null && typeof product !== 'string')
+          throw new AccountError(400, 'Invalid account options.')
+        if (!this.repo.armLifeBoost) throw new AccountError(404, 'Boosts are unavailable.')
+        res.end(JSON.stringify(await this.repo.armLifeBoost(account, data.slot, data.product)))
+        return
+      }
       if (action === 'buy' || action === 'equip' || action === 'unequip') {
         // A purchase may carry the price the player confirmed. Balances are never accepted.
         const confirmed = action === 'buy' && ('price' in data || 'currency' in data)

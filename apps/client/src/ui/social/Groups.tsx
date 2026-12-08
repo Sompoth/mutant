@@ -21,7 +21,7 @@ export function GroupsPanel({
     manager = member?.role === 'leader' || member?.role === 'officer',
     leader = member?.role === 'leader'
   const [results, search] = useState<
-    { id: string; name: string; tag: string; number: number; members: number }[] | null
+    { id: string; name: string; number: number; members: number }[] | null
   >(null)
   const cmd = (action: string, data: Record<string, unknown> = {}, message?: string) =>
     void perform(async () => {
@@ -56,16 +56,12 @@ export function GroupsPanel({
                 onSubmit={(e) => {
                   e.preventDefault()
                   const d = new FormData(e.currentTarget)
-                  cmd('create', { name: d.get('name') || undefined, tag: d.get('tag') })
+                  cmd('create', { name: d.get('name') || undefined })
                 }}
               >
                 <label>
                   Clan name (optional)
                   <input name="name" minLength={3} maxLength={24} placeholder="Team <number>" />
-                </label>
-                <label>
-                  Clan tag
-                  <input name="tag" pattern="[A-Za-z]{2,5}" maxLength={5} required />
                 </label>
                 <button>Create clan</button>
               </form>
@@ -77,7 +73,7 @@ export function GroupsPanel({
                 }}
               >
                 <label>
-                  Find a clan by name, tag or number
+                  Find a clan by name or number
                   <input name="query" minLength={1} maxLength={24} required />
                 </label>
                 <button>Search clans</button>
@@ -89,7 +85,7 @@ export function GroupsPanel({
                   results.map((c) => (
                     <div className="field-row" key={c.id}>
                       <strong>
-                        [{c.tag}] {c.name} · #{c.number}
+                        {c.name} · #{c.number}
                       </strong>
                       <small>{c.members} members</small>
                       <button
@@ -107,8 +103,8 @@ export function GroupsPanel({
         <>
           {g.stats && (
             <p>
-              [{g.tag}] · Clan #{g.number} · {g.stats.matches} public matches · {g.stats.absorbed}{' '}
-              opponents absorbed by current members
+              Clan #{g.number} · {g.stats.matches} public matches · {g.stats.absorbed} opponents
+              absorbed by current members
             </p>
           )}
           {!party && (
@@ -179,14 +175,34 @@ export function GroupsPanel({
           )}
           {manager && (
             <>
-              <h4>Invite friends</h4>
-              {state.friends.every((f) => g.members.some((m) => m.username === f.username)) && (
-                <p>
-                  {state.friends.length
-                    ? 'All your friends are in this group.'
-                    : 'Add a friend to invite them.'}
-                </p>
-              )}
+              <h4>{party ? 'Invite friends' : 'Invite players'}</h4>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const input = e.currentTarget.elements.namedItem('username') as HTMLInputElement
+                  const username = input.value.trim().replace(/^@/, '').toLowerCase()
+                  cmd('invite', { username }, 'Invitation sent.')
+                  input.value = ''
+                }}
+              >
+                <label>
+                  Invite by username
+                  <input
+                    name="username"
+                    required
+                    minLength={3}
+                    maxLength={21}
+                    autoComplete="off"
+                    placeholder="@username"
+                  />
+                </label>
+                <button>Send invitation</button>
+              </form>
+              <p>
+                {party
+                  ? 'Parties are for friends: the player must be on your friends list.'
+                  : 'Any player who accepts requests can be invited.'}
+              </p>
               {state.friends
                 .filter((f) => !g.members.some((m) => m.username === f.username))
                 .map((f) => (

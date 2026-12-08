@@ -18,6 +18,8 @@ export * from './commerce.js'
 export * from './membership.js'
 export * from './seasonal-events.js'
 export * from './clans.js'
+export * from './growth.js'
+export * from './packs.js'
 
 /** Server-controlled opponents choose ordinary player inputs at these intervals. */
 export const botConfig = Object.freeze({

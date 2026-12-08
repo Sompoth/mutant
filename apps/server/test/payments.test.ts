@@ -261,6 +261,17 @@ describe('payments', () => {
       'membership.vip': [499, 'monthly', 'account', false],
       // One custom clan logo upload per purchase.
       'clan.custom-logo': [299, 'one-time', 'none', true],
+      // Endless advantages: stacking scout passes and single-use life boosts.
+      'scout.1d': [99, 'one-time', 'none', true],
+      'scout.7d': [299, 'one-time', 'none', true],
+      'scout.30d': [799, 'one-time', 'none', true],
+      'scout.90d': [1999, 'one-time', 'none', true],
+      'boost.start-500': [99, 'one-time', 'none', true],
+      'boost.start-1000': [199, 'one-time', 'none', true],
+      'boost.start-2000': [399, 'one-time', 'none', true],
+      'boost.growth-2x': [99, 'one-time', 'none', true],
+      'boost.growth-3x': [199, 'one-time', 'none', true],
+      'boost.growth-5x': [399, 'one-time', 'none', true],
     })
     expect(productsById.get('crystals.pack-500')!.grant.crystals).toBe(500)
     expect(productsById.get('crystals.pack-80')!.retired).toBe(true)
@@ -837,7 +848,7 @@ describe('payments disabled', () => {
       }
       expect(catalog.enabled).toBe(false)
       // Every released offer, listed as unavailable. Unreleased offers are not listed at all.
-      expect(catalog.offers).toHaveLength(9)
+      expect(catalog.offers).toHaveLength(19)
       expect(catalog.offers.map((o: { id: string }) => o.id)).not.toContain('room.customization')
       expect(catalog.offers.every((o) => !o.purchasable && Number.isInteger(o.amountMinor))).toBe(
         true,
@@ -885,9 +896,9 @@ it('migrates a version 17 database to the latest without changing balances, inve
     await migrate(db.sql)
     await migrate(db.sql)
     expect(await fingerprint()).toBe(before)
-    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(26)
-    expect(await db.sql`select id from commercial_products`).toHaveLength(10)
-    expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(10)
+    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(29)
+    expect(await db.sql`select id from commercial_products`).toHaveLength(20)
+    expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(20)
     expect(await reconcile(db.sql)).toEqual([])
   } finally {
     await db.close()

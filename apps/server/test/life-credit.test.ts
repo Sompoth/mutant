@@ -1,9 +1,10 @@
+import { MassArena } from './mass-arena.js'
 import { expect, it } from 'vitest'
-import { Arena, idleInput, ticksFor } from '@mutant-io/simulation'
+import { idleInput, ticksFor } from '@mutant-io/simulation'
 import { ArenaLife, EventCredits } from '../src/progression/arena-life.js'
 
 it('credits an active event once per guest even if a new life inherits its arena participation report', () => {
-  const arena = new Arena(1701, 0),
+  const arena = new MassArena(1701, 0),
     point = { x: 6000, y: 6000 },
     player = arena.addPlayer(point)
   const credits = new EventCredits()
@@ -23,7 +24,7 @@ it('credits an active event once per guest even if a new life inherits its arena
 })
 
 it('records the first host evolution and completed ability casts in connected-life telemetry', () => {
-  const a = new Arena(51, 0, 'off'),
+  const a = new MassArena(51, 0, 'off'),
     p = a.addPlayer({ x: 500, y: 500 }, 625),
     life = new ArenaLife('guest', new EventCredits())
   const observe = () => life.observe(a, p, () => 'human')
@@ -39,7 +40,7 @@ it('records the first host evolution and completed ability casts in connected-li
 })
 
 it('counts seasonal gold and black-hole time from host reports without inheriting a previous life', () => {
-  const arena = new Arena(1701, 0),
+  const arena = new MassArena(1701, 0),
     point = { x: 6000, y: 6000 },
     player = arena.addPlayer(point)
   const credits = new EventCredits()
@@ -60,7 +61,7 @@ it('counts seasonal gold and black-hole time from host reports without inheritin
   next.observe(arena, player, () => 'human')
   expect(next.finish(player)?.gold).toBe(0)
 
-  const hole = new Arena(1702, 0),
+  const hole = new MassArena(1702, 0),
     seat = hole.addPlayer(point, 200),
     exposed = new ArenaLife('guest', new EventCredits())
   seat.protectedUntil = 0

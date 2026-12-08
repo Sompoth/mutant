@@ -240,7 +240,7 @@ async function tour(
     for (const [tab, region, file] of [
       ['Daily', 'Today', '07-missions-daily'],
       ['Weekly', 'Weekly challenges', '08-missions-weekly'],
-      ['Login rewards', 'Login rewards', '09-login-rewards'],
+      ['Login rewards', 'Daily wheel', '09-login-rewards'],
       ['Achievements', 'Achievements', '10-achievements'],
     ] as const)
       await step(file, async () => {

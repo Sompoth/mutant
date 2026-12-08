@@ -147,6 +147,9 @@ export function createGameServer(options: {
   if (lobby.survivalAvailable || previews.includes('ranked-survival'))
     lobby.survivalPlayers = survival.minPlayers
   lobby.duoAvailable = !!ranked && modes.includes('duo-battle')
+  // Purchases in this server's payment mode raise the Endless growth priority.
+  if (options.progression?.repo instanceof PostgresProgress)
+    options.progression.repo.paymentMode = options.payments?.mode ?? null
   // Missions never require a mode this server does not offer.
   if (options.progression?.repo instanceof PostgresProgress)
     options.progression.repo.availableModes = new Set(['endless', ...(ranked ? modes : [])])

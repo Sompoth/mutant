@@ -27,6 +27,7 @@ import type {
 } from '@mutant-io/shared'
 import type { TransactionSql } from 'postgres'
 import { AccountError } from './contracts.js'
+import { spinWheel, wheelView } from './arena-packs.js'
 import { changeBalance } from './ledger.js'
 import { awardXp } from './season-progress.js'
 import { seasonAt, seasonById, seasonWeek, utcDay, type SeasonDb } from './season-calendar.js'
@@ -447,21 +448,13 @@ export async function loginView(tx: SeasonDb, account: string, at: Date): Promis
     claimedToday: today,
     rewards: loginRewards.map((coins, i) => ({ day: i + 1, coins, claimed: i < done })),
     resetsAt: iso(Date.parse(day) + dayMs),
+    wheel: await wheelView(tx, account, day),
   }
 }
 
-/** One reward per server UTC day. The request carries no date, so a client clock cannot repeat it. */
+/** One wheel spin per server UTC day. The request carries no date, so a client clock cannot repeat it. */
 export async function claimLogin(tx: TransactionSql, account: string, at: Date) {
-  const day = utcDay(at)
-  // A claim dated today or later, for instance after a host clock correction, closes today.
-  const [existing] = await tx`select 1 from login_claims where account=${account} and day>=${day}`
-  if (existing) return
-  const [last] =
-    await tx`select cycle_day from login_claims where account=${account} order by day desc limit 1`
-  const cycle = last ? (Number(last.cycle_day) % 7) + 1 : 1,
-    coins = loginRewards[cycle - 1]!
-  await tx`insert into login_claims(account,day,cycle_day,coins,claimed_at) values(${account},${day},${cycle},${coins},${at})`
-  await changeBalance(tx, account, 'coins', coins, 'login-reward', day)
+  return spinWheel(tx, account, utcDay(at), at)
 }
 
 /** Mission rewards count toward the season in which the window closed, while its claims are open. */

@@ -55,7 +55,7 @@ export function CounterTools({
               <output aria-label="Available to spend">{state.spendableMass} mass</output>
             </div>
             <ul>
-              {state.toolSlots.map(({ id, name, charges, pack, purchaseFailure }) => (
+              {state.toolSlots.map(({ id, name, charges, pack, purchaseFailure, costLabel }) => (
                 <li key={id} className={id}>
                   <span className="refill-icon">
                     <Icon name={id} size={22} />
@@ -75,7 +75,7 @@ export function CounterTools({
                     onClick={() => buy(id)}
                   >
                     <span id={'pack-' + id}>
-                      Buy {usesLabel(pack.uses)} <small>{pack.cost} mass</small>
+                      Buy {usesLabel(pack.uses)} <small>{costLabel}</small>
                     </span>
                   </button>
                 </li>
@@ -83,8 +83,10 @@ export function CounterTools({
             </ul>
             <p>
               Eat a hexagonal counter pickup for one use. Diamond ability pickups activate on
-              contact. Refills last for this life. {arenaConfig.metabolicFloor} mass stays in
-              reserve.
+              contact. Refills last for this life.{' '}
+              {state.crystalPacks
+                ? 'Here packs cost crystals; a free credit from the daily wheel is used first.'
+                : arenaConfig.metabolicFloor + ' mass stays in reserve.'}
             </p>
           </div>
         </FieldDialog>

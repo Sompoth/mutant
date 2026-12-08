@@ -1,8 +1,9 @@
+import { MassArena } from './mass-arena.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { matchMaker } from '@colyseus/core'
 import { expect, it, vi } from 'vitest'
 import { arenaConfig, networkConfig, simulationConfig } from '@mutant-io/game-config'
-import { Arena, groupCenter, idleInput, ticksFor } from '@mutant-io/simulation'
+import { groupCenter, idleInput, ticksFor } from '@mutant-io/simulation'
 import {
   ARENA_PROTOCOL,
   creditsHeldInput,
@@ -37,10 +38,15 @@ it('preserves independent action edges when compressing and validating consecuti
 })
 
 it('preserves the host cooldown and every eligible ejection in an ordered 35-step recovery burst', async () => {
-  const world = new Arena(13, 0, 'off')
+  const world = new MassArena(13, 0, 'off')
   const game = createGameServer({
     handleSignals: false,
-    arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+    arena: {
+      packCurrency: 'mass',
+      createWorld: () => world,
+      populationTarget: 0,
+      protectionSeconds: 0,
+    },
   })
   const guests: ArenaPeer[] = []
   try {
@@ -116,7 +122,7 @@ it('retires late commands without actions against ticks the host already simulat
   expect(creditsHeldInput(held, head, mouse(10, 112))).toBe(false)
 })
 it('sends nested owner stock changes once and reconstructs the owner on a fresh stream', () => {
-  const arena = new Arena(2, 0),
+  const arena = new MassArena(2, 0),
     owner = arena.addPlayer({ x: 600, y: 600 }, 200)
   const view = new InterestView(),
     writer = new FrameDelta()
@@ -137,7 +143,7 @@ it('sends nested owner stock changes once and reconstructs the owner on a fresh 
 })
 
 it('previews splits without changing authoritative mass or topology and discards rejected births', () => {
-  const arena = new Arena(2, 0),
+  const arena = new MassArena(2, 0),
     owner = arena.addPlayer({ x: 600, y: 600 }, 100)
   const view = new InterestView(),
     replica = new ArenaReplica()
@@ -186,7 +192,7 @@ it('keeps remote playout independent of constant transit time, adapts to jitter 
 })
 
 it('rejects an older baseline within a stream while allowing a genuine reconnect', () => {
-  const arena = new Arena(2, 0),
+  const arena = new MassArena(2, 0),
     owner = arena.addPlayer({ x: 600, y: 600 })
   const baseline = new InterestView().frame(arena, owner, 0),
     replica = new ArenaReplica()
@@ -197,7 +203,7 @@ it('rejects an older baseline within a stream while allowing a genuine reconnect
 })
 
 it('suppresses settled remote geometry, preserves visible owners and re-announces on re-entry', () => {
-  const arena = new Arena(4, 0),
+  const arena = new MassArena(4, 0),
     self = arena.addPlayer({ x: 1200, y: 1200 })
   const other = arena.addPlayer({ x: 1400, y: 1200 }),
     cell = [...other.cells][0]!
@@ -217,10 +223,11 @@ it('suppresses settled remote geometry, preserves visible owners and re-announce
 it.each(['hard', 'sustained'] as const)(
   'defers one slow seat and recovers its baseline after %s backpressure',
   async (mode) => {
-    const world = new Arena(9, 0)
+    const world = new MassArena(9, 0)
     const game = createGameServer({
       handleSignals: false,
       arena: {
+        packCurrency: 'mass',
         createWorld: () => world,
         populationTarget: 0,
         graceSeconds: 1,
@@ -276,7 +283,7 @@ it.each(['hard', 'sustained'] as const)(
 )
 
 it('sends only changed snapshot state and round-trips full-precision body variants', () => {
-  const world = new Arena(800, 0)
+  const world = new MassArena(800, 0)
   const player = world.addPlayer({ x: 2200.125, y: 2100.25 }, 180)
   const cell = [...player.cells][0]!
   const view = new InterestView(),
@@ -321,10 +328,10 @@ it('sends only changed snapshot state and round-trips full-precision body varian
 })
 
 it('keeps unchanged standings off the gameplay stream and sends the next ranking to both guests', async () => {
-  const world = new Arena(46, 0, 'off')
+  const world = new MassArena(46, 0, 'off')
   const game = createGameServer({
     handleSignals: false,
-    arena: { createWorld: () => world, populationTarget: 0 },
+    arena: { packCurrency: 'mass', createWorld: () => world, populationTarget: 0 },
   })
   const guests: ArenaPeer[] = []
   try {
@@ -393,7 +400,7 @@ it('paces simulation and snapshots on independent deadlines and skips obsolete d
 })
 
 it('hints only at an actual rendered tick when the independent playout timer advances', () => {
-  const arena = new Arena(21, 0),
+  const arena = new MassArena(21, 0),
     owner = arena.addPlayer({ x: 1600, y: 1600 })
   const replica = new ArenaReplica(),
     view = new InterestView()
@@ -412,7 +419,7 @@ it('hints only at an actual rendered tick when the independent playout timer adv
 })
 
 it('credits held motion after the host acknowledges an edge before its local prediction slot', () => {
-  const arena = new Arena(62, 0),
+  const arena = new MassArena(62, 0),
     owner = arena.addPlayer({ x: 1400, y: 1400 }, 100)
   const view = new InterestView(),
     replica = new ArenaReplica()
@@ -430,7 +437,7 @@ it('credits held motion after the host acknowledges an edge before its local pre
 })
 
 it('sends owner objective progress only on change and explicitly clears it after the event', () => {
-  const arena = new Arena(5, 0),
+  const arena = new MassArena(5, 0),
     owner = arena.addPlayer({ x: 500, y: 500 }),
     base = new InterestView().frame(arena, owner, 0),
     writer = new FrameDelta()

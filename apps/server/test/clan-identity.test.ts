@@ -70,8 +70,8 @@ it('numbers clans, names them after the number, sells logos and spends logo cred
       players.push(id)
     }
     const [lead, member, other] = players as [string, string, string]
-    const first = await g.mutate(lead, 'clan', 'create', { tag: 'REEF' })
-    const second = await g.mutate(other, 'clan', 'create', { tag: 'KELP' })
+    const first = await g.mutate(lead, 'clan', 'create', {})
+    const second = await g.mutate(other, 'clan', 'create', {})
     const a = (await g.list(lead, 'clan'))!,
       b = (await g.list(other, 'clan'))!
     expect(b.number).toBe(a.number! + 1)
@@ -185,10 +185,14 @@ it('numbers clans, names them after the number, sells logos and spends logo cred
 it('numbers clans that existed before numbering, in name order', async () => {
   const db = await testDatabase()
   try {
-    await db.sql.unsafe(`alter table social_groups drop constraint custom_logo_upload;
+    // Back to version 25: clans with required tags and no numbers.
+    await db.sql.unsafe(`alter table social_groups drop constraint group_identity;
+      alter table social_groups add check((kind='party' and name is null and tag is null) or (kind='clan' and name is not null and tag is not null));
+      create unique index clan_tag on social_groups(tag);
+      alter table social_groups drop constraint custom_logo_upload;
       drop table clan_logos; drop table clan_custom_logos;
       alter table social_groups drop constraint clan_number, drop column number, drop column logo, drop column custom_logo;
-      drop sequence clan_numbers; delete from schema_versions where version=26`)
+      drop sequence clan_numbers; delete from schema_versions where version in (26,27)`)
     for (const [name, tag] of [
       ['Zephyr', 'ZEP'],
       ['Abyss', 'ABY'],
@@ -202,6 +206,8 @@ it('numbers clans that existed before numbering, in name order', async () => {
       ['Zephyr', 2],
       [null, null],
     ])
+    // Tags are gone.
+    expect(await db.sql`select 1 from social_groups where tag is not null`).toHaveLength(0)
     const [next] = await db.sql`select nextval('clan_numbers')::int as n`
     expect(next!.n).toBe(3)
     expect(

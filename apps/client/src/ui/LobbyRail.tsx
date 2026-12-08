@@ -83,9 +83,7 @@ export function LobbyRail({
         {login && (
           <button className="rail-login" onClick={() => open('Login rewards')}>
             <Icon name="coin" size={16} />
-            {login.claimedToday
-              ? 'Login reward collected'
-              : 'Collect day ' + login.cycleDay + ' login reward'}
+            {login.claimedToday ? 'Daily wheel spun' : 'Spin the daily wheel'}
           </button>
         )}
       </section>

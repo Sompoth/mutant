@@ -1,3 +1,4 @@
+import { MassArena } from './mass-arena.js'
 import { describe, expect, it } from 'vitest'
 import {
   arenaConfig,
@@ -79,7 +80,7 @@ function ownMass(replica: ArenaReplica) {
 
 it('keeps duel predictions inside the selected arena and reconciles an edge split', () => {
   const mode = gameModes['ranked-duel'],
-    arena = new Arena(71, 0, undefined, mode)
+    arena = new MassArena(71, 0, undefined, mode)
   const owner = arena.addPlayer({ x: mode.arenaSize - 40, y: mode.arenaSize / 2 })
   const client = link(arena, owner, 4)
   client.step({ ...right, split: true })
@@ -97,7 +98,7 @@ it('keeps duel predictions inside the selected arena and reconciles an edge spli
 
 describe('predicted food and pellet absorption', () => {
   it('hides food and plays feedback at once, then confirms without a second effect or mass', () => {
-    const arena = new Arena(3, 0),
+    const arena = new MassArena(3, 0),
       self = arena.addPlayer({ x: 1000, y: 1000 })
     const food = arena.addFood({ x: 1045, y: 1000 })
     const c = link(arena, self)
@@ -129,7 +130,7 @@ describe('predicted food and pellet absorption', () => {
   })
 
   it('restores food the host never reached and removes the provisional growth', () => {
-    const arena = new Arena(3, 0),
+    const arena = new MassArena(3, 0),
       self = arena.addPlayer({ x: 1000, y: 1000 })
     const food = arena.addFood({ x: 1045, y: 1000 })
     const c = link(arena, self)
@@ -151,7 +152,7 @@ describe('predicted rival absorption', () => {
    * Like the session, each host input carries the tick of the rival poses presented on screen.
    */
   function chase(gap: number, lag = 6, hostSteering?: PlayerInput) {
-    const arena = new Arena(1701, 0, 'off')
+    const arena = new MassArena(1701, 0, 'off')
     arena.lagCompensationTicks = rewindTicks(networkConfig.lagCompensationMs)
     const hunter = arena.addPlayer({ x: 3000, y: 3000 }, 160)
     const prey = arena.addPlayer({ x: 3200, y: 3000 }, 40)
@@ -266,7 +267,7 @@ describe('predicted ejection', () => {
   it.each(['cursor steering', 'independent cursor', 'direction only', 'cursor on cell'] as const)(
     'matches each separated cell launch on host and predictor with %s',
     (mode) => {
-      const arena = new Arena(6, 0),
+      const arena = new MassArena(6, 0),
         owner = arena.addPlayer({ x: 1800, y: 1800 }, 200)
       arena.step(new Map([[owner.id, { ...right, split: true }]]))
       const origins = [...owner.cells].sort((a, b) => a.id - b.id)
@@ -304,7 +305,7 @@ describe('predicted ejection', () => {
   )
 
   it('shows the projectile and mass loss immediately and hands it to the host pellet once', () => {
-    const arena = new Arena(4, 0),
+    const arena = new MassArena(4, 0),
       self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     const c = link(arena, self)
     c.step({ ...right, eject: true })
@@ -323,7 +324,7 @@ describe('predicted ejection', () => {
   it.each([6, 11, 15])(
     'keeps a free shot on its flight through a %i-tick acknowledgement delay',
     (lag) => {
-      const arena = new Arena(4, 0)
+      const arena = new MassArena(4, 0)
       const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
       const c = link(arena, self, lag)
       let previous = 0
@@ -342,7 +343,7 @@ describe('predicted ejection', () => {
   )
 
   it('shows a hazard push on contact before the host update arrives', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     const hazard = arena.addHazard({ x: 2150, y: 2000 })
     const c = link(arena, self, 11)
@@ -362,7 +363,7 @@ describe('predicted ejection', () => {
   })
 
   it.each([15, 60, 144])('reaches the same resting spot at %i render frames per second', (fps) => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     const c = link(arena, self, 15, fps, 2)
     let previous = 0
@@ -379,7 +380,7 @@ describe('predicted ejection', () => {
   })
 
   it('keeps a real wall ricochet and transfers the reflected impulse', () => {
-    const arena = new Arena(4, 0),
+    const arena = new MassArena(4, 0),
       y = 2000
     const self = arena.addPlayer({ x: arenaConfig.size - 90, y }, 50)
     const target = arena.addHazard({ x: arenaConfig.size - 200, y })
@@ -406,7 +407,7 @@ describe('predicted ejection', () => {
   })
 
   it('preserves the accumulated black-hole pull through delayed snapshot replay', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     arena.worldEvents.state = {
       ...arena.worldEvents.state,
@@ -431,7 +432,7 @@ describe('predicted ejection', () => {
   })
 
   it('withdraws a provisional push on rejection and retains the original hazard mass', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     const target = arena.addHazard({ x: 2130, y: 2000 })
     const c = link(arena, self, 11)
@@ -447,7 +448,7 @@ describe('predicted ejection', () => {
   })
 
   it('replays successive hits once, including a launch absorbed before its first snapshot', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const self = arena.addPlayer({ x: 2000, y: 2000 }, 150)
     const target = arena.addHazard({ x: 2115, y: 2000 })
     const c = link(arena, self, 11, 60, 3)
@@ -466,7 +467,7 @@ describe('predicted ejection', () => {
   })
 
   it('corrects an apparent impact when another cell intercepted the pellet on the host', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     const target = arena.addHazard({ x: 2180, y: 2000 })
     const c = link(arena, self, 15)
@@ -482,7 +483,7 @@ describe('predicted ejection', () => {
   })
 
   it('withdraws a projectile the host refused and keeps held ejection on its cooldown', () => {
-    const arena = new Arena(4, 0),
+    const arena = new MassArena(4, 0),
       self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     const c = link(arena, self)
     self.ejectAt = arena.tick + 1000
@@ -498,7 +499,7 @@ describe('predicted ejection', () => {
 
 describe('predicted hazard fracture', () => {
   it('divides at once with the host rule and settles to the same pieces without duplicates', () => {
-    const arena = new Arena(6, 0),
+    const arena = new MassArena(6, 0),
       self = arena.addPlayer({ x: 3000, y: 3000 }, 200)
     const hazard = arena.addHazard({ x: 3110, y: 3000 })
     const c = link(arena, self)
@@ -525,7 +526,7 @@ describe('predicted hazard fracture', () => {
 
 describe('predicted abilities and counter-tools', () => {
   it('starts an ability and its cooldown locally, then confirms without double-spending', () => {
-    const arena = new Arena(7, 0),
+    const arena = new MassArena(7, 0),
       self = arena.addPlayer({ x: 2500, y: 2500 }, 400)
     Object.assign(self, { species: 'predator', peakMass: 400, charges: { predator: 3 } })
     const c = link(arena, self)
@@ -540,7 +541,7 @@ describe('predicted abilities and counter-tools', () => {
   })
 
   it('casts a counter-tool locally and reports only the host outcome afterwards', () => {
-    const arena = new Arena(8, 0),
+    const arena = new MassArena(8, 0),
       self = arena.addPlayer({ x: 2500, y: 2500 }, 200)
     const c = link(arena, self)
     c.step({ ...right, tool: 'wave' })
@@ -552,7 +553,7 @@ describe('predicted abilities and counter-tools', () => {
   })
 
   it('draws two reserved counter-tools immediately without advancing movement or replaying either cast', () => {
-    const arena = new Arena(181, 0)
+    const arena = new MassArena(181, 0)
     const self = arena.addPlayer({ x: 2200, y: 2200 }, 180)
     const view = new InterestView(),
       replica = new ArenaReplica()
@@ -585,7 +586,7 @@ describe('predicted abilities and counter-tools', () => {
   })
 
   it('drops every pending prediction on a fresh baseline', () => {
-    const arena = new Arena(4, 0),
+    const arena = new MassArena(4, 0),
       self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     const c = link(arena, self, 30)
     c.step({ ...right, eject: true })
@@ -603,7 +604,7 @@ describe.each([20, 100, 200, 350, 500])('ability settlement with a %i ms receipt
   it.each(counterToolIds)(
     'a denied %s cast restores inventory and leaves rivals to the host',
     (tool) => {
-      const arena = new Arena(8, 0)
+      const arena = new MassArena(8, 0)
       const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
       const rival = arena.addPlayer({ x: 2140, y: 2000 }, 100)
       rival.species = tool === 'dust' ? 'phantom' : 'titan'
@@ -625,7 +626,7 @@ describe.each([20, 100, 200, 350, 500])('ability settlement with a %i ms receipt
     },
   )
   it.each(speciesChoices)('confirms %s feedback once and spends exactly one charge', (species) => {
-    const arena = new Arena(7, 0)
+    const arena = new MassArena(7, 0)
     const self = arena.addPlayer({ x: 2000, y: 2000 }, 600)
     self.species = species
     self.charges[species] = 2
@@ -642,7 +643,7 @@ describe.each([20, 100, 200, 350, 500])('ability settlement with a %i ms receipt
   it.each(speciesChoices)(
     'a denied %s activation cannot protect the owner from absorption',
     (species) => {
-      const arena = new Arena(7, 0)
+      const arena = new MassArena(7, 0)
       const point = { x: 2000, y: 2000 }
       const self = arena.addPlayer(point, 60)
       self.species = species
@@ -667,7 +668,7 @@ describe('interaction identity and idle prediction', () => {
   it.each([20, 100, 200, 350, 500])(
     'confirms a split and both ejections at %i ms RTT without duplicate feedback',
     (rtt) => {
-      const arena = new Arena(7, 0)
+      const arena = new MassArena(7, 0)
       const self = arena.addPlayer({ x: 2500, y: 2500 }, 120)
       const lag = Math.ceil((rtt * simulationConfig.ticksPerSecond) / 1000)
       const c = link(arena, self, lag, 60)
@@ -688,7 +689,7 @@ describe('interaction identity and idle prediction', () => {
   )
 
   it('binds an accepted second shot to its own sequence when one snapshot acknowledges both', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const self = arena.addPlayer({ x: 2000, y: 2000 }, 100)
     const replica = new ArenaReplica()
     const view = new InterestView()
@@ -715,7 +716,7 @@ describe('interaction identity and idle prediction', () => {
   })
 
   it('keeps idle claims moving toward a receipt and detects food entering a stationary owner', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const point = { x: 2000, y: 2000 }
     const self = arena.addPlayer(point, 100)
     const view = new InterestView(),
@@ -737,7 +738,7 @@ describe('interaction identity and idle prediction', () => {
 
   it('restores split, stock and active state on timeout and suppresses a late authoritative echo', () => {
     let now = 0
-    const arena = new Arena(7, 0)
+    const arena = new MassArena(7, 0)
     const self = arena.addPlayer({ x: 2500, y: 2500 }, 450)
     self.species = 'predator'
     self.charges.predator = 2
@@ -773,7 +774,7 @@ describe('interaction identity and idle prediction', () => {
 
 describe('bounded speculative mass accounting', () => {
   it('keeps claims hidden and reserves manual split feedback during a dense food pickup', () => {
-    const arena = new Arena(5, 0)
+    const arena = new MassArena(5, 0)
     const point = { x: 2500, y: 2500 }
     const self = arena.addPlayer(point, 120)
     for (let i = 0; i < 90; i++) arena.addFood(point)
@@ -796,7 +797,7 @@ describe('bounded speculative mass accounting', () => {
   })
 
   it('subtracts a shot before testing the 64-mass hazard threshold', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const point = { x: 2000, y: 2000 }
     const self = arena.addPlayer(point, arenaConfig.hazardMinMass)
     const hazard = arena.addHazard({ x: point.x - 20, y: point.y })
@@ -814,7 +815,7 @@ describe('bounded speculative mass accounting', () => {
   })
 
   it('tests manual split against mass remaining after a still-unacknowledged ejection', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const self = arena.addPlayer({ x: 2500, y: 2500 }, arenaConfig.minSplitMass)
     const c = link(arena, self)
     c.step({ ...right, eject: true })
@@ -826,7 +827,7 @@ describe('bounded speculative mass accounting', () => {
   })
 
   it('rechecks the fractured parent before claiming a second nearby hazard', () => {
-    const arena = new Arena(4, 0)
+    const arena = new MassArena(4, 0)
     const point = { x: 2500, y: 2500 }
     const self = arena.addPlayer(point, 120)
     const first = arena.addHazard(point)
@@ -843,7 +844,7 @@ describe('bounded speculative mass accounting', () => {
 })
 
 it('keeps predicted shields out of host collision diagnostics and honors visible rival guards', () => {
-  const arena = new Arena(31, 0, 'off')
+  const arena = new MassArena(31, 0, 'off')
   const self = arena.addPlayer({ x: 3000, y: 3000 }, 400)
   const rival = arena.addPlayer({ x: 3250, y: 3000 }, 80)
   self.species = 'titan'
@@ -867,7 +868,7 @@ describe('form selection and gate anticipation', () => {
     'keeps local selection and gate anticipation cosmetic under %d ms RTT',
     (rtt) => {
       const lag = Math.max(1, Math.ceil((rtt * simulationConfig.ticksPerSecond) / 2000))
-      const arena = new Arena(32, 0),
+      const arena = new MassArena(32, 0),
         center = { x: 5200, y: 5200 }
       arena.worldEvents.trigger(arena, 'portals', center)
       while (arena.worldEvents.state.phase === 'announced') arena.step()
@@ -893,7 +894,7 @@ describe('form selection and gate anticipation', () => {
     },
   )
   it('confirms a predicted gate once and snaps the group to the host exit', () => {
-    const arena = new Arena(24, 0),
+    const arena = new MassArena(24, 0),
       center = { x: 4000, y: 4000 }
     arena.worldEvents.trigger(arena, 'portals', center)
     while (arena.worldEvents.state.phase === 'announced') arena.step()
@@ -919,7 +920,7 @@ describe('arena pickups', () => {
     'reconciles a predicted %s once through old snapshots and a rejection',
     (pickup) => {
       for (const accept of [true, false]) {
-        const a = new Arena(9, 0),
+        const a = new MassArena(9, 0),
           p = a.addPlayer({ x: 1100, y: 1100 }),
           item = a.addPickup({ x: 1151, y: 1100 }, pickup)
         const c = link(a, p, 8)
@@ -944,7 +945,7 @@ describe('arena pickups', () => {
 it.each(counterToolIds)(
   'predicts a split %s on the input frame with one charge and one reconciled cast',
   (tool) => {
-    const w = new Arena(9, 0),
+    const w = new MassArena(9, 0),
       p = w.addPlayer({ x: 3200, y: 3100 }, 200),
       c = link(w, p, 10)
     c.step({ ...right, split: true })

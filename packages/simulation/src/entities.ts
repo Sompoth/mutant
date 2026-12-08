@@ -105,6 +105,12 @@ export interface CombatStats {
 }
 export interface Player extends ReturnType<typeof neutralEvolution> {
   id: number
+  /** Mass each new life starts with, when the host grants a growth boost. Else the mode's. */
+  startMass?: number
+  /** Largest mass one of this owner's cells may hold. Excess is removed at the end of a step. */
+  cellMassLimit?: number
+  /** Food growth multiplier of the current life from a one-time boost. Absent means 1. */
+  foodGrowth?: number
   cells: Set<Cell>
   aim: Point
   splitAt: number

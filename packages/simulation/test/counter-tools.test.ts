@@ -1,3 +1,4 @@
+import { gameModes } from '@mutant-io/game-config'
 import { expect, it } from 'vitest'
 import {
   arenaConfig,
@@ -19,8 +20,15 @@ import {
   type PlayerInput,
 } from '../src/index.js'
 
+/** Packs here cost mass, as in competitive modes. Endless packs cost crystals and are host-granted. */
+class MassArena extends Arena {
+  constructor(seed: number, food?: number, events?: 'standard' | 'frequent' | 'off') {
+    super(seed, food, events, { ...gameModes.endless, packCurrency: 'mass' })
+  }
+}
+
 function encounter(species: Species) {
-  const a = new Arena(42, 0, 'off')
+  const a = new MassArena(42, 0, 'off')
   const defender = a.addPlayer({ x: 3200, y: 3000 }, speciesRules[species].unlockMass)
   const caster = a.addPlayer({ x: 3000, y: 3000 })
   const cast = (input: Partial<PlayerInput> = {}, defend: Partial<PlayerInput> = {}) =>
@@ -68,7 +76,7 @@ it('requires a clear aimed shot and respects the distance limit', () => {
 })
 it('resolves the first hit in travel order on a bank and spends only the original range', () => {
   for (const mode of ['bank', 'blocked before wall', 'out of range'] as const) {
-    const arena = new Arena(44, 0, 'off')
+    const arena = new MassArena(44, 0, 'off')
     const caster = arena.addPlayer({ x: 170, y: 2000 })
     caster.aim = { x: -1, y: 0 }
     const defender = arena.addPlayer({ x: mode === 'out of range' ? 660 : 380, y: 2000 }, 350)
@@ -92,7 +100,7 @@ it('resolves the first hit in travel order on a bank and spends only the origina
 })
 
 it('publishes the actual path across a corner and culls each visible leg', () => {
-  const arena = new Arena(4, 0),
+  const arena = new MassArena(4, 0),
     low = 100,
     high = arenaConfig.size - low
   const player = arena.addPlayer({ x: high, y: low })
@@ -164,7 +172,7 @@ it('ends stealth only on an accepted cast, clears dust and cooldown on a new lif
 it.each(counterToolIds)(
   'spends one %s use per cast and stacks purchased packs independently of cooldown',
   (id) => {
-    const arena = new Arena(141, 0, 'off')
+    const arena = new MassArena(141, 0, 'off')
     const player = arena.addPlayer({ x: 3000, y: 3000 }, 90)
     const command = (input: Partial<PlayerInput>) =>
       arena.step(new Map([[player.id, { ...idleInput, ...input }]]))
@@ -191,7 +199,7 @@ it.each(counterToolIds)(
 )
 
 it('rejects a dry cast after cooldown and keeps protection during a refill', () => {
-  const arena = new Arena(48, 0, 'off')
+  const arena = new MassArena(48, 0, 'off')
   const player = arena.addPlayer({ x: 3000, y: 3000 })
   const input = { ...idleInput, tool: 'wave' } as const
   arena.step(new Map([[player.id, input]]))
@@ -212,7 +220,7 @@ it('rejects a dry cast after cooldown and keeps protection during a refill', () 
 })
 
 it('reserves the metabolic floor across simultaneous ability and tool purchases', () => {
-  const arena = new Arena(119, 0, 'off')
+  const arena = new MassArena(119, 0, 'off')
   const player = arena.addPlayer({ x: 3000, y: 3000 }, speciesRules.predator.unlockMass)
   const price = counterTools.wave.pack.cost
   const minimum = price + arenaConfig.metabolicFloor
@@ -231,7 +239,7 @@ it('reserves the metabolic floor across simultaneous ability and tool purchases'
 })
 
 it('pays for a refill proportionally from all owned cells', () => {
-  const arena = new Arena(91, 0, 'off')
+  const arena = new MassArena(91, 0, 'off')
   const player = arena.addPlayer({ x: 3000, y: 3000 }, 160)
   arena.step(new Map([[player.id, { ...idleInput, split: true }]]))
   const cells = [...player.cells]
@@ -256,7 +264,7 @@ it('interrupts a dash in its windup once and preserves charged cooldown', () => 
 })
 
 it('emits dust and wave at each split cell and applies a single strongest push in the overlap', () => {
-  const a = new Arena(41, 0, 'off'),
+  const a = new MassArena(41, 0, 'off'),
     owner = a.addPlayer({ x: 2000, y: 2000 }, 140)
   a.step(new Map([[owner.id, { ...idleInput, split: true }]]))
   const [left, right] = [...owner.cells]
@@ -296,7 +304,7 @@ it('emits dust and wave at each split cell and applies a single strongest push i
   }
 })
 it('shoots toward an independent cursor from the mass-weighted center after movement', () => {
-  const a = new Arena(41, 0, 'off'),
+  const a = new MassArena(41, 0, 'off'),
     owner = a.addPlayer({ x: 2500, y: 2000 }, 200)
   a.step(new Map([[owner.id, { ...idleInput, split: true }]]))
   const [l, r] = [...owner.cells]

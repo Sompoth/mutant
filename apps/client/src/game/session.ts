@@ -8,7 +8,9 @@ import {
   isCounterTool,
   type CounterTool,
   speciesChoices,
+  packCrystalPrices,
   type Appearance,
+  type ArenaPack,
   type Species,
 } from '@mutant-io/game-config'
 import {
@@ -51,6 +53,7 @@ import type {
   Signal,
   Reaction,
   ClanMark,
+  PackWallet,
 } from '@mutant-io/shared'
 import { reactionEntry, reactionPacks } from '@mutant-io/shared'
 import { regionAt, surveyArena } from './arena-hud'
@@ -92,6 +95,45 @@ export abstract class GameSession {
   readonly appearances = new Map<number, Appearance>()
   /** Clan marks of visible owners, from the host. */
   readonly clans = new Map<number, ClanMark>()
+  /** True with an active scout pass: opponents' mass and cell mass limits are shown. */
+  scout = false
+  /** Cell mass limits of visible opponents, sent by the host to scouts only. */
+  readonly limits = new Map<number, number>()
+  /** Crystals and free pack credits for crystal arenas, from the host. */
+  packWallet: PackWallet | null = null
+  /** Sends a crystal pack purchase to the host. Absent offline, where practice packs are free. */
+  protected requestPack?(pack: ArenaPack): void
+  /** Packs cost crystals in this arena and the host grants them. */
+  get crystalPacks() {
+    return this.world.arena.mode.packCurrency === 'crystals'
+  }
+  /** What one pack costs here, for the HUD. */
+  packCost(pack: ArenaPack, massCost: number) {
+    if (!this.crystalPacks) return massCost + ' mass'
+    if (!this.requestPack) return 'free offline'
+    const credits = this.packWallet?.credits[pack] ?? 0
+    return credits > 0 ? credits + ' free' : packCrystalPrices[pack] + ' crystals'
+  }
+  /** Why a crystal pack cannot be bought now, checked before asking the host. */
+  private crystalPackFailure(pack: ArenaPack) {
+    const failure = this.world.arena.packFailure(this.world.player.id, pack)
+    if (failure || !this.requestPack) return failure
+    if (!this.packWallet) return 'Sign in to buy packs with crystals.'
+    if (!this.packWallet.credits[pack] && this.packWallet.crystals < packCrystalPrices[pack])
+      return 'Needs ' + packCrystalPrices[pack] + ' crystals.'
+    return undefined
+  }
+  private buyCrystalPack(pack: ArenaPack) {
+    const failure = this.crystalPackFailure(pack)
+    if (failure) return this.actionNotice(failure)
+    if (this.requestPack) this.requestPack(pack)
+    else this.world.arena.grantPack(this.world.player.id, pack)
+    this.publish()
+  }
+  /** Opponents' mass is shown offline and to scouts online. */
+  get seesMass() {
+    return !this.network || this.scout
+  }
   readonly guards = new Set<number>()
   confirmMatch?(ready: boolean): void
   moderate?(action: 'kick' | 'ban', id: number): void
@@ -193,6 +235,8 @@ export abstract class GameSession {
           ? survivalZone(arena.size, arena.tick, this.network.match.survival.schedule)
           : undefined,
       arenaSize: arena.size,
+      seesMass: this.seesMass,
+      crystalPacks: this.crystalPacks,
       ...survey,
       bounty: this.standings?.bounty
         ? {
@@ -212,7 +256,10 @@ export abstract class GameSession {
         id,
         ...counterTools[id],
         charges: player.toolCharges[id],
-        purchaseFailure: packMassFailure(center.mass, counterTools[id].pack.cost),
+        purchaseFailure: this.crystalPacks
+          ? this.crystalPackFailure(id)
+          : packMassFailure(center.mass, counterTools[id].pack.cost),
+        costLabel: this.packCost(id, counterTools[id].pack.cost),
         remaining: Math.max(
           0,
           Math.ceil(((player.toolReadyAt[id] ?? 0) - ownerTick) / simulationConfig.ticksPerSecond),
@@ -227,7 +274,12 @@ export abstract class GameSession {
         speciesChoices.map((id) => [id, purchaseFailure(player, id, center.mass)]),
       ),
       refillFailures: Object.fromEntries(
-        speciesChoices.map((id) => [id, abilityPackFailure(player, id, center.mass)]),
+        speciesChoices.map((id) => [
+          id,
+          this.crystalPacks
+            ? this.crystalPackFailure(id)
+            : abilityPackFailure(player, id, center.mass),
+        ]),
       ),
       evolutionAvailable: arena.mode.evolution && !player.species && canEvolve(player),
       unlocked: speciesChoices.filter((id) => canEvolve(player, id)),
@@ -269,6 +321,7 @@ export abstract class GameSession {
         name: speciesRules[id].ability.name,
         charges: player.charges[id] ?? 0,
         cost: speciesRules[id].ability.cost,
+        costLabel: this.packCost(id, speciesRules[id].ability.cost),
         unlockMass: speciesRules[id].unlockMass,
         active: !!active && player.species === id && !player.fieldSpecies,
         cooldown: Math.max(
@@ -277,7 +330,9 @@ export abstract class GameSession {
         ),
         failure:
           arena.mode.abilities && arena.mode.evolution
-            ? castFailure(player, ownerTick + 1, id, center.mass)
+            ? this.crystalPacks && !player.charges[id]
+              ? this.crystalPackFailure(id)
+              : castFailure(player, ownerTick + 1, id, center.mass)
             : 'Abilities are off in this mode.',
       })),
       distortion: this.network?.distortion ?? survey.distortion,
@@ -508,10 +563,18 @@ export abstract class GameSession {
     this.nextEvolution = species
     this.actionQueued()
   }
-  /** One key per ability: equip that form (buying an empty pack from mass) and cast it. */
+  /** One key per ability: equip that form (buying an empty pack) and cast it. */
   castAbility(species: Species) {
     const { arena, player } = this.world
     if (!arena.mode.abilities || !arena.mode.evolution) return
+    // In a crystal arena an empty ability key buys a pack. Online the next press casts it once the
+    // host has granted it; offline the free practice pack is granted and cast at once.
+    if (this.crystalPacks && !player.charges[species]) {
+      if (this.requestPack) return this.buyCrystalPack(species)
+      const failure = arena.packFailure(player.id, species)
+      if (failure) return this.actionNotice(failure)
+      arena.grantPack(player.id, species)
+    }
     const reason = castFailure(player, this.ownerTick + 1, species, groupCenter(player).mass)
     if (reason) return this.actionNotice(reason)
     this.nextEvolution = species
@@ -520,6 +583,7 @@ export abstract class GameSession {
   }
   buyAbility(species: Species) {
     if (!this.world.arena.mode.abilities) return
+    if (this.crystalPacks) return this.buyCrystalPack(species)
     const player = this.world.player
     const failure = abilityPackFailure(player, species, groupCenter(player).mass)
     if (failure) return this.actionNotice(failure)
@@ -532,6 +596,7 @@ export abstract class GameSession {
     if (!this.world.arena.mode.abilities) return
     const { player } = this.world
     if (!player.cells.size) return
+    if (this.crystalPacks) return this.buyCrystalPack(tool)
     const failure = packMassFailure(groupCenter(player).mass, counterTools[tool].pack.cost)
     if (failure) return this.actionNotice(failure)
     if (this.pendingToolPurchases.length < rules.maxBufferedActions) {

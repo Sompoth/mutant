@@ -1,6 +1,13 @@
 import { clanLogos, clanLogosById, clanRules } from '@mutant-io/game-config'
 import type { GroupView } from '@mutant-io/shared'
+import { useEffect, useState } from 'react'
 import { field } from '../../network/social'
+import {
+  formatMoney,
+  readPaymentCatalog,
+  startCheckout,
+  type CommercialOfferView,
+} from '../../network/payments'
 
 /** Downscales a chosen image onto a square canvas and returns it as base64 PNG. */
 async function logoPng(file: File) {
@@ -51,6 +58,33 @@ export function ClanIdentity({
   run: (work: () => Promise<void>, message: string) => void
 }) {
   const owned = new Set(clan.ownedLogos ?? [])
+  const credits = clan.logoCredits ?? 0
+  // The custom-logo offer, when this server sells it to this account.
+  const [offer, setOffer] = useState<CommercialOfferView | null | undefined>(undefined)
+  useEffect(() => {
+    let live = true
+    readPaymentCatalog().then(
+      (c) => {
+        const o = c.enabled
+          ? c.offers.find((x) => x.id === clanRules.customLogoProduct && x.purchasable)
+          : undefined
+        if (live) setOffer(o ?? null)
+      },
+      () => live && setOffer(null),
+    )
+    return () => {
+      live = false
+    }
+  }, [])
+  const buy = (o: CommercialOfferView) => {
+    const price = formatMoney(o.amountMinor, o.currency)
+    if (!window.confirm(`Buy one custom clan logo upload for ${price}? You will go to checkout.`))
+      return
+    run(async () => {
+      const { url } = await startCheckout(o.id, crypto.randomUUID())
+      location.assign(url)
+    }, 'Opening checkout…')
+  }
   return (
     <div className="clan-identity">
       <form
@@ -104,15 +138,22 @@ export function ClanIdentity({
       )}
       <h4>Custom logo</h4>
       <p>
-        Upload your own logo with a Custom Clan Logo purchase from the premium store. Logos appear
-        at once; moderators remove offensive ones. You have {clan.logoCredits ?? 0} upload
-        {clan.logoCredits === 1 ? '' : 's'} available.
+        Each upload needs one Custom Clan Logo purchase. Logos appear at once; moderators remove
+        offensive ones. You have {credits} upload{credits === 1 ? '' : 's'} available.
       </p>
-      {(clan.logoCredits ?? 0) > 0 && (
-        <label className="clan-upload">
-          Upload a logo (PNG, JPEG or WebP)
+      <div className="field-switch">
+        {offer ? (
+          <button onClick={() => buy(offer)}>
+            Buy upload · {formatMoney(offer.amountMinor, offer.currency)}
+          </button>
+        ) : (
+          offer === null && <small>Custom logo uploads are not on sale right now.</small>
+        )}
+        <label className="clan-upload" aria-disabled={credits < 1}>
+          {credits < 1 ? 'Upload logo (buy an upload first)' : 'Upload logo (PNG, JPEG or WebP)'}
           <input
             type="file"
+            disabled={credits < 1}
             accept="image/png,image/jpeg,image/webp"
             onChange={(e) => {
               const file = e.currentTarget.files?.[0]
@@ -125,7 +166,7 @@ export function ClanIdentity({
             }}
           />
         </label>
-      )}
+      </div>
       {clan.customLogo && !clan.logo && (
         <button onClick={() => cmd('clear-custom-logo', {}, 'Custom logo removed.')}>
           Remove custom logo

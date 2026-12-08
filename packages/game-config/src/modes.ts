@@ -35,6 +35,13 @@ export interface GameModeRules {
   readonly rewards: 'public-life' | 'private-history' | 'ranked-placement' | 'none'
   readonly ranked: boolean
   readonly spectators: 'disabled' | 'private-opt-in' | 'eliminated-recap'
+  /** Level and priority raise starting mass and the cell mass limit. See `growthRules`. */
+  readonly growthBoosts: boolean
+  /**
+   * What an arena pack costs: current `mass`, or `crystals` charged by the host from the owner's
+   * account (a free pack credit first). Crystal arenas never sell packs for mass.
+   */
+  readonly packCurrency: 'mass' | 'crystals'
 }
 
 const endless: GameModeRules = {
@@ -56,9 +63,13 @@ const endless: GameModeRules = {
   rewards: 'public-life',
   ranked: false,
   spectators: 'disabled',
+  growthBoosts: true,
+  packCurrency: 'crystals',
 }
 const finite: GameModeRules = {
   ...endless,
+  growthBoosts: false,
+  packCurrency: 'mass',
   name: 'Ranked Duel',
   minPlayers: 2,
   maxPlayers: 2,
@@ -153,11 +164,15 @@ export const gameModes: Readonly<Record<GameMode, Readonly<GameModeRules>>> = Ob
     opponents: 'private-fill',
     rewards: 'private-history',
     spectators: 'private-opt-in',
+    // Friends' rooms keep mass packs: guests often have no account or crystals.
+    packCurrency: 'mass',
   } as const),
   practice: Object.freeze({
     ...endless,
     name: 'Practice',
     maxPlayers: 1,
+    growthBoosts: false,
+    packCurrency: 'mass',
     rewards: 'none',
   } as const),
   'ranked-duel': Object.freeze(duel),

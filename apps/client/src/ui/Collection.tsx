@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import { achievements, cosmeticSlots, type CosmeticSlot } from '@mutant-io/game-config'
+import {
+  achievements,
+  cosmeticSlots,
+  lifeBoostProducts,
+  lifeBoostSlot,
+  type ArenaPack,
+  type CosmeticSlot,
+} from '@mutant-io/game-config'
 import type { GuestProfile } from '@mutant-io/shared'
-import { accountAction, GuestError, logoutGuest, readProfile } from '../network/account'
+import { accountAction, armBoost, GuestError, logoutGuest, readProfile } from '../network/account'
+import { formatMoney } from '../network/payments'
 import { CosmeticPreview } from './CosmeticPreview'
+import { prizeLabel } from './LoginWheel'
 
 function currency(amount: number, unit: 'coin' | 'crystal' = 'coin') {
   return amount + ' ' + unit + (amount === 1 ? '' : 's')
@@ -91,6 +100,69 @@ export function Collection({
               Refresh
             </button>
           </div>
+          {profile.growth && (
+            <p className="growth-boost" aria-label="Endless growth boost">
+              Endless boost · Level {profile.growth.level} · Priority {profile.growth.priority}:
+              start at <b>{profile.growth.startMass}</b> mass, cells grow to{' '}
+              <b>{profile.growth.cellMassLimit.toLocaleString()}</b>.
+              {profile.growth.nextPriorityMinor !== null &&
+                ` Priority ${profile.growth.priority + 1} at ${formatMoney(profile.growth.nextPriorityMinor, 'usd')} of purchases.`}{' '}
+              Ranked and team modes stay equal for everyone.
+            </p>
+          )}
+          {profile.premium && (
+            <section className="premium-play" aria-label="Scout pass and life boosts">
+              <p>
+                {profile.premium.scoutUntil
+                  ? 'Scout pass until ' +
+                    new Date(profile.premium.scoutUntil).toLocaleString() +
+                    ': you see opponents’ mass and cell mass limit in Endless.'
+                  : 'No scout pass: opponents show no mass. Scout passes are in the store.'}
+              </p>
+              <ul>
+                {lifeBoostProducts
+                  .filter((b) => (profile.premium!.boosts.uses[b.id] ?? 0) > 0)
+                  .map((b) => {
+                    const slotId = lifeBoostSlot(b.id)
+                    const armed = profile.premium!.boosts.armed[slotId] === b.id
+                    return (
+                      <li key={b.id}>
+                        <span>
+                          {b.name} · {profile.premium!.boosts.uses[b.id]} left
+                        </span>
+                        <button
+                          aria-pressed={armed}
+                          disabled={busy}
+                          onClick={() =>
+                            void update(async () => {
+                              await armBoost(slotId, armed ? null : b.id)
+                              return readProfile()
+                            })
+                          }
+                        >
+                          {armed ? 'Armed for next life' : 'Arm'}
+                        </button>
+                      </li>
+                    )
+                  })}
+              </ul>
+              {profile.packCredits && Object.keys(profile.packCredits).length > 0 && (
+                <p aria-label="Free pack credits">
+                  Free pack credits:{' '}
+                  {Object.entries(profile.packCredits)
+                    .map(
+                      ([pack, n]) =>
+                        prizeLabel({ kind: 'pack', pack: pack as ArenaPack }) + ' ×' + n,
+                    )
+                    .join(', ')}
+                  . Endless spends them before crystals.
+                </p>
+              )}
+              {!lifeBoostProducts.some((b) => (profile.premium!.boosts.uses[b.id] ?? 0) > 0) && (
+                <p>No life boosts. Head Start and Growth Surge are single-use store items.</p>
+              )}
+            </section>
+          )}
           <nav aria-label="Collection sections">
             {(['Inventory', 'Profile'] as const).map((t) => (
               <button

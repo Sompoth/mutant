@@ -170,10 +170,16 @@ export class Profiles {
     }
   }
   async search(owner: string, query: string) {
+    query = query.trim().replace(/^@/, '').toLowerCase()
     if (!/^[a-z][a-z0-9_]{1,19}$/.test(query)) return []
+    // Public profiles match by prefix. Any player who accepts requests matches by exact username,
+    // so a private profile can still be found by someone who knows the name.
     return (
       await this
-        .sql`select username,label,avatar from social_players p where not restricted and visibility='public' and account<>${owner} and starts_with(username,${query}) and not exists(select 1 from blocks where (actor=p.account and target=${owner}) or (target=p.account and actor=${owner})) order by username limit 20`
+        .sql`select username,label,avatar from social_players p where not restricted and account<>${owner}
+        and ((visibility='public' and starts_with(username,${query})) or (username=${query} and accept_requests))
+        and not exists(select 1 from blocks where (actor=p.account and target=${owner}) or (target=p.account and actor=${owner}))
+        order by username<>${query},username limit 20`
     ).map(card)
   }
   async history(owner: string, mode: string | null, cursor: string | null, take = 12) {

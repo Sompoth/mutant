@@ -1,16 +1,22 @@
+import { MassArena } from './mass-arena.js'
 import { expect, it, vi } from 'vitest'
-import { Arena, idleInput } from '@mutant-io/simulation'
+import { idleInput } from '@mutant-io/simulation'
 import { testDatabase } from './database.js'
 import { ArenaPeer } from './peer.js'
 import { createGameServer } from '../src/server.js'
 
 it('keeps a guest life through reconnect, hides equipment during stealth, and saves each death or departure once', async () => {
   const db = await testDatabase(),
-    arena = new Arena(431, 0)
+    arena = new MassArena(431, 0)
   const game = createGameServer({
     handleSignals: false,
     progression: db.service,
-    arena: { createWorld: () => arena, populationTarget: 0, protectionSeconds: 0 },
+    arena: {
+      packCurrency: 'mass',
+      createWorld: () => arena,
+      populationTarget: 0,
+      protectionSeconds: 0,
+    },
   })
   await game.multiplayer.listen(0, '127.0.0.1')
   const address = game.httpServer.address()

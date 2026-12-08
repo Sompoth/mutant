@@ -26,6 +26,9 @@ export class ArenaPeer {
   readonly events: ArenaEvent[] = []
   readonly looks = new Map<number, Appearance>()
   readonly clans = new Map<number, ClanMark | undefined>()
+  /** Cell mass limits the host sent to this owner as a scout. */
+  readonly limits = new Map<number, number>()
+  scout = false
   team: TeamView | undefined
   readonly calls: TeamCall[] = []
   match: MatchState | undefined
@@ -62,8 +65,11 @@ export class ArenaPeer {
         this.bodies.clear()
         this.looks.clear()
         this.clans.clear()
+        this.limits.clear()
+        this.scout = frame.scout === true
         this.seq = frame.ack
       }
+      for (const [id, limit] of frame.limits ?? []) this.limits.set(id, limit)
       for (const id of frame.removed) this.bodies.delete(id)
       this.visibleOwners.clear()
       for (const body of frame.bodies) {
@@ -161,6 +167,11 @@ export class ArenaPeer {
       this.room.send('wave-controls', [this.frame!.self.bornAt, packControls([frame])])
     else this.room.send('input', frame)
     return this.seq
+  }
+  visible(owner: number) {
+    for (const body of this.bodies.values())
+      if (body.kind === 'cell' && body.owner === owner) return true
+    return false
   }
   respawn() {
     this.room.send('respawn', ARENA_PROTOCOL)

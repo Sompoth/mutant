@@ -14,10 +14,10 @@ function slotStatus(state: View, slot: Slot) {
   if (state.peak < slot.unlockMass) return 'Unlocks at ' + slot.unlockMass
   if (slot.cooldown > 0) return 'Cooldown ' + slot.cooldown + 's'
   if (slot.charges > 0) return usesLabel(slot.charges) + ' left'
-  return slot.cost + ' mass'
+  return slot.costLabel
 }
 
-/** One button per ability, each on its own fixed key. An empty pack is bought from mass on cast. */
+/** One button per ability, each on its own fixed key. An empty pack is bought (mass or crystals) on press. */
 export function AbilityBar({ state, cast }: { state: View; cast: (id: Slot['id']) => void }) {
   const keys = state.mode === 'wasd' ? wasdAbilityKeys : abilityKeys
   return (

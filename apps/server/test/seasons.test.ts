@@ -358,6 +358,9 @@ it(
       const earned = await db.repo.profile(owner)
       // This test owns an isolated schema. These are exactly the additions made by migrations 14, 13 and 12.
       await dropShopSchema(db.sql)
+      // Migration 29 extends login_claims; it reruns after migration 13 recreates the table.
+      await db.sql`drop table arena_pack_purchases, arena_pack_credits`
+      await db.sql`delete from schema_versions where version=29`
       await db.sql`drop table login_claims, mission_rewards, mission_assignments`
       await db.sql`drop index life_account_end`
       await db.sql`alter table life_receipts drop column counters, drop column event_kinds`

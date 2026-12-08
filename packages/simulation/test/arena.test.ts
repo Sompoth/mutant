@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arenaConfig as rules } from '@mutant-io/game-config'
+import { arenaConfig as rules, gameModes } from '@mutant-io/game-config'
 import {
   Arena,
   groupCenter,
@@ -29,9 +29,19 @@ function firstCell(player: Player) {
 function checkMass(arena: Arena) {
   let mass = 0
   for (const entity of arena.entities.values()) mass += entity.mass
-  const { spawned, adjusted, decayed, expired, departed, abilitySpent, toolSpent } = arena.massFlow
+  const {
+    spawned,
+    adjusted,
+    decayed,
+    expired,
+    departed,
+    abilitySpent,
+    toolSpent,
+    capped,
+    boosted,
+  } = arena.massFlow
   expect(mass).toBeCloseTo(
-    spawned + adjusted - decayed - expired - departed - abilitySpent - toolSpent,
+    spawned + adjusted + boosted - decayed - expired - departed - abilitySpent - toolSpent - capped,
     8,
   )
 }
@@ -511,5 +521,98 @@ describe('actions and life cycle', () => {
     expect(player.diedAt).toBe(deathTick)
     expect(player.cells.size).toBe(0)
     checkMass(arena)
+  })
+})
+
+describe('Endless growth boosts', () => {
+  it('derives starting mass and cell limits from level and priority, Endless only', async () => {
+    const { gameModes, growthBoost, growthRules, priorityFor } = await import(
+      '@mutant-io/game-config'
+    )
+    expect(growthBoost(1, 0)).toEqual({
+      level: 1,
+      priority: 0,
+      startMass: rules.startMass,
+      cellMassLimit: growthRules.baseCellMassLimit,
+    })
+    const high = growthBoost(200, 9)
+    expect(high.priority).toBe(5)
+    expect(high.startMass).toBe(rules.startMass + 30 + 5 * growthRules.startMassPerPriority)
+    expect(high.cellMassLimit).toBe(growthRules.baseCellMassLimit + 1500 + 5 * 250)
+    expect(growthBoost(5, 2).startMass).toBeGreaterThan(growthBoost(3, 2).startMass)
+    expect(growthBoost(5, 2).cellMassLimit).toBeGreaterThan(growthBoost(5, 1).cellMassLimit)
+    expect([0, 499, 500, 1999, 2000, 25_000, 1e9].map(priorityFor)).toEqual([0, 0, 1, 1, 2, 5, 5])
+    const boosted = Object.entries(gameModes)
+      .filter(([, m]) => m.growthBoosts)
+      .map(([id]) => id)
+    expect(boosted.sort()).toEqual(['endless', 'private'])
+    const duel = new Arena(3, 0, 'off', gameModes['ranked-duel'])
+    const equal = duel.addBoostedPlayer(origin, high)
+    expect(equal.cellMassLimit).toBeUndefined()
+    expect(firstCell(equal).mass).toBe(gameModes['ranked-duel'].startingMass)
+  })
+
+  it('trims cells above the owner limit, accounts for it and restarts lives at the boosted mass', () => {
+    const arena = new Arena(5, 0)
+    const player = arena.addBoostedPlayer(origin, { startMass: 70, cellMassLimit: 500 })
+    expect(firstCell(player).mass).toBe(70)
+    checkMass(arena)
+    arena.setPlayerMass(player.id, 900)
+    run(arena, 1, player)
+    expect(firstCell(player).mass).toBeLessThanOrEqual(500)
+    expect(arena.massFlow.capped).toBeGreaterThan(0)
+    checkMass(arena)
+    // A split owner may exceed the limit in total, never per cell.
+    arena.setPlayerMass(player.id, 480)
+    run(arena, 1, player, split)
+    expect(player.cells.size).toBe(2)
+    arena.setPlayerMass(player.id, 1200)
+    run(arena, 1, player)
+    for (const cell of player.cells) expect(cell.mass).toBeLessThanOrEqual(500)
+    checkMass(arena)
+    // A larger rival ends the life; the next one starts at the boosted mass again.
+    arena.setPlayerMass(player.id, 60)
+    player.protectedUntil = 0
+    for (const cell of [...player.cells]) arena.addPlayer(cell, 300)
+    run(arena, 1)
+    expect(player.cells.size).toBe(0)
+    expect(arena.respawn(player.id)).toBe(true)
+    expect(firstCell(player).mass).toBe(70)
+    expect(player.peakMass).toBe(70)
+  })
+
+  it('applies one-time life boosts to a single life and accounts for the extra food mass', () => {
+    const arena = new Arena(6, 0)
+    const player = arena.addBoostedPlayer(
+      origin,
+      { startMass: 70, cellMassLimit: 1500 },
+      { startMass: 1000, foodGrowth: 3 },
+    )
+    expect(firstCell(player).mass).toBe(1000)
+    expect(player.foodGrowth).toBe(3)
+    const cell = firstCell(player)
+    const food = arena.addFood({ x: cell.x, y: cell.y })
+    run(arena, 1, player)
+    expect(arena.entities.has(food.id)).toBe(false)
+    expect(arena.massFlow.boosted).toBeCloseTo(food.mass * 2, 8)
+    checkMass(arena)
+    // The boost does not carry into the next life, and a start above the limit is held to it.
+    player.protectedUntil = 0
+    for (const c of [...player.cells]) arena.addPlayer(c, 1400)
+    run(arena, 1)
+    expect(player.cells.size).toBe(0)
+    expect(arena.respawn(player.id, undefined, { startMass: 2000 })).toBe(true)
+    expect(firstCell(player).mass).toBe(1500)
+    expect(player.foodGrowth).toBeUndefined()
+    checkMass(arena)
+    // Modes without growth boosts ignore life boosts.
+    const duel = new Arena(7, 0, 'off', gameModes['ranked-duel'])
+    const plain = duel.addBoostedPlayer(
+      origin,
+      { startMass: 70, cellMassLimit: 1500 },
+      { startMass: 1000, foodGrowth: 5 },
+    )
+    expect(firstCell(plain).mass).toBe(gameModes['ranked-duel'].startingMass)
+    expect(plain.foodGrowth).toBeUndefined()
   })
 })

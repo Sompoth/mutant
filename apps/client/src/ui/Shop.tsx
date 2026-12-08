@@ -304,8 +304,9 @@ export function Shop({
           prices are shown in US dollars.
         </small>
         <p className="shop-fairness">
-          <Icon name="scope" size={15} /> Cosmetic only: no design or purchase changes size, speed,
-          mass, collisions, abilities or matchmaking.
+          <Icon name="scope" size={15} /> Designs are cosmetic. Real-money purchases raise your
+          priority level, which adds starting mass and a higher cell mass limit in Endless arenas
+          only. Ranked and team modes stay equal for everyone.
         </p>
       </div>
       {view && (

@@ -3,7 +3,7 @@
  * Raise `commercialPolicyVersion` whenever their text changes. Live payments refuse to start until
  * the owner has reviewed this exact version and set `COMMERCIAL_POLICIES_APPROVED` to it.
  */
-export const commercialPolicyVersion = '2026-12-07'
+export const commercialPolicyVersion = '2026-12-08'
 
 export const policyPages = [
   { id: 'terms', path: '/terms.html', title: 'Terms of Service' },

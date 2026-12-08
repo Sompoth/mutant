@@ -1,8 +1,8 @@
 import { ArenaLife, EventCredits } from './progression/arena-life.js'
 import { MissionWatch } from './progression/mission-watch.js'
 import type { ProgressionService } from './progression/service.js'
-import type { Admission, ProgressRepository } from './progression/contracts.js'
-import type { Appearance } from '@mutant-io/game-config'
+import { AccountError, type Admission, type ProgressRepository } from './progression/contracts.js'
+import { growthBoost, isArenaPack, type Appearance } from '@mutant-io/game-config'
 import type { ClanMark, SaveStatus, SeasonEventNotice } from '@mutant-io/shared'
 import type { RankedQueue, RankedAllocation } from './ranked/queue.js'
 import { MatchLifecycle } from './match-lifecycle.js'
@@ -50,6 +50,7 @@ import {
   isPhased,
   isHidden,
   ticksFor,
+  type LifeBoost,
   type Player,
   type PlayerInput,
 } from '@mutant-io/simulation'
@@ -117,6 +118,8 @@ export interface ArenaRoomOptions {
   unratedDuelEnabled?: boolean
   previewModes?: readonly CompetitiveMode[]
   createWorld?: (mode: GameModeRules) => Arena
+  /** `mass` sells Endless packs for mass, as before crystal packs. Default: the mode's currency. */
+  packCurrency?: 'mass' | 'crystals'
   onMatchResult?: (result: Readonly<MatchResult>) => void | Promise<void>
   onSnapshotBatch?: (durationMs: number) => void
   onTick?: (durationMs: number, world: Arena) => void
@@ -160,6 +163,12 @@ interface Seat {
   progress: SaveStatus
   sentProgress?: SaveStatus
   sentLooks: Map<number, Look>
+  /** Cell mass limits of visible owners last sent to a scout. */
+  sentLimits?: Map<number, number>
+  /** A life boost purchase is being charged before this respawn. */
+  respawning?: boolean
+  /** A crystal pack purchase is in flight. */
+  buyingPack?: boolean
   player: Player
   name: string
   link: Client | null
@@ -209,13 +218,18 @@ export function arenaRoom(
         : modeId === 'duo-battle' && options.duoRoundSeconds
           ? { ...gameModes[modeId], durationSeconds: options.duoRoundSeconds }
           : gameModes[modeId]
-  const mode =
+  const timed =
     preset.duel && options.duelRoundSeconds !== undefined
       ? {
           ...preset,
           durationSeconds: Math.min(duelConfig.roundSeconds, Math.max(1, options.duelRoundSeconds)),
         }
       : preset
+  // Operators may sell Endless packs for mass instead of crystals. Mass modes stay mass.
+  const mode =
+    options.packCurrency === 'mass' && timed.packCurrency === 'crystals'
+      ? { ...timed, packCurrency: 'mass' as const }
+      : timed
   const grace = mode.duel
     ? (options.duelReconnectSeconds ?? duelConfig.reconnectSeconds)
     : (options.graceSeconds ?? net.graceSeconds)
@@ -566,6 +580,8 @@ export function arenaRoom(
         if (this.match && mode.duel === 'ai')
           for (const id of this.bots.members.keys()) this.match.confirm(id, true)
         this.syncMatch()
+        if (mode.packCurrency === 'crystals' && s.admission?.packs)
+          client.send('pack-wallet', s.admission.packs)
         s.standingsRevision = -1
         s.blockedSince = undefined
         this.sendFrame(s)
@@ -635,6 +651,53 @@ export function arenaRoom(
         )
           client.send('pong', nonce)
       })
+      // Crystal arenas: the host pays for a pack from the account, then grants it to the owner.
+      if (mode.packCurrency === 'crystals')
+        this.onMessage('buy-pack', (client, value: unknown) => {
+          const s = this.seat(client)
+          if (!s?.ready || s.buyingPack || !value || typeof value !== 'object') return
+          const { v, pack } = value as { v?: unknown; pack?: unknown }
+          if (v !== ARENA_PROTOCOL || !isArenaPack(pack)) return
+          const account = s.admission?.account
+          const buy = progression?.repo.buyArenaPack?.bind(progression.repo)
+          if (!account || !buy || !progression) {
+            client.send('notice', 'Sign in to buy packs with crystals.')
+            return
+          }
+          const failure = this.arena.packFailure(s.player.id, pack)
+          if (failure) {
+            client.send('notice', failure)
+            return
+          }
+          s.buyingPack = true
+          const repo = progression.repo
+          void buy(account, pack)
+            .then(async (paid) => {
+              const wallet = paid.wallet
+              if (
+                this.seats.get(client.sessionId) !== s ||
+                this.arena.grantPack(s.player.id, pack)
+              ) {
+                // The owner died or left while paying: the pack returns as a free credit.
+                await repo.returnArenaPack?.(account, paid.id)
+                wallet.credits[pack] = (wallet.credits[pack] ?? 0) + 1
+                s.link?.send('notice', 'The pack was kept as a free credit.')
+              }
+              if (s.admission) s.admission.packs = wallet
+              s.link?.send('pack-wallet', wallet)
+            })
+            .catch((error: unknown) => {
+              s.link?.send(
+                'notice',
+                error instanceof AccountError
+                  ? error.message
+                  : 'Purchases are unavailable. Retry shortly.',
+              )
+            })
+            .finally(() => {
+              s.buyingPack = false
+            })
+        })
       this.onMessage('respawn', (client, v: unknown) => {
         const s = this.seat(client)
         if (
@@ -644,14 +707,37 @@ export function arenaRoom(
           s.player.diedAt === null
         )
           return
-        if (this.arena.respawn(s.player.id)) {
-          this.protect(s)
-          s.analytics?.respawned(this.arena)
-          this.beginLife(s)
-          s.botCellsEaten = 0
-          s.view.baseline = true
-          this.spawnCue(s.player)
-        } else client.send('notice', 'No clear spawn location. Try again.')
+        const respawn = (life?: LifeBoost) => {
+          if (this.seat(client) !== s || s.player.diedAt === null) return false
+          if (this.arena.respawn(s.player.id, undefined, life)) {
+            this.protect(s)
+            s.analytics?.respawned(this.arena)
+            this.beginLife(s)
+            s.botCellsEaten = 0
+            s.view.baseline = true
+            this.spawnCue(s.player)
+            return true
+          }
+          client.send('notice', 'No clear spawn location. Try again.')
+          return false
+        }
+        // Armed one-time boosts are charged first; a life that cannot begin gives them back.
+        if (!s.admission || !mode.growthBoosts || !progression?.repo.useLifeBoosts) {
+          respawn()
+          return
+        }
+        if (s.respawning) return
+        s.respawning = true
+        const account = s.admission.account
+        void this.lifeBoost(account)
+          .then(async (life) => {
+            if (!respawn(life.boost) && life.uses.length)
+              await progression.repo.restoreLifeBoosts?.(account, life.uses)
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            s.respawning = false
+          })
       })
       this.onMessage('*', (client) => {
         this.seat(client)
@@ -922,7 +1008,10 @@ export function arenaRoom(
       }
       if (frame.baseline && eventTools && this.privateRules?.frequency !== 'off')
         frame.eventTools = true
-      if (frame.baseline) seat.sentLooks.clear()
+      if (frame.baseline) {
+        seat.sentLooks.clear()
+        if (mode.abilities) frame.packCurrency = mode.packCurrency
+      }
       for (const id of seat.sentLooks.keys())
         if (!seat.view.visibleOwners.has(id)) seat.sentLooks.delete(id)
       for (const id of seat.view.visibleOwners) {
@@ -931,6 +1020,21 @@ export function arenaRoom(
           if (Object.keys(look.equipped).length || look.clan || seat.sentLooks.has(id))
             (frame.appearances ??= []).push({ id, ...look })
           seat.sentLooks.set(id, look)
+        }
+      }
+      // Only scouts receive other owners' cell mass limits, which their size does not reveal.
+      if (seat.admission?.scout) {
+        const sent = (seat.sentLimits ??= new Map())
+        if (frame.baseline) {
+          sent.clear()
+          frame.scout = true
+        }
+        for (const id of sent.keys()) if (!seat.view.visibleOwners.has(id)) sent.delete(id)
+        for (const id of seat.view.visibleOwners) {
+          const limit = this.arena.players.get(id)?.cellMassLimit
+          if (id === seat.player.id || limit === undefined || sent.get(id) === limit) continue
+          ;(frame.limits ??= []).push([id, limit])
+          sent.set(id, limit)
         }
       }
       if (progression && (frame.baseline || seat.sentProgress !== seat.progress)) {
@@ -1398,7 +1502,13 @@ export function arenaRoom(
                   net.nearSpawnRange,
                 )
       if (!point) throw new Error('Arena has no clear spawn location.')
-      const player = this.arena.addPlayer(point)
+      // Endless arenas grant the account's level and priority boost; other modes ignore it.
+      const life = admission ? await this.lifeBoost(admission.account) : { uses: [] }
+      const player = this.arena.addBoostedPlayer(
+        point,
+        growthBoost(admission?.growth?.level ?? 1, admission?.growth?.priority ?? 0),
+        life.boost,
+      )
       const s: Seat = {
         ...(spawnSector !== undefined ? { spawnSector } : {}),
         ...(admission ? { admission } : {}),
@@ -1465,6 +1575,19 @@ export function arenaRoom(
       this.beginLife(s)
       this.protect(s)
       this.spawnCue(s.player)
+    }
+    /** Spends the account's armed one-time boosts for an Endless life that is about to begin. */
+    private async lifeBoost(
+      account: string,
+    ): Promise<{ boost?: LifeBoost; uses: readonly string[] }> {
+      if (!mode.growthBoosts || !progression?.repo.useLifeBoosts) return { uses: [] }
+      try {
+        const { used, uses, ...boost } = await progression.repo.useLifeBoosts(account)
+        return used.length ? { boost, uses } : { uses: [] }
+      } catch {
+        // Nothing was charged; the life starts without its boost.
+        return { uses: [] }
+      }
     }
     private publishStandings() {
       const seats = [...this.seats.values()]

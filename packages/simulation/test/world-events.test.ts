@@ -1,3 +1,4 @@
+import { gameModes } from '@mutant-io/game-config'
 import { describe, it, expect } from 'vitest'
 import {
   arenaConfig as rules,
@@ -15,6 +16,13 @@ import {
   type Food,
   type Player,
 } from '../src/index.js'
+
+/** Packs here cost mass, as in competitive modes. Endless packs cost crystals and are host-granted. */
+class MassArena extends Arena {
+  constructor(seed: number, food?: number, events?: 'standard' | 'frequent' | 'off') {
+    super(seed, food, events, { ...gameModes.endless, packCurrency: 'mass' })
+  }
+}
 
 const center = { x: 6000, y: 6000 }
 function advance(a: Arena, to: number) {
@@ -40,9 +48,9 @@ const gold = (a: Arena) =>
 
 describe('world events on the host clock', () => {
   it('uses the selected private-room event frequency on the authoritative clock', () => {
-    const standard = new Arena(51, 0),
-      frequent = new Arena(51, 0, 'frequent'),
-      off = new Arena(51, 0, 'off')
+    const standard = new MassArena(51, 0),
+      frequent = new MassArena(51, 0, 'frequent'),
+      off = new MassArena(51, 0, 'off')
     const deadline = frequent.worldEvents.state.until
     expect(
       Math.abs(deadline - standard.worldEvents.state.until * clock.frequentIntervalScale),
@@ -56,7 +64,7 @@ describe('world events on the host clock', () => {
   })
   it('replays bounded, non-overlapping alternation every three to five minutes with the advertised warning and duration', () => {
     function cycle(seed: number) {
-      const a = new Arena(seed, 0),
+      const a = new MassArena(seed, 0),
         timeline = []
       let last = 0,
         lastKind
@@ -92,7 +100,7 @@ describe('world events on the host clock', () => {
     expect(cycle(431)).not.toEqual(cycle(142))
   })
   it('credits only actual gold once and preserves the ordinary food target, cap, lifetime and mass ledger', () => {
-    const a = new Arena(233, 12),
+    const a = new MassArena(233, 12),
       events = a.worldEvents
     const one = a.addPlayer(center),
       two = a.addPlayer({ x: 1000, y: 1000 })
@@ -135,7 +143,7 @@ describe('world events on the host clock', () => {
     expect(events.report(one.id)).toBeNull()
   })
   it('clears expired effects and food after natural completion and cancellation across repeated cycles', () => {
-    const a = new Arena(717, 0)
+    const a = new MassArena(717, 0)
     for (let i = 0; i < 48; i++) {
       expect(a.worldEvents.trigger(a, i % 2 ? 'black-hole' : 'golden-rain', center)).toBe(true)
       phase(a)
@@ -161,7 +169,7 @@ describe('world events on the host clock', () => {
     ledger(a)
   })
   it('accelerates inward with falloff, caps displacement, moves food and pellets and leaves hazards and protected spawns safe', () => {
-    const a = new Arena(18, 0),
+    const a = new MassArena(18, 0),
       e = a.worldEvents,
       h = config['black-hole']
     const fresh = a.addPlayer({ x: 2000, y: 2000 })
@@ -207,7 +215,7 @@ describe('world events on the host clock', () => {
   it.each([40, 1200])(
     'lets a %s-mass organism leave the core and the attraction field under normal steering',
     (mass) => {
-      const a = new Arena(7, 0),
+      const a = new MassArena(7, 0),
         e = a.worldEvents
       e.trigger(a, 'black-hole', center)
       phase(a)
@@ -224,7 +232,7 @@ describe('world events on the host clock', () => {
   it.each(['titan', 'phantom', 'predator'] as const)(
     'applies the same field during %s abilities and counts exposure once per owner and tick',
     (species) => {
-      const a = new Arena(33, 0),
+      const a = new MassArena(33, 0),
         e = a.worldEvents
       e.trigger(a, 'black-hole', center)
       phase(a)
@@ -246,7 +254,7 @@ describe('world events on the host clock', () => {
     },
   )
   it('retains almost 89 percent of a starting group after a minute without food', () => {
-    const a = new Arena(1, 0),
+    const a = new MassArena(1, 0),
       p = a.addPlayer(center)
     advance(a, ticksFor(60))
     expect(groupCenter(p).mass).toBeCloseTo(40 * (1 - 0.002) ** 60, 8)
@@ -255,7 +263,7 @@ describe('world events on the host clock', () => {
 })
 
 it('requires three actual treasure drops and expires stock on cancellation', () => {
-  const a = new Arena(21, 0)
+  const a = new MassArena(21, 0)
   a.worldEvents.trigger(a, 'treasure-zone', center)
   phase(a)
   const p = a.addPlayer(center)
@@ -271,7 +279,7 @@ it('requires three actual treasure drops and expires stock on cancellation', () 
   ledger(a)
 })
 it('defeats the boss only with real spent pellets and credits contributors', () => {
-  const a = new Arena(21, 0)
+  const a = new MassArena(21, 0)
   a.worldEvents.trigger(a, 'world-boss', center)
   phase(a)
   const p = a.addPlayer({ x: center.x - 165, y: center.y }, 300)
@@ -283,7 +291,7 @@ it('defeats the boss only with real spent pellets and credits contributors', () 
   ledger(a)
 })
 it('requires a contributor to survive through the boss defeat', () => {
-  const arena = new Arena(21, 0)
+  const arena = new MassArena(21, 0)
   arena.worldEvents.trigger(arena, 'world-boss', center)
   phase(arena)
   const position = { x: center.x - 165, y: center.y }
@@ -307,7 +315,7 @@ it('requires a contributor to survive through the boss defeat', () => {
   ledger(arena)
 })
 it('transits a living group once, denies occupied exits and preserves mass and index', () => {
-  const a = new Arena(21, 0)
+  const a = new MassArena(21, 0)
   a.worldEvents.trigger(a, 'portals', center)
   phase(a)
   const exit = a.worldEvents.state.exit!,
@@ -329,7 +337,7 @@ it('transits a living group once, denies occupied exits and preserves mass and i
   ledger(a)
 })
 it('counts one owner regardless of cells and requires consecutive uncontested capture', () => {
-  const a = new Arena(1, 0)
+  const a = new MassArena(1, 0)
   a.worldEvents.trigger(a, 'king-arena', center)
   phase(a)
   const p = a.addPlayer({ x: center.x - 130, y: center.y }),

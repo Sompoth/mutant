@@ -1,4 +1,12 @@
 import { clanMark } from '../social/clan-identity.js'
+import { buyArenaPack, packWallet, returnArenaPack } from './arena-packs.js'
+import {
+  armLifeBoost,
+  lifeBoosts,
+  restoreLifeBoosts,
+  scoutUntil,
+  useLifeBoosts,
+} from './premium-play.js'
 import {
   claimAllMissions,
   claimLogin,
@@ -31,6 +39,9 @@ import {
   achievements,
   seasonDefaults,
   xpLevel,
+  growthBoost,
+  growthRules,
+  priorityFor,
   duelConfig,
   fieldLimits,
   fieldRewards,
@@ -85,6 +96,21 @@ async function appearance(
   )
     rows = rows.filter((r) => !requiresMembership(String(r.item)))
   return Object.fromEntries(rows.map((row) => [row.slot, row.item]))
+}
+/**
+ * Net US cents of the account's completed real-money purchases in one payment mode: paid or
+ * fulfilled orders, less their succeeded refunds. Refunded, disputed and charged-back orders do not
+ * count. Sandbox purchases count only on a sandbox server, live purchases only on a live one.
+ */
+export async function netSpend(
+  db: TransactionSql | Sql,
+  account: string,
+  mode: 'sandbox' | 'live',
+) {
+  const [row] = await db`select coalesce(sum(o.amount_minor
+    - (select coalesce(sum(r.amount_minor),0) from payment_refunds r where r.order_id=o.id and r.status='succeeded')),0)::int as spent
+    from payment_orders o where o.account=${account} and o.mode=${mode} and o.currency='usd' and o.status in ('paid','fulfilled')`
+  return Math.max(0, Number(row?.spent ?? 0))
 }
 async function validatedStats(tx: TransactionSql, account: string) {
   const [s] = await tx`select count(*)::int as lives, coalesce(sum(seconds),0)::int as seconds,
@@ -210,9 +236,28 @@ export class PostgresProgress implements ProgressRepository {
         sessionDigest: String(row.digest),
         ...(row.authenticated_at ? { expiresAt: new Date(row.expires_at).getTime() } : {}),
         appearance: await appearance(tx, account, this.now()),
+        growth: await this.growth(tx, account).then(({ level, priority }) => ({ level, priority })),
+        ...((await scoutUntil(tx, account, this.now())) ? { scout: true } : {}),
+        packs: await packWallet(tx, account),
         ...(await clanMark(tx, account).then((clan) => (clan ? { clan } : {}))),
       }
     })
+  }
+  async buyArenaPack(account: string, pack: unknown) {
+    return buyArenaPack(this.sql, account, pack, this.now())
+  }
+  async returnArenaPack(account: string, purchase: string) {
+    return returnArenaPack(this.sql, account, purchase, this.now())
+  }
+  async useLifeBoosts(account: string) {
+    return useLifeBoosts(this.sql, account, this.now())
+  }
+  async restoreLifeBoosts(account: string, uses: readonly string[]) {
+    return restoreLifeBoosts(this.sql, account, uses)
+  }
+  async armLifeBoost(account: string, slot: unknown, product: unknown) {
+    await this.transact((tx) => armLifeBoost(tx, account, slot, product))
+    return lifeBoosts(this.sql, account)
   }
   async recordDuel(duel: CompetitiveReceipt) {
     if (duel.kind !== 'duel' || duel.season !== undefined) {
@@ -266,6 +311,21 @@ export class PostgresProgress implements ProgressRepository {
       login: await loginView(tx, account, now),
     }
   }
+  /** Payment mode whose purchases raise priority. Null while payments are disabled: no priority. */
+  paymentMode: 'sandbox' | 'live' | null = null
+  /** The account's Endless growth boost from its level and net spending. */
+  async growth(db: TransactionSql | Sql, account: string) {
+    const [x] =
+      await db`select coalesce(sum(permanent),0)::bigint as xp from xp_events where account=${account}`
+    const level = xpLevel(Number(x?.xp ?? 0), seasonDefaults.accountCurve).level
+    const spentMinor = this.paymentMode ? await netSpend(db, account, this.paymentMode) : 0
+    const priority = priorityFor(spentMinor)
+    return {
+      ...growthBoost(level, priority),
+      spentMinor,
+      nextPriorityMinor: growthRules.priorityThresholdsMinor[priority] ?? null,
+    }
+  }
   async profile(account: string): Promise<GuestProfile> {
     await this.ready()
     return this.sql.begin('isolation level repeatable read read only', async (tx) => {
@@ -290,6 +350,12 @@ export class PostgresProgress implements ProgressRepository {
         ...progress,
         owned: inventory.map((i) => String(i.item)),
         developmentGrants: false,
+        growth: await this.growth(tx, account),
+        premium: {
+          scoutUntil: (await scoutUntil(tx, account, now))?.toISOString() ?? null,
+          boosts: await lifeBoosts(tx, account),
+        },
+        packCredits: (await packWallet(tx, account)).credits,
       }
     })
   }

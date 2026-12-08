@@ -345,6 +345,13 @@ export async function fulfillProduct(sql: Sql, f: ProductFulfillment) {
  * As `fulfillProduct`, inside the caller's transaction, so a payment order can record its own
  * fulfillment in the same commit. Locks the profile row.
  */
+async function scoutStart(tx: TransactionSql, account: string, at: Date, source: string) {
+  const [row] = await tx`select max(g.ends_at) as until from entitlement_grants g
+    where g.account=${account} and g.product like 'scout.%' and g.source<>${source}
+      and not exists(select 1 from entitlement_revocations r where r.source=g.source)`
+  const until = row?.until ? new Date(row.until as Date) : null
+  return until && until > at ? until : at
+}
 export async function fulfillProductIn(tx: TransactionSql, f: ProductFulfillment) {
   if (f.product.startsWith('battle-pass.'))
     return grantPremiumPassIn(tx, {
@@ -356,13 +363,17 @@ export async function fulfillProductIn(tx: TransactionSql, f: ProductFulfillment
     })
   const product = productsById.get(f.product)
   if (!product) throw new AccountError(404, 'Unknown product.')
-  const endsAt =
-    f.endsAt ?? (product.grant.days ? new Date(f.at.getTime() + product.grant.days * dayMs) : null)
-  if (endsAt && endsAt <= f.at) throw new AccountError(400, 'Invalid entitlement period.')
   // The grant and its effects commit together. A redelivered event finds the grant and stops.
   const [owner] =
     await tx`select 1 from profiles where id=${f.account} and closed_at is null for update`
   if (!owner) throw new AccountError(404, 'Account unavailable.')
+  // Scout passes stack: a new pass starts when the latest unrevoked one ends.
+  const startsAt =
+    product.type === 'scout-pass' ? await scoutStart(tx, f.account, f.at, f.source) : f.at
+  const endsAt =
+    f.endsAt ??
+    (product.grant.days ? new Date(startsAt.getTime() + product.grant.days * dayMs) : null)
+  if (endsAt && endsAt <= f.at) throw new AccountError(400, 'Invalid entitlement period.')
   // Checked under the profile lock, so two different events cannot both pass.
   if (product.oncePerAccount) {
     const [seen] =
@@ -371,7 +382,7 @@ export async function fulfillProductIn(tx: TransactionSql, f: ProductFulfillment
   }
   const saved =
     await tx`insert into entitlement_grants(source,account,product,starts_at,ends_at,reason)
-    values(${f.source},${f.account},${product.id},${f.at},${endsAt},${f.reason}) on conflict(source) do nothing returning source`
+    values(${f.source},${f.account},${product.id},${startsAt},${endsAt},${f.reason}) on conflict(source) do nothing returning source`
   if (!saved.length) {
     const [same] =
       await tx`select 1 from entitlement_grants where source=${f.source} and account=${f.account} and product=${product.id}`

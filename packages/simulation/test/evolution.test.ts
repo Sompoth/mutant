@@ -1,3 +1,4 @@
+import { gameModes } from '@mutant-io/game-config'
 import { describe, expect, it } from 'vitest'
 import {
   arenaConfig as rules,
@@ -17,6 +18,13 @@ import {
   type PlayerInput,
 } from '../src/index.js'
 
+/** Packs here cost mass, as in competitive modes. Endless packs cost crystals and are host-granted. */
+class MassArena extends Arena {
+  constructor(seed: number, food?: number, events?: 'standard' | 'frequent' | 'off') {
+    super(seed, food, events, { ...gameModes.endless, packCurrency: 'mass' })
+  }
+}
+
 const origin = { x: 3000, y: 3000 }
 const right = { mode: 'direction' as const, x: 1, y: 0 }
 const lead = (p: Player) => [...p.cells][0]!
@@ -24,7 +32,7 @@ function step(a: Arena, p: Player, input: Partial<PlayerInput> = {}) {
   a.step(new Map([[p.id, { ...idleInput, ...input }]]))
 }
 function setup(species: Species, mass = 300) {
-  const arena = new Arena(41, 0),
+  const arena = new MassArena(41, 0),
     p = arena.addPlayer(origin, Math.max(mass, speciesRules[species].unlockMass))
   arena.setPlayerMass(p.id, mass)
   step(arena, p, { evolve: species })
@@ -32,7 +40,7 @@ function setup(species: Species, mass = 300) {
 }
 describe('evolution and authoritative abilities', () => {
   it('unlocks each tier at its exact peak, retains it after loss and keeps a separate cooldown per ability', () => {
-    const a = new Arena(1, 0),
+    const a = new MassArena(1, 0),
       p = a.addPlayer(origin, firstUnlockMass - 1)
     step(a, p, { evolve: 'predator' })
     expect(p.species).toBeNull()
@@ -152,7 +160,7 @@ describe('evolution and authoritative abilities', () => {
   })
   it('uses normal absorption thresholds while any purchased pack is idle', () => {
     function duel(attacker: Species | null, defender: Species | null, mass: number) {
-      const a = new Arena(3, 0),
+      const a = new MassArena(3, 0),
         big = a.addPlayer(origin, 300),
         small = a.addPlayer({ x: 5000, y: 3000 }, 300)
       a.step(
@@ -174,7 +182,7 @@ describe('evolution and authoritative abilities', () => {
     expect(duel('titan', null, 125)).toBe(0)
   })
   it('resolves simultaneous shield and dash ahead of collisions; shield blocks PvP both ways until expiry', () => {
-    const a = new Arena(3, 0),
+    const a = new MassArena(3, 0),
       t = a.addPlayer(origin, 300),
       hunter = a.addPlayer({ x: 5000, y: 3000 }, 620)
     a.step(
@@ -275,7 +283,7 @@ describe('evolution and authoritative abilities', () => {
   })
   it('returns each pack to normal movement, split and decay when its duration ends', () => {
     const outcomes = (['neutral', 'predator', 'titan', 'spiky', 'phantom'] as const).map((id) => {
-      const a = new Arena(1, 0),
+      const a = new MassArena(1, 0),
         p = a.addPlayer(origin, 510)
       if (id !== 'neutral') step(a, p, { evolve: id, ability: true })
       for (let i = 0; i < ticksFor(4); i++) a.step()
@@ -335,5 +343,29 @@ describe('evolution and authoritative abilities', () => {
     expect(p.charges).toEqual({})
     expect(a.respawn(p.id)).toBe(true)
     expect(p.lastSpecies).toBeNull()
+  })
+})
+
+describe('crystal arena packs', () => {
+  it('never sells a pack for mass and adds host-granted packs to a living owner', () => {
+    const a = new Arena(9, 0, 'off')
+    const p = a.addPlayer(origin, 400)
+    const mass = groupCenter(p).mass
+    a.step(new Map([[p.id, { ...idleInput, buyAbility: 'predator', buyTool: 'dust' }]]))
+    expect(p.charges.predator ?? 0).toBe(0)
+    expect(p.toolCharges.dust).toBe(1)
+    expect(groupCenter(p).mass).toBeGreaterThan(mass - 1)
+    // Pressing an empty ability key refuses instead of charging mass.
+    a.step(new Map([[p.id, { ...idleInput, evolve: 'predator', ability: true }]]))
+    expect(a.actionFailures.get(p.id)).toBe('No Rapid Dash charges. Buy a pack with crystals.')
+    expect(a.grantPack(p.id, 'predator')).toBeUndefined()
+    expect(p.charges.predator).toBe(speciesRules.predator.ability.charges)
+    expect(a.grantPack(p.id, 'dust')).toBeUndefined()
+    expect(p.toolCharges.dust).toBe(3)
+    // Locked tiers and dead owners are refused before the host charges anything.
+    expect(a.grantPack(p.id, 'phantom')).toMatch(/^Unlocks at/)
+    const dead = a.addPlayer({ x: 900, y: 900 })
+    a.removePlayer(dead.id)
+    expect(a.grantPack(dead.id, 'dust')).toBe('Packs are unavailable here.')
   })
 })

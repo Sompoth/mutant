@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { loginRewards } from '@mutant-io/game-config'
+import { loginWheelById } from '@mutant-io/game-config'
 import { Arena } from '@mutant-io/simulation'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { ProgressionService } from '../../apps/server/src/progression/service.js'
@@ -118,7 +118,7 @@ test('shows, claims and resets daily, weekly, season and login rewards and dates
     await page.goto(site.origin)
     const rail = page.getByRole('complementary', { name: 'Field activity' })
     await expect(rail.getByText('4 ready')).toBeVisible()
-    await expect(rail.getByRole('button', { name: 'Collect day 1 login reward' })).toBeVisible()
+    await expect(rail.getByRole('button', { name: 'Spin the daily wheel' })).toBeVisible()
     await expect(rail.locator('.mission-progress li')).toHaveCount(3)
     await rail.getByRole('button', { name: 'View all missions' }).click()
     const dialog = page.getByRole('dialog', { name: 'Missions' })
@@ -174,10 +174,10 @@ test('shows, claims and resets daily, weekly, season and login rewards and dates
     await expect(season).toContainText('60 / 250')
 
     await dialog.getByRole('button', { name: 'Login rewards', exact: true }).click()
-    const login = dialog.getByRole('region', { name: 'Login rewards' })
-    await login.getByRole('button', { name: 'Collect day 1 reward' }).click()
-    await expect(login.getByRole('button', { name: 'Collected today' })).toBeDisabled()
-    await expect(login.locator('[aria-current="step"]')).toContainText('Collected')
+    const login = dialog.getByRole('region', { name: 'Daily wheel' })
+    await login.getByRole('button', { name: 'Spin the wheel' }).click()
+    await expect(login.getByRole('button', { name: 'Spun today' })).toBeDisabled()
+    await expect(login.getByText(/^Today: /)).toBeVisible({ timeout: 6000 })
     await fits(page)
     await capture(page, info.project.name + '-missions-login.png', info)
     // A repeated claim, even with a forged date, pays nothing more.
@@ -203,12 +203,17 @@ test('shows, claims and resets daily, weekly, season and login rewards and dates
     await fits(page)
     await capture(page, info.project.name + '-missions-achievements.png', info)
     await page.getByRole('button', { name: 'Close dialog' }).click()
-    await expect(rail.getByRole('button', { name: 'Login reward collected' })).toBeVisible()
+    await expect(rail.getByRole('button', { name: 'Daily wheel spun' })).toBeVisible()
 
-    // The next UTC day brings new missions and the next login reward.
+    const wheelCoins = async () => {
+      const [spin] = await db.sql`select prize from login_claims where account=${owner}`
+      const prize = loginWheelById.get(String(spin?.prize))?.prize
+      return prize?.kind === 'coins' ? prize.coins : 0
+    }
+    // The next UTC day brings new missions and another spin.
     clock = new Date(today + day + 5_000)
     await page.reload()
-    await expect(rail.getByRole('button', { name: 'Collect day 2 login reward' })).toBeVisible()
+    await expect(rail.getByRole('button', { name: 'Spin the daily wheel' })).toBeVisible()
     await expect(rail.getByText(/ready$/)).toHaveCount(0)
     await rail.getByRole('button', { name: 'View all missions' }).click()
     const next = page.getByRole('dialog', { name: 'Missions' })
@@ -216,7 +221,7 @@ test('shows, claims and resets daily, weekly, season and login rewards and dates
       next.getByRole('region', { name: 'Today' }).locator('.mission-active'),
     ).toHaveCount(4)
     expect((await db.repo.profile(owner)).coins).toBe(
-      wallet + ready.reduce((sum, m) => sum + m.coins, 0) + loginRewards[0],
+      wallet + ready.reduce((sum, m) => sum + m.coins, 0) + (await wheelCoins()),
     )
     expect(await reconcile(db.sql)).toEqual([])
     expect(await reconcileSeasonXp(db.sql)).toEqual([])

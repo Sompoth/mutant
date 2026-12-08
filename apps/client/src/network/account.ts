@@ -10,7 +10,10 @@ export class GuestError extends Error {
     super(message)
   }
 }
-async function request<T>(action: string, data?: Record<string, string | number>): Promise<T> {
+async function request<T>(
+  action: string,
+  data?: Record<string, string | number | null>,
+): Promise<T> {
   const response = await fetch('/arena-net/account/' + action, {
     credentials: 'same-origin',
     cache: 'no-store',
@@ -84,6 +87,9 @@ export const readSeasonArchive = (before?: string) =>
     'seasons' + (before ? '?before=' + encodeURIComponent(before) : ''),
   )
 export const logoutGuest = () => request('logout', {})
+/** Arms an owned life boost for the next Endless lives, or disarms the slot with null. */
+export const armBoost = (slot: 'start' | 'growth', product: string | null) =>
+  request<import('@mutant-io/shared').LifeBoostView>('arm-boost', { slot, product })
 type PassResult = import('@mutant-io/shared').PassClaimResult
 export async function readBattlePass(season?: string) {
   await session()

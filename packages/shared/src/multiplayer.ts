@@ -90,6 +90,12 @@ export interface ArenaSnapshot {
   }[]
   /** Equipped designs and clan marks of visible owners, sent when they change. */
   appearances?: { id: number; equipped: Appearance; clan?: ClanMark }[]
+  /** Baseline only: what arena packs cost in this room. */
+  packCurrency?: 'mass' | 'crystals'
+  /** Baseline flag for an owner with an active scout pass. */
+  scout?: true
+  /** For scouts only: `[owner, cellMassLimit]` of visible owners, sent when they change. */
+  limits?: [number, number][]
   progress?: import('./progression.js').SaveStatus
   distortion: boolean
   guards: number[]

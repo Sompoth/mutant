@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import {
   achievements,
   dayMs,
-  loginRewards,
+  loginWheelById,
   missionRules,
   rankedObjectives,
   type GameMode,
@@ -247,42 +247,45 @@ it('resets on UTC day and Monday boundaries and keeps completed missions claimab
   }
 })
 
-it('pays one login reward per server day, pauses on missed days and survives restarts', async () => {
+it('spins the daily wheel once per server day and pays coins or a free pack credit', async () => {
   const f = await fixture()
   try {
     const account = await f.guest()
     const coins = async () => (await f.db.repo.profile(account)).coins
-    expect((await f.db.repo.profile(account)).login).toMatchObject({
-      cycleDay: 1,
-      claimedToday: false,
+    const before = await coins()
+    expect((await f.db.repo.profile(account)).login?.wheel).toMatchObject({
+      spunToday: false,
+      prize: null,
     })
-    await Promise.all([f.db.repo.claimLogin(account), f.db.repo.claimLogin(account)])
-    expect(await coins()).toBe(loginRewards[0])
+    const [first, second] = await Promise.all([
+      f.db.repo.claimLogin(account),
+      f.db.repo.claimLogin(account),
+    ])
+    expect(first.wheel.prize).toBeTruthy()
+    expect(second.wheel.prize).toBe(first.wheel.prize)
     const restarted = new PostgresProgress(f.db.sql, f.clock)
-    await restarted.claimLogin(account)
-    expect(await coins()).toBe(loginRewards[0])
-    // Day 2, then three missed days. The cycle pauses rather than resetting.
-    f.set(at(1))
+    expect((await restarted.claimLogin(account)).wheel.prize).toBe(first.wheel.prize)
+    // A host clock moved back a day cannot open another spin.
+    f.set(at(3))
     await f.db.repo.claimLogin(account)
-    f.set(at(5))
-    const resumed = await f.db.repo.claimLogin(account)
-    expect(resumed).toMatchObject({ cycleDay: 3, claimedToday: true })
-    expect(await coins()).toBe(loginRewards[0] + loginRewards[1] + loginRewards[2])
-    // A host clock moved back a day cannot open another claim.
-    f.set(at(4))
-    expect(await f.db.repo.claimLogin(account)).toMatchObject({ claimedToday: true, cycleDay: 3 })
-    for (let d = 6; d < 10; d++) {
+    f.set(at(2))
+    expect((await f.db.repo.claimLogin(account)).wheel.spunToday).toBe(true)
+    for (let d = 4; d < 30; d++) {
       f.set(at(d))
       await f.db.repo.claimLogin(account)
     }
-    const total = loginRewards.reduce((a, b) => a + b, 0)
-    expect(await coins()).toBe(total)
-    f.set(at(10))
-    const wrapped = await f.db.repo.profile(account)
-    expect(wrapped.login).toMatchObject({ cycleDay: 1, claimedToday: false })
-    expect(wrapped.login!.rewards.every((r) => !r.claimed)).toBe(true)
-    await f.db.repo.claimLogin(account)
-    expect(await coins()).toBe(total + loginRewards[0])
+    // Every prize was paid exactly once: coins to the ledger, packs as free credits.
+    const spins = await f.db.sql`select prize from login_claims where account=${account}`
+    expect(spins).toHaveLength(28)
+    let won = 0
+    const packs: Record<string, number> = {}
+    for (const { prize } of spins) {
+      const segment = loginWheelById.get(String(prize))!
+      if (segment.prize.kind === 'coins') won += segment.prize.coins
+      else packs[segment.prize.pack] = (packs[segment.prize.pack] ?? 0) + 1
+    }
+    expect((await coins()) - before).toBe(won)
+    expect((await f.db.repo.profile(account)).packCredits).toEqual(packs)
     expect(await reconcile(f.db.sql)).toEqual([])
     expect(await reconcileMissionRewards(f.db.sql)).toEqual([])
   } finally {

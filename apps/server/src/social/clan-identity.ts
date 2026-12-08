@@ -37,6 +37,21 @@ create index custom_logo_review on clan_custom_logos(uploaded_at desc);
 create index custom_logo_uploader on clan_custom_logos(uploader);
 alter table social_groups add constraint custom_logo_upload foreign key(custom_logo) references clan_custom_logos on delete set null;
 `
+/**
+ * Schema version 27. Clans no longer have tags: the number identifies a clan and the name or logo
+ * represents it. Existing tags are cleared and the tag index dropped. Parties still have neither.
+ */
+export const clanTaglessSchema = `
+do $$ declare c text; begin
+  for c in select conname from pg_constraint where conrelid='social_groups'::regclass and contype='c'
+    and pg_get_constraintdef(oid) like '%tag IS NOT NULL%' loop
+    execute format('alter table social_groups drop constraint %I', c);
+  end loop;
+end $$;
+update social_groups set tag=null where tag is not null;
+drop index if exists clan_tag;
+alter table social_groups add constraint group_identity check((kind='party' and name is null and tag is null) or (kind='clan' and name is not null and tag is null));
+`
 /** Adds the custom-logo offer to a catalog seeded before it existed. */
 export async function seedClanLogoOffer(tx: TransactionSql, at: Date) {
   const o = commercialOffersById.get(clanRules.customLogoProduct)!

@@ -12,12 +12,16 @@ export type EntitlementType =
   | 'membership'
   | 'room-customization'
   | 'clan-logo'
+  | 'scout-pass'
+  | 'life-boost'
 export interface ProductGrant {
   crystals?: number
   coins?: number
   items?: readonly string[]
   /** Days of access for time-bound entitlements. */
   days?: number
+  /** One use of a one-time Endless life boost. */
+  life?: { startMass?: number; foodGrowth?: number }
 }
 export interface ProductDefinition {
   id: string
@@ -60,28 +64,28 @@ export const productRegistry: readonly ProductDefinition[] = [
     id: 'crystals.pack-500',
     name: '500 Crystals',
     type: 'currency',
-    description: '500 crystals for cosmetic purchases.',
+    description: '500 crystals for cosmetics, clan logos and Endless arena packs.',
     grant: { crystals: 500 },
   },
   {
     id: 'crystals.pack-1200',
     name: '1,200 Crystals',
     type: 'currency',
-    description: '1,200 crystals for cosmetic purchases.',
+    description: '1,200 crystals for cosmetics, clan logos and Endless arena packs.',
     grant: { crystals: 1200 },
   },
   {
     id: 'crystals.pack-2600',
     name: '2,600 Crystals',
     type: 'currency',
-    description: '2,600 crystals for cosmetic purchases.',
+    description: '2,600 crystals for cosmetics, clan logos and Endless arena packs.',
     grant: { crystals: 2600 },
   },
   {
     id: 'crystals.pack-7000',
     name: '7,000 Crystals',
     type: 'currency',
-    description: '7,000 crystals for cosmetic purchases.',
+    description: '7,000 crystals for cosmetics, clan logos and Endless arena packs.',
     grant: { crystals: 7000 },
   },
   {
@@ -154,7 +158,47 @@ export const productRegistry: readonly ProductDefinition[] = [
     // Each grant is one upload credit. See `clanRules.customLogoProduct`.
     grant: {},
   },
+  ...([1, 7, 30, 90] as const).map(
+    (days): ProductDefinition => ({
+      id: 'scout.' + days + 'd',
+      name: 'Scout Pass · ' + scoutLength(days),
+      type: 'scout-pass',
+      description:
+        'Shows the mass and cell mass limit of other players for ' +
+        scoutLength(days) +
+        '. Passes stack.',
+      grant: { days },
+    }),
+  ),
+  ...([500, 1000, 2000] as const).map(
+    (startMass): ProductDefinition => ({
+      id: 'boost.start-' + startMass,
+      name: 'Head Start · ' + startMass.toLocaleString('en-US') + ' mass',
+      type: 'life-boost',
+      description:
+        'One Endless life that starts at ' +
+        startMass.toLocaleString('en-US') +
+        ' mass, held under your cell mass limit. Single use.',
+      grant: { life: { startMass } },
+    }),
+  ),
+  ...([2, 3, 5] as const).map(
+    (foodGrowth): ProductDefinition => ({
+      id: 'boost.growth-' + foodGrowth + 'x',
+      name: 'Growth Surge · ' + foodGrowth + '×',
+      type: 'life-boost',
+      description: 'One Endless life that gains ' + foodGrowth + '× mass from food. Single use.',
+      grant: { life: { foodGrowth } },
+    }),
+  ),
 ]
+function scoutLength(days: number) {
+  return days === 1 ? '1 day' : days === 7 ? '1 week' : days === 30 ? '1 month' : '3 months'
+}
 /** Battle Pass premium uses `battle-pass.<season>`. See `premiumPassProduct`. */
 export const productPrefixes = ['battle-pass.'] as const
 export const productsById = new Map(productRegistry.map((p) => [p.id, p]))
+/** Products that grant one use of a life boost, by the slot they fill. */
+export const lifeBoostProducts = productRegistry.filter((p) => p.type === 'life-boost')
+export const lifeBoostSlot = (id: string) =>
+  productsById.get(id)?.grant.life?.startMass ? ('start' as const) : ('growth' as const)

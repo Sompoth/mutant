@@ -1,4 +1,11 @@
-import { arenaConfig, firstUnlockMass, speciesRules, type Species } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  firstUnlockMass,
+  isSpecies,
+  speciesRules,
+  type CounterTool,
+  type Species,
+} from '@mutant-io/game-config'
 import type { Player } from './entities.js'
 import { ticksFor } from './fixed-step.js'
 
@@ -51,14 +58,27 @@ function unlockFailure(player: Player, id: Species) {
   if (player.diedAt !== null || !player.cells.size) return 'Respawn to use an ability.'
   return 'Unlocks at ' + speciesRules[id].unlockMass + ' peak mass.'
 }
+/** Why an empty pack cannot be refilled as part of an action. Crystal packs are bought separately. */
+export function emptyPackFailure(mass: number, cost: number, name: string, crystalPacks: boolean) {
+  return crystalPacks
+    ? 'No ' + name + ' charges. Buy a pack with crystals.'
+    : packMassFailure(mass, cost)
+}
 export function abilityPackFailure(player: Player, id: Species, mass: number) {
   if (!canEvolve(player, id)) return unlockFailure(player, id)
   return packMassFailure(mass, speciesRules[id].ability.cost)
 }
-/** Equipping a form whose pack is empty buys a fresh pack from current mass. */
-export function purchaseFailure(player: Player, id: Species, mass: number) {
+/** Why the host cannot grant a pack bought with crystals now. */
+export function packGrantFailure(player: Player, pack: Species | CounterTool) {
+  if (player.diedAt !== null || !player.cells.size) return 'Respawn to buy a pack.'
+  if (isSpecies(pack) && !canEvolve(player, pack)) return unlockFailure(player, pack)
+  return undefined
+}
+/** Equipping a form whose pack is empty buys a fresh pack from current mass, where packs cost mass. */
+export function purchaseFailure(player: Player, id: Species, mass: number, crystalPacks = false) {
   if (!canEvolve(player, id)) return unlockFailure(player, id)
-  if (!player.charges[id]) return packMassFailure(mass, speciesRules[id].ability.cost)
+  const a = speciesRules[id].ability
+  if (!player.charges[id]) return emptyPackFailure(mass, a.cost, a.name, crystalPacks)
   return undefined
 }
 /** A base form's traits apply while its own ability is active. */
@@ -88,13 +108,19 @@ export function abilityFailure(player: Player, tick: number, species = player.sp
  * Why pressing an ability's own key cannot cast it now. An empty pack is bought from current
  * mass as part of the cast, so only unlock, an active effect, cooldown and mass can refuse it.
  */
-export function castFailure(player: Player, tick: number, species: Species, mass: number) {
+export function castFailure(
+  player: Player,
+  tick: number,
+  species: Species,
+  mass: number,
+  crystalPacks = false,
+) {
   if (!player.cells.size) return 'Respawn to use an ability.'
   if (!canEvolve(player, species)) return unlockFailure(player, species)
   const active = activeAbility(player, tick)
   if (active) return active.name + ' is already active.'
   const a = speciesRules[species].ability
   if (abilityReadyAt(player, species) > tick) return a.name + ' is cooling down.'
-  if (!player.charges[species]) return packMassFailure(mass, a.cost)
+  if (!player.charges[species]) return emptyPackFailure(mass, a.cost, a.name, crystalPacks)
   return undefined
 }

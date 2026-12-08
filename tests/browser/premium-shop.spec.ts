@@ -38,7 +38,9 @@ test('premium shop: sections, previews, sign-in, purchase, delivery and history 
     ).toHaveCount(0)
     await expect(dialog.getByText('Private Room Customization')).toHaveCount(0)
     await expect(dialog.getByRole('region', { name: 'Featured offers' })).toBeVisible()
-    await expect(dialog.getByText(/Cosmetic only: no design or purchase changes/)).toBeVisible()
+    await expect(
+      dialog.getByText(/Designs are cosmetic\. Real-money purchases raise your/),
+    ).toBeVisible()
     const wallet = dialog.getByLabel('Currency balances')
     await expect(wallet.getByText('Earned', { exact: true })).toBeVisible()
     await expect(wallet.getByText('Premium', { exact: true })).toBeVisible()

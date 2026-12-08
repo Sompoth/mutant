@@ -14,12 +14,21 @@ import type { CommercialOfferView } from '../network/payments'
  * catalog; this module only decides where an offer is shown and lists what its product grants, from
  * the same product registry the server fulfils from.
  */
-export type PremiumSection = 'crystals' | 'starter' | 'bundles' | 'pass' | 'rooms' | 'clans' | 'vip'
+export type PremiumSection =
+  | 'crystals'
+  | 'starter'
+  | 'bundles'
+  | 'pass'
+  | 'scout'
+  | 'boosts'
+  | 'rooms'
+  | 'clans'
+  | 'vip'
 export const premiumSections: { id: PremiumSection; title: string; note: string }[] = [
   {
     id: 'crystals',
     title: 'Crystal packs',
-    note: 'Purchased crystals buy designs in this shop. Coins are earned by playing and cannot be bought.',
+    note: 'Purchased crystals buy designs, clan logos and Endless ability and counter-tool packs. Coins are earned by playing and cannot be bought.',
   },
   {
     id: 'starter',
@@ -37,6 +46,16 @@ export const premiumSections: { id: PremiumSection; title: string; note: string 
     note: 'A one-time purchase for the current season. It does not renew and does not carry over to later seasons.',
   },
   {
+    id: 'scout',
+    title: 'Scout passes',
+    note: 'See the mass and cell mass limit of other players in Endless. Passes stack and do not renew. Without one, opponents show no mass.',
+  },
+  {
+    id: 'boosts',
+    title: 'Life boosts',
+    note: 'Single-use advantages for one Endless life: a bigger starting mass or faster growth from food. Arm them in your Collection; one use is spent when an Endless life begins.',
+  },
+  {
     id: 'rooms',
     title: 'Private room customization',
     note: 'Looks for the private rooms you host. Every guest plays by the same rules.',
@@ -49,7 +68,7 @@ export const premiumSections: { id: PremiumSection; title: string; note: string 
   {
     id: 'vip',
     title: 'VIP membership',
-    note: 'An optional monthly subscription. It renews each month until you cancel. Cosmetic only.',
+    note: 'An optional monthly subscription. It renews each month until you cancel. Designs are cosmetic; payments count toward your Endless priority level.',
   },
 ]
 
@@ -58,6 +77,8 @@ export function sectionOf(offer: string): PremiumSection {
   if (offer === 'bundle.starter') return 'starter'
   if (offer.startsWith('bundle.')) return 'bundles'
   if (offer === premiumPassOffer) return 'pass'
+  if (offer.startsWith('scout.')) return 'scout'
+  if (offer.startsWith('boost.')) return 'boosts'
   if (offer.startsWith('room.')) return 'rooms'
   if (offer.startsWith('clan.')) return 'clans'
   return 'vip'
@@ -128,12 +149,16 @@ export function listedOffers(
 /** What a purchase commits to, said before the player continues to checkout. */
 export function purchaseTerms(offer: CommercialOfferView, price: string) {
   if (offer.billing === 'monthly')
-    return `${price} per month, charged now and then automatically each month until you cancel. Cancel any time from the membership page; benefits stay until the end of the month you paid for. Cosmetic only.`
+    return `${price} per month, charged now and then automatically each month until you cancel. Cancel any time from the membership page; benefits stay until the end of the month you paid for. Payments count toward your Endless priority level.`
   if (offer.id === premiumPassOffer)
     return `${price} once, for the current season only. It does not renew and does not carry over to later seasons.`
+  if (offer.id.startsWith('scout.'))
+    return `${price} once. The pass starts now, or when your current pass ends, and does not renew.`
+  if (offer.id.startsWith('boost.'))
+    return `${price} once, for one use in an Endless life. Unused boosts stay in your Collection.`
   const crystals = offerContents(offer.id).crystals
   return crystals > 0
-    ? `${price} once. Crystals are in-game credits for cosmetics: they cannot be transferred to another account or exchanged for cash.`
+    ? `${price} once. Crystals are in-game credits for cosmetics, clan logos and Endless arena packs: they cannot be transferred to another account or exchanged for cash.`
     : `${price} once.`
 }
 

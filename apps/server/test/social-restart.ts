@@ -174,7 +174,7 @@ try {
     await contacts.action(owner, 'request', 'returningfriend')
     await contacts.action(colleague, 'accept', 'restoredpilot')
     await groups.mutate(owner, 'party', 'create', {})
-    await groups.mutate(owner, 'clan', 'create', { name: 'Restored Colony', tag: 'REST' })
+    await groups.mutate(owner, 'clan', 'create', { name: 'Restored Colony' })
     snapshot = JSON.stringify(await repo.profile(owner))
   } finally {
     await sql.end()
@@ -208,7 +208,7 @@ try {
         'returningfriend',
       )
       assert.equal((await groups.list(owner, 'party'))?.members[0]?.role, 'leader')
-      assert.equal((await groups.list(owner, 'clan'))?.tag, 'REST')
+      assert.equal((await groups.list(owner, 'clan'))?.name, 'Restored Colony')
       assert.equal(info.registered, true)
       assert.equal(info.username, 'restoredpilot')
       const restored = await stored.profile(owner),

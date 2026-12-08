@@ -7,11 +7,13 @@ import {
   readMissions,
 } from '../network/account'
 import { SeasonClock } from './SeasonClock'
+import { LoginWheel } from './LoginWheel'
 import { Icon } from './Icons'
 import { trackView } from '../network/analytics'
 import './missions.css'
 
 export type MissionTab = 'Daily' | 'Weekly' | 'Season' | 'Login rewards' | 'Achievements'
+// The 'Login rewards' tab holds the daily wheel.
 const tabs: readonly MissionTab[] = ['Daily', 'Weekly', 'Season', 'Login rewards', 'Achievements']
 const categoryNames: Record<AchievementView['category'], string> = {
   combat: 'Combat',
@@ -127,54 +129,6 @@ function MissionList({
       ) : (
         <p className="mission-empty">{empty}</p>
       )}
-    </section>
-  )
-}
-
-function LoginRewards({
-  board,
-  busy,
-  claim,
-}: {
-  board: MissionBoard
-  busy: boolean
-  claim: () => void
-}) {
-  const login = board.login
-  return (
-    <section className="login-rewards" aria-label="Login rewards">
-      <p>
-        Visit once a UTC day to collect a small coin reward. Missing a day pauses the cycle. It
-        never resets your progress, and nothing here requires a purchase.
-      </p>
-      <ol className="login-strip">
-        {login.rewards.map((r) => {
-          const today = r.day === login.cycleDay
-          return (
-            <li
-              key={r.day}
-              className={
-                (r.claimed ? 'login-claimed' : '') + (today && !r.claimed ? ' login-today' : '')
-              }
-              aria-current={today ? 'step' : undefined}
-            >
-              <span>Day {r.day}</span>
-              <b>
-                <Icon name="coin" size={16} /> {r.coins}
-              </b>
-              <small>{r.claimed ? 'Collected' : today ? 'Today' : 'Upcoming'}</small>
-            </li>
-          )
-        })}
-      </ol>
-      <div className="login-actions">
-        <button className="lobby-primary" disabled={busy || login.claimedToday} onClick={claim}>
-          {login.claimedToday ? 'Collected today' : 'Collect day ' + login.cycleDay + ' reward'}
-        </button>
-        <small>
-          Next reward <SeasonClock serverTime={board.serverTime} endsAt={login.resetsAt} />
-        </small>
-      </div>
     </section>
   )
 }
@@ -431,16 +385,16 @@ export function Missions({
         </>
       )}
       {board && tab === 'Login rewards' && (
-        <LoginRewards
+        <LoginWheel
           board={board}
           busy={busy}
-          claim={() =>
-            void run(async () => {
+          spin={async () => {
+            await run(async () => {
               const result = await claimLoginReward()
-              setStatus('Login reward collected.')
+              setStatus('')
               return result.board
             }, true)
-          }
+          }}
         />
       )}
       {board && tab === 'Achievements' && <Achievements list={board.achievements} />}

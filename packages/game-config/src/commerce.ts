@@ -51,7 +51,22 @@ export const commercialOffers: readonly CommercialOffer[] = [
   ),
   offer('membership.vip', 'VIP Membership', 499, 'monthly', 'account', false),
   offer('clan.custom-logo', 'Custom Clan Logo', 299, 'one-time', 'none', true),
+  // Endless advantages bought with money. The shop and terms say so.
+  offer('scout.1d', 'Scout Pass · 1 day', 99, 'one-time', 'none', true),
+  offer('scout.7d', 'Scout Pass · 1 week', 299, 'one-time', 'none', true),
+  offer('scout.30d', 'Scout Pass · 1 month', 799, 'one-time', 'none', true),
+  offer('scout.90d', 'Scout Pass · 3 months', 1999, 'one-time', 'none', true),
+  offer('boost.start-500', 'Head Start · 500 mass', 99, 'one-time', 'none', true),
+  offer('boost.start-1000', 'Head Start · 1,000 mass', 199, 'one-time', 'none', true),
+  offer('boost.start-2000', 'Head Start · 2,000 mass', 399, 'one-time', 'none', true),
+  offer('boost.growth-2x', 'Growth Surge · 2×', 99, 'one-time', 'none', true),
+  offer('boost.growth-3x', 'Growth Surge · 3×', 199, 'one-time', 'none', true),
+  offer('boost.growth-5x', 'Growth Surge · 5×', 399, 'one-time', 'none', true),
 ]
+/** Offers added after the first catalog seed. Their migrations insert them once. */
+export const lateOffers = commercialOffers.filter(
+  (o) => o.id.startsWith('scout.') || o.id.startsWith('boost.'),
+)
 function offer(
   id: string,
   name: string,

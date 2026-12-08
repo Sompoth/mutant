@@ -33,7 +33,7 @@ export const trainingSteps = [
   'Touch a glowing nutrient to eat it.',
   'Split your cell with Space or the Split button.',
   'Regroup to merge. Release directional controls or point between your cells.',
-  'Press Q or tap Rapid Dash. The first use buys its pack with your mass.',
+  'Press Q or tap Rapid Dash. Offline practice packs are free; in Endless they cost crystals.',
   'Training complete. Your next arena is endless.',
 ] as const
 export class LocalSession extends GameSession {

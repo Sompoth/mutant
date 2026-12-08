@@ -43,7 +43,7 @@ test('policy pages: drafts, links from the lobby, shop and purchase confirmation
     await expect(page.getByText(/not transferable/)).toBeVisible()
     await capture(page, `policy-virtual-currency-${size}.png`, info, true)
     await page.goto(premium.origin + '/terms.html')
-    await expect(page.getByText(/There are no paid random rewards/)).toBeVisible()
+    await expect(page.getByText(/There are no paid random\s+rewards/)).toBeVisible()
     await capture(page, `policy-terms-${size}.png`, info, true)
 
     // A signed-in buyer sees the terms that apply before continuing to Stripe.

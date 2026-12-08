@@ -1,3 +1,4 @@
+import { MassArena } from './mass-arena.js'
 import { Client } from 'colyseus.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { arenaConfig } from '@mutant-io/game-config'
@@ -12,6 +13,7 @@ describe('authoritative public rooms over real WebSockets', () => {
   const server = createGameServer({
     handleSignals: false,
     arena: {
+      packCurrency: 'mass',
       capacity: 2,
       populationTarget: 0,
       graceSeconds: 1,
@@ -24,7 +26,7 @@ describe('authoritative public rooms over real WebSockets', () => {
         samples.delete(world.tick - 120)
       },
       createWorld: () => {
-        const world = new Arena(391, 0)
+        const world = new MassArena(391, 0)
         history.set(world, new Map())
         worlds.push(world)
         return world

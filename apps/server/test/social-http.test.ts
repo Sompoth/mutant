@@ -88,9 +88,7 @@ it('enforces HTTP session ownership, CSRF, expiry, mail verification, quotas and
     await reviewReports(db.sql, 'restrict', r!.id)
     expect((await call('/social/profile', next, p)).status).toBe(403)
     expect((await call('/social/profile?username=studyone', b)).status).toBe(404)
-    expect(
-      (await call('/social/group/create', b, { kind: 'clan', name: 'Clan', tag: 'CL' })).status,
-    ).toBe(404)
+    expect((await call('/social/group/create', b, { kind: 'clan', name: 'Clan' })).status).toBe(404)
     let status = 0
     for (let i = 0; i < 20; i++)
       status = (await call('/social/friend/request', b, { username: 'missing' })).status

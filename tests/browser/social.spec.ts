@@ -88,8 +88,7 @@ test('two independent field profiles become friends and enter the same private p
       .getByRole('alert')
       .filter({ hasText: /timed out|failed to fetch|load failed|network|abort/i })
     async function createClan() {
-      await page.getByLabel('Clan name').fill('Basin Watch')
-      await page.getByLabel('Clan tag').fill('BASN')
+      await page.getByLabel('Clan name (optional)').fill('Basin Watch')
       await create.click()
     }
     if (isMobile)

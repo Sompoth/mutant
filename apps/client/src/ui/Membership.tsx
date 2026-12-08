@@ -120,7 +120,11 @@ export function Membership({ signIn }: { signIn: () => void }) {
             Payment, invoices and your payment method are handled on Stripe&apos;s secure pages.
             MUTANT.IO never sees your card details.
           </li>
-          <li>Cosmetic only: no gameplay, matchmaking or ranking advantage.</li>
+          <li>
+            Member designs are cosmetic. Payments count toward your priority level, which adds
+            starting mass and a higher cell mass limit in Endless arenas only; no matchmaking or
+            ranking advantage.
+          </li>
         </ul>
         {catalog.mode === 'sandbox' && <p>Test mode: no real money is charged.</p>}
       </section>

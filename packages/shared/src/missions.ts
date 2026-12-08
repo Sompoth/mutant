@@ -33,6 +33,12 @@ export interface LoginRewardView {
   claimedToday: boolean
   rewards: { day: number; coins: number; claimed: boolean }[]
   resetsAt: string
+  /** The daily wheel: its segments in order, and today's landed segment once spun. */
+  wheel: {
+    segments: { id: string; prize: import('@mutant-io/game-config').WheelPrize }[]
+    spunToday: boolean
+    prize: string | null
+  }
 }
 export interface AchievementView extends Pick<AchievementDefinition, 'id' | 'category'> {
   name: string

@@ -14,6 +14,8 @@ import { adminSchema } from '../admin/schema.js'
 import { readRankedSettings } from '../ranked/config.js'
 import { rankedSchema } from '../ranked/schema.js'
 import { socialMigrations } from '../social/schema.js'
+import { arenaPackSchema } from './arena-packs.js'
+import { premiumPlaySchema, seedPremiumPlayOffers } from './premium-play.js'
 import {
   checkoutSchema,
   fulfillmentSchema,
@@ -24,7 +26,11 @@ import {
 } from '../payments/schema.js'
 import { membershipSchema, seedMembershipCatalog } from '../payments/membership.js'
 import { operationsSchema } from '../payments/reversal.js'
-import { clanIdentitySchema, seedClanLogoOffer } from '../social/clan-identity.js'
+import {
+  clanIdentitySchema,
+  clanTaglessSchema,
+  seedClanLogoOffer,
+} from '../social/clan-identity.js'
 
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
 export function connectDatabase(url?: string, schema = 'public') {
@@ -243,6 +249,22 @@ export async function migrate(
       await tx.unsafe(clanIdentitySchema)
       await seedClanLogoOffer(tx, clock())
       await tx`insert into schema_versions(version) values(26)`
+    }
+    if (!versions.some((v) => v.version === 27)) {
+      // Clans are identified by number and represented by name or logo; tags are removed.
+      await tx.unsafe(clanTaglessSchema)
+      await tx`insert into schema_versions(version) values(27)`
+    }
+    if (!versions.some((v) => v.version === 28)) {
+      // Paid Endless advantages: scout passes and one-time life boosts.
+      await tx.unsafe(premiumPlaySchema)
+      await seedPremiumPlayOffers(tx, clock())
+      await tx`insert into schema_versions(version) values(28)`
+    }
+    if (!versions.some((v) => v.version === 29)) {
+      // Crystal arena packs, free pack credits and the daily login wheel.
+      await tx.unsafe(arenaPackSchema)
+      await tx`insert into schema_versions(version) values(29)`
     }
   })
 }

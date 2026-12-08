@@ -8,13 +8,16 @@ export function Contacts({
   view,
   join,
   inArena,
+  self,
 }: {
   state: SocialList
   perform: Perform
   view: (name: string) => void
   join: (entry: FieldEntry) => void
   inArena: boolean
+  self?: string | null
 }) {
+  const [query, setQuery] = useState('')
   const [results, search] = useState<PlayerCard[] | null>(null),
     [selection, choose] = useState('')
   const action = (command: string, name: string, reason?: string) =>
@@ -37,7 +40,11 @@ export function Contacts({
         className="field-search"
         onSubmit={(e) => {
           e.preventDefault()
-          const q = String(new FormData(e.currentTarget).get('q')).trim().toLowerCase()
+          const q = String(new FormData(e.currentTarget).get('q'))
+            .trim()
+            .replace(/^@/, '')
+            .toLowerCase()
+          setQuery(q)
           void perform(async () =>
             search(await field<PlayerCard[]>('search?q=' + encodeURIComponent(q))),
           )
@@ -45,14 +52,25 @@ export function Contacts({
       >
         <label>
           Find players
-          <input name="q" minLength={2} maxLength={20} required />
+          <input
+            name="q"
+            minLength={2}
+            maxLength={21}
+            required
+            autoComplete="off"
+            placeholder="username"
+          />
         </label>
         <button>Search</button>
       </form>
       {results && (
         <div>
           {results.length === 0 ? (
-            <p>No matching public players.</p>
+            <p>
+              {query === self
+                ? 'That is your own username. Search for a friend’s username to add them.'
+                : 'No matching players. Type a full username to find a player with a private profile.'}
+            </p>
           ) : (
             results.map((p) => (
               <div className="field-row" key={p.username}>

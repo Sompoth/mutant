@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { abilityKeys, speciesChoices, speciesRules } from '@mutant-io/game-config'
+import { abilityKeys, gameModes, speciesChoices, speciesRules } from '@mutant-io/game-config'
 import { Arena, groupCenter } from '@mutant-io/simulation'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
@@ -8,10 +8,16 @@ import { openArenaSite } from './arena-site.js'
 for (const species of speciesChoices)
   test('plays ' + species + ' against an independent guest', async ({ page, isMobile }, info) => {
     test.setTimeout(50000)
-    const world = new Arena(1701, 0)
+    // Mass-bought packs, as operators may configure. Crystal packs are covered in arena-packs.test.ts.
+    const world = new Arena(1701, 0, undefined, { ...gameModes.endless, packCurrency: 'mass' })
     const game = createGameServer({
       handleSignals: false,
-      arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+      arena: {
+        createWorld: () => world,
+        populationTarget: 0,
+        protectionSeconds: 0,
+        packCurrency: 'mass',
+      },
     })
     await game.multiplayer.listen(0, '127.0.0.1')
     const addr = game.httpServer.address()

@@ -1,5 +1,6 @@
+import { MassArena } from './mass-arena.js'
 import { expect, it, vi } from 'vitest'
-import { Arena, idleInput } from '@mutant-io/simulation'
+import { idleInput } from '@mutant-io/simulation'
 import {
   arenaConfig,
   counterTools,
@@ -13,10 +14,15 @@ import { createGameServer } from '../src/server.js'
 import { browserOriginAllowed, configuredOrigin } from '../src/request-origin.js'
 
 it('charges one refill per sequence and restores only the buyer’s inventory on reconnect', async () => {
-  const world = new Arena(94, 0, 'off')
+  const world = new MassArena(94, 0, 'off')
   const game = createGameServer({
     handleSignals: false,
-    arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+    arena: {
+      packCurrency: 'mass',
+      createWorld: () => world,
+      populationTarget: 0,
+      protectionSeconds: 0,
+    },
   })
   const peers: ArenaPeer[] = []
   try {
@@ -74,10 +80,15 @@ it('charges one refill per sequence and restores only the buyer’s inventory on
 })
 
 it('sends revealed cells to an independent subscriber only inside the reveal window', async () => {
-  const world = new Arena(98, 0)
+  const world = new MassArena(98, 0)
   const game = createGameServer({
     handleSignals: false,
-    arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+    arena: {
+      packCurrency: 'mass',
+      createWorld: () => world,
+      populationTarget: 0,
+      protectionSeconds: 0,
+    },
   })
   const peers: ArenaPeer[] = []
   try {
@@ -131,10 +142,15 @@ it('sends revealed cells to an independent subscriber only inside the reveal win
 it.each(['titan', 'spiky'] as const)(
   'disrupts %s and confirms knockback for both live guests',
   async (species) => {
-    const world = new Arena(109, 0),
+    const world = new MassArena(109, 0),
       game = createGameServer({
         handleSignals: false,
-        arena: { createWorld: () => world, populationTarget: 0, protectionSeconds: 0 },
+        arena: {
+          packCurrency: 'mass',
+          createWorld: () => world,
+          populationTarget: 0,
+          protectionSeconds: 0,
+        },
       })
     const peers: ArenaPeer[] = []
     try {
@@ -193,7 +209,7 @@ it.each(['titan', 'spiky'] as const)(
   },
 )
 it('delivers a confirmed local tool when the subscriber already has a full frame of feedback', () => {
-  const arena = new Arena(19, 0),
+  const arena = new MassArena(19, 0),
     owner = arena.addPlayer({ x: 3000, y: 3000 })
   arena.addFood([...owner.cells][0]!)
   arena.step()
@@ -212,7 +228,7 @@ it('delivers a confirmed local tool when the subscriber already has a full frame
 })
 
 it('round-trips filtered motion and sends each hazard rest position exactly once', () => {
-  const arena = new Arena(42, 0),
+  const arena = new MassArena(42, 0),
     owner = arena.addPlayer({ x: 3000, y: 3000 }),
     view = new InterestView()
   const h = arena.addHazard({ x: 3300, y: 3100 })
@@ -247,10 +263,15 @@ it('admits the game browser and originless SDK through the same origin policy', 
 })
 
 it('publishes field pickup deltas and collects them once over two independent sockets', async () => {
-  const arena = new Arena(123, 0, 'off')
+  const arena = new MassArena(123, 0, 'off')
   const game = createGameServer({
     handleSignals: false,
-    arena: { createWorld: () => arena, populationTarget: 0, protectionSeconds: 0 },
+    arena: {
+      packCurrency: 'mass',
+      createWorld: () => arena,
+      populationTarget: 0,
+      protectionSeconds: 0,
+    },
   })
   const peers: ArenaPeer[] = []
   try {
@@ -315,7 +336,7 @@ it('only accepts a bounded real cursor with a Disruptor action', () => {
 })
 
 it('clips split pulses to the observer interest area without exposing distant cell positions', () => {
-  const a = new Arena(7, 0),
+  const a = new MassArena(7, 0),
     owner = a.addPlayer({ x: 6000, y: 6000 }, 120),
     observer = a.addPlayer({ x: 3100, y: 3000 })
   a.step(new Map([[owner.id, { ...idleInput, split: true }]]))

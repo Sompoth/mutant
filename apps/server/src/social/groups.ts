@@ -68,7 +68,6 @@ export class Groups {
       id: group.id,
       kind,
       name: group.name,
-      tag: group.tag,
       ...identity,
       members: members.map((m) => ({
         ...card(m),
@@ -101,8 +100,8 @@ export class Groups {
       return []
     const number = /^#?(\d{1,9})$/.exec(q)?.[1]
     return this
-      .sql`select g.id,g.name,g.tag,g.number,(select count(*)::int from group_members where group_id=g.id) as members from social_groups g
-    where kind='clan' and (starts_with(lower(name),lower(${q})) or starts_with(tag,upper(${q})) or g.number=${number ? Number(number) : null}) and not exists(select 1 from group_members m join blocks b on (b.actor=${owner} and b.target=m.account) or (b.target=${owner} and b.actor=m.account) where m.group_id=g.id) order by g.name limit 20`
+      .sql`select g.id,g.name,g.number,(select count(*)::int from group_members where group_id=g.id) as members from social_groups g
+    where kind='clan' and (starts_with(lower(name),lower(${q})) or g.number=${number ? Number(number) : null}) and not exists(select 1 from group_members m join blocks b on (b.actor=${owner} and b.target=m.account) or (b.target=${owner} and b.actor=m.account) where m.group_id=g.id) order by g.name limit 20`
   }
   private async admit(tx: TransactionSql, group: string, kind: GroupKind, owner: string) {
     if (kind === 'party') {
@@ -140,13 +139,7 @@ export class Groups {
           await tx`select * from group_members where kind=${kind} and account=${owner}`
         if (action === 'create') {
           if (current) throw denied()
-          const id = randomUUID(),
-            tag = kind === 'clan' && typeof d.tag === 'string' ? d.tag.toUpperCase() : null
-          if (
-            kind === 'clan' &&
-            (!tag || !/^[A-Z]{2,5}$/.test(tag) || /ADMIN|STAFF|MOD|NAZI/.test(tag))
-          )
-            throw bad('Use a unique clan tag of 2–5 letters.')
+          const id = randomUUID()
           if (kind === 'clan') {
             // Without a chosen name the clan is called after its number.
             const [{ number }] = (await tx`select nextval('clan_numbers')::int as number`) as [
@@ -156,7 +149,7 @@ export class Groups {
               d.name === undefined || d.name === null || d.name === ''
                 ? defaultClanName(number)
                 : chosenClanName(safeName(d.name), number)
-            await tx`insert into social_groups(id,kind,name,tag,number) values(${id},${kind},${name},${tag},${number})`
+            await tx`insert into social_groups(id,kind,name,number) values(${id},${kind},${name},${number})`
           } else await tx`insert into social_groups(id,kind) values(${id},${kind})`
           await tx`insert into group_members(kind,group_id,account,role) values(${kind},${id},${owner},'leader')`
           return id
@@ -219,12 +212,21 @@ export class Groups {
             target = peer.account
           if (target === owner) throw denied()
           if (action === 'invite') {
-            if (!peer.accept_requests || !(await friends(tx, owner, target))) throw denied()
+            // Parties are among friends; a clan can recruit anyone who accepts requests.
+            if (!peer.accept_requests)
+              throw new AccountError(403, '@' + peer.username + ' does not accept invitations.')
+            if (kind === 'party' && !(await friends(tx, owner, target)))
+              throw new AccountError(
+                403,
+                'Only friends can join your party. Send @' +
+                  peer.username +
+                  ' a friend request first.',
+              )
             if (
               (await tx`select 1 from group_members where kind=${kind} and account=${target}`)
                 .length
             )
-              throw denied()
+              throw new AccountError(409, '@' + peer.username + ' is already in a ' + kind + '.')
             const saved =
               await tx`insert into group_offers(group_id,target,sender,application,expires_at) values(${id},${target},${owner},false,now()+interval '1 day') on conflict(group_id,target) do update set sender=excluded.sender,application=false,expires_at=excluded.expires_at where group_offers.expires_at<=now() returning target`
             if (saved.length) await notice(tx, target, owner, kind + '-invite')
@@ -255,7 +257,7 @@ export class Groups {
       })
     } catch (e) {
       if ((e as { code?: string }).code === '23505')
-        throw new AccountError(409, 'That name, tag or membership is already in use.')
+        throw new AccountError(409, 'That name or membership is already in use.')
       throw e
     }
   }

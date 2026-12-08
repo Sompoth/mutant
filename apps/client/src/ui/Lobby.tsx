@@ -16,7 +16,7 @@ import {
   type LobbyOverview,
   type QueueMode,
 } from '@mutant-io/shared'
-import { gameModes, speciesChoices, speciesRules } from '@mutant-io/game-config'
+import { gameModes, packCrystalPrices, speciesChoices, speciesRules } from '@mutant-io/game-config'
 import { usesLabel } from '../game/arena-hud'
 import type { PresentationSettings } from '../game/preferences'
 import { loadDirectory, prepareEntry, type ArenaEntry } from '../network/lobby'
@@ -670,7 +670,10 @@ export function Lobby({
               {
                 <details>
                   <summary>Ability packs</summary>
-                  <p>Ability packs are purchased with mass and last for one life.</p>
+                  <p>
+                    Ability packs last for one life. In Endless they cost crystals, and a free
+                    credit from the daily wheel is spent first; in competitive modes they cost mass.
+                  </p>
                   <div className="collection-list">
                     {speciesChoices.map((id) => {
                       const r = speciesRules[id]
@@ -680,7 +683,7 @@ export function Lobby({
                           <div>
                             <strong>{r.ability.name}</strong>
                             <small>
-                              {r.unlockMass} peak · {r.ability.cost} mass ·{' '}
+                              {r.unlockMass} peak · {packCrystalPrices[id]} crystals ·{' '}
                               {usesLabel(r.ability.charges)} · {r.ability.duration}s
                             </small>
                           </div>

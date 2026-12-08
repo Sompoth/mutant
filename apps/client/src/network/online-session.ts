@@ -33,6 +33,8 @@ import {
   seasonalThemes,
   simulationConfig,
   speciesRules,
+  isArenaPack,
+  type ArenaPack,
 } from '@mutant-io/game-config'
 import type { Cell, EventControl, Entity, PlayerInput } from '@mutant-io/simulation'
 import { GameSession } from '../game/session'
@@ -58,6 +60,9 @@ function seasonEventNotice(data: unknown): import('@mutant-io/shared').SeasonEve
 }
 
 export class OnlineSession extends GameSession {
+  protected override requestPack(pack: ArenaPack) {
+    this.room?.send('buy-pack', { v: ARENA_PROTOCOL, pack })
+  }
   private room: Room | undefined
   private hostMutes = new Set<number>()
   private readonly teamMutes = new Map<number, { muted: boolean; sent: number }>()
@@ -349,7 +354,16 @@ export class OnlineSession extends GameSession {
       if (frame.baseline) {
         this.appearances.clear()
         this.clans.clear()
+        this.limits.clear()
+        this.scout = frame.scout === true
+        if (frame.packCurrency === 'mass' || frame.packCurrency === 'crystals')
+          this.world.arena.adoptPackCurrency(frame.packCurrency)
       }
+      for (const row of frame.limits ?? [])
+        if (Array.isArray(row) && Number.isSafeInteger(row[0]) && Number.isFinite(row[1]))
+          this.limits.set(row[0], row[1])
+      for (const id of this.limits.keys())
+        if (!this.world.arena.players.has(id)) this.limits.delete(id)
       for (const { id, equipped, clan } of frame.appearances ?? []) {
         this.appearances.set(id, equipped)
         // A malformed mark is dropped; the owner keeps its other looks.
@@ -430,6 +444,20 @@ export class OnlineSession extends GameSession {
       this.network!.connected = data.connected
       this.network!.bots = data.bots ?? 0
       if (countsChanged) this.publish()
+    })
+    room.onMessage('pack-wallet', (wallet: unknown) => {
+      if (this.room !== room || !wallet || typeof wallet !== 'object') return
+      const { crystals, credits } = wallet as { crystals?: unknown; credits?: unknown }
+      if (!Number.isSafeInteger(crystals) || !credits || typeof credits !== 'object') return
+      this.packWallet = {
+        crystals: crystals as number,
+        credits: Object.fromEntries(
+          Object.entries(credits).filter(
+            ([pack, n]) => isArenaPack(pack) && Number.isSafeInteger(n) && (n as number) > 0,
+          ),
+        ),
+      }
+      this.publish()
     })
     room.onMessage('notice', (message: string) => {
       if (this.room === room) {

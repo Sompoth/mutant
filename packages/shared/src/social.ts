@@ -73,7 +73,6 @@ export type GroupRole = 'leader' | 'officer' | 'member'
 export interface GroupView {
   id: string
   name: string | null
-  tag: string | null
   /** Clans only: the permanent number assigned at creation. */
   number?: number
   /** Clans only: the catalog logo shown in the arena, if any. */

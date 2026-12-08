@@ -52,17 +52,23 @@ export function makeLabelArt() {
 export class SpecimenLabel {
   readonly node = new Container()
   private readonly prefix = new Text({ text: '', style })
+  /** A scout's view of the owner's cell mass limit, after the mass. */
+  private readonly suffix = new Text({ text: '', style })
   private readonly glyphs: Sprite[] = []
   private name?: string
   private nameWidth = 0
-  private mass = -1
+  private mass: number | null = -1
+  private limit = ''
   constructor(private readonly art: ReturnType<typeof makeLabelArt>) {
     this.prefix.anchor.set(0, 1)
-    this.node.addChild(this.prefix)
+    this.suffix.anchor.set(0, 1)
+    this.suffix.alpha = 0.7
+    this.node.addChild(this.prefix, this.suffix)
   }
-  set(name: string, value: number, ink: number) {
+  /** `value` null hides the mass, such as an opponent's for a player without a scout pass. */
+  set(name: string, value: number | null, ink: number, limit = '') {
     this.node.tint = ink
-    if (name === this.name && value === this.mass) return
+    if (name === this.name && value === this.mass && limit === this.limit) return
     const { advance } = this.art
     if (name !== this.name) {
       this.name = name
@@ -73,8 +79,13 @@ export class SpecimenLabel {
         : 0
     }
     this.mass = value
-    const text = String(value)
-    const start = -(this.nameWidth + text.length * advance) / 2
+    this.limit = value === null ? '' : limit
+    this.suffix.text = this.limit
+    this.suffix.visible = !!this.limit
+    const text = value === null ? '' : String(value)
+    const nameWidth = text ? this.nameWidth : this.prefix.visible ? this.prefix.width : 0
+    const width = nameWidth + text.length * advance + (this.limit ? this.suffix.width : 0)
+    const start = -width / 2
     this.prefix.x = start
     for (let i = 0; i < text.length; i++) {
       let sprite = this.glyphs[i]
@@ -87,8 +98,9 @@ export class SpecimenLabel {
       }
       sprite.visible = true
       sprite.texture = this.art.digits[text.charCodeAt(i) - 48]!
-      sprite.x = start + this.nameWidth + (i + 0.5) * advance
+      sprite.x = start + nameWidth + (i + 0.5) * advance
     }
     for (let i = text.length; i < this.glyphs.length; i++) this.glyphs[i]!.visible = false
+    this.suffix.x = start + nameWidth + text.length * advance
   }
 }

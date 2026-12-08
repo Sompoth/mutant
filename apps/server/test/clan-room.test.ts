@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { Arena } from '@mutant-io/simulation'
+import { growthRules } from '@mutant-io/game-config'
 import { testDatabase } from './database.js'
 import { createGameServer } from '../src/server.js'
 import { ArenaPeer } from './peer.js'
@@ -40,7 +41,7 @@ it('shows a clan mark to visible observers from admission and updates it live', 
       show_presence: true,
       accept_requests: true,
     })
-    expect((await post(leader, 'group/create', { kind: 'clan', tag: 'REEF' })).status).toBe(200)
+    expect((await post(leader, 'group/create', { kind: 'clan' })).status).toBe(200)
     const owner = await ArenaPeer.join(
       origin,
       'Reef',
@@ -66,6 +67,9 @@ it('shows a clan mark to visible observers from admission and updates it live', 
     place(owner, 3000)
     place(observer, 3300)
     const id = owner.frame!.self.id
+    // The Endless boost of a new account: base starting mass and cell limit, sent to the owner.
+    expect(world.players.get(id)!.cellMassLimit).toBe(growthRules.baseCellMassLimit)
+    expect(owner.frame!.self.cellMassLimit).toBe(growthRules.baseCellMassLimit)
     await vi.waitFor(() => expect(observer.clans.get(id)?.name).toMatch(/^Team \d+$/))
     const number = observer.clans.get(id)!.number
     expect(observer.clans.get(observer.frame!.self.id)).toBeUndefined()

@@ -4,6 +4,7 @@ import {
   networkConfig,
   type BotPersonality,
   type BotDifficulty,
+  growthBoost,
 } from '@mutant-io/game-config'
 import {
   groupCenter,
@@ -142,7 +143,8 @@ export class BotPopulation {
     const point = arena.findSpawn(anchor, tuning.nearHumanDistance)
     if (!point) return
     if (anchor && introduction) introduction.count++
-    const player = arena.addPlayer(point),
+    // AI has the base boost of a new account.
+    const player = arena.addBoostedPlayer(point, growthBoost(1, 0)),
       personality = personalities[this.spawns % personalities.length]!
     const brain = new BotBrain(personality, this.difficulty)
     brain.nextDecision = arena.tick + Math.floor(arena.random() * tuning.populationIntervalTicks)

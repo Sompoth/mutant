@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { worldEventKinds, worldEventRules } from '@mutant-io/game-config'
+import { gameModes, worldEventKinds, worldEventRules } from '@mutant-io/game-config'
 import { Arena, type Food } from '@mutant-io/simulation'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
@@ -11,10 +11,12 @@ for (const kind of worldEventKinds) {
     'plays ' + kind + ' with an independent guest and reconciles the personal summary',
     async ({ page, isMobile }, info) => {
       test.setTimeout(60000)
-      const a = new Arena(92, 0),
+      // Mass-bought packs, so the guest can cast without an account. See arena-packs.test.ts.
+      const a = new Arena(92, 0, undefined, { ...gameModes.endless, packCurrency: 'mass' }),
         game = createGameServer({
           handleSignals: false,
           arena: {
+            packCurrency: 'mass',
             createWorld: () => a,
             populationTarget: 0,
             protectionSeconds: 0,

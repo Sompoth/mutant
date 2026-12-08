@@ -1,12 +1,13 @@
+import { MassArena } from './mass-arena.js'
 import { expect, it } from 'vitest'
 import { networkConfig } from '@mutant-io/game-config'
-import { Arena, groupCenter, idleInput, type PlayerInput } from '@mutant-io/simulation'
+import { groupCenter, idleInput, type PlayerInput } from '@mutant-io/simulation'
 import { ARENA_PROTOCOL, type ArenaSnapshot, type InputFrame } from '@mutant-io/shared'
 import { ArenaReplica } from '../../client/src/network/replica.js'
 import { InterestView } from '../src/room-snapshot.js'
 
 it('sends stationary food once, evicts out-of-interest entities and filters event locations', () => {
-  const arena = new Arena(8, 0),
+  const arena = new MassArena(8, 0),
     self = arena.addPlayer({ x: 2500, y: 2500 })
   const nearby = arena.addFood({ x: 2700, y: 2500 }),
     far = arena.addFood({ x: 10000, y: 2500 })
@@ -32,7 +33,7 @@ it('sends stationary food once, evicts out-of-interest entities and filters even
 })
 
 it('keeps owner command receipts and maps split children under a full frame of spectator feedback', () => {
-  const arena = new Arena(34, 0)
+  const arena = new MassArena(34, 0)
   const owner = arena.addPlayer({ x: 2300, y: 2300 }, 180)
   const other = arena.addPlayer({ x: 2700, y: 2300 })
   arena.addFood([...other.cells][0]!)
@@ -77,7 +78,7 @@ it('keeps owner command receipts and maps split children under a full frame of s
 })
 
 it('replays unacknowledged movement through ordered delay and jitter, and settles at the server stop position', () => {
-  const arena = new Arena(17, 0),
+  const arena = new MassArena(17, 0),
     self = arena.addPlayer({ x: 800, y: 1000 })
   const remote = arena.addPlayer({ x: 900, y: 1500 }),
     remoteCell = [...remote.cells][0]!
@@ -144,7 +145,7 @@ it('replays unacknowledged movement through ordered delay and jitter, and settle
 })
 
 it('draws prey at its viewed pose but predicts no kill once it has outrun contact on the host', () => {
-  const arena = new Arena(24, 0, 'off')
+  const arena = new MassArena(24, 0, 'off')
   const ours = arena.addPlayer({ x: 3000, y: 5000 }, 160),
     rival = arena.addPlayer({ x: 3130, y: 5000 }, 40)
   const lead = [...ours.cells][0]!,
@@ -185,7 +186,7 @@ it('draws prey at its viewed pose but predicts no kill once it has outrun contac
 })
 
 it('replays a predicted wall impact with the same steering and knockback as the host', () => {
-  const arena = new Arena(7, 0),
+  const arena = new MassArena(7, 0),
     self = arena.addPlayer({ x: 0, y: 1000 })
   const cell = [...self.cells][0]!
   cell.x += 8
@@ -213,7 +214,7 @@ it('replays a predicted wall impact with the same steering and knockback as the 
 })
 
 it('accepts server collision corrections without predicting a winner or keeping a ghost cell', () => {
-  const arena = new Arena(7, 0),
+  const arena = new MassArena(7, 0),
     self = arena.addPlayer({ x: 6000, y: 6000 })
   const rival = arena.addPlayer({ x: 6100, y: 6000 }, 100),
     view = new InterestView(),
@@ -238,7 +239,7 @@ it('accepts server collision corrections without predicting a winner or keeping 
 })
 
 it('sends only positions for known moving food and sends a full body on re-entry', () => {
-  const a = new Arena(8, 0),
+  const a = new MassArena(8, 0),
     center = { x: 5000, y: 5000 }
   const owner = a.addPlayer({ x: 4500, y: 5000 }),
     food = a.addFood({ x: 5300, y: 5000 })
@@ -283,7 +284,7 @@ it('sends only positions for known moving food and sends a full body on re-entry
 })
 
 it('removes phased cells and queued receipts, admits one anonymous near cue and restarts interpolation on reveal', () => {
-  const a = new Arena(9, 0),
+  const a = new MassArena(9, 0),
     owner = a.addPlayer({ x: 2000, y: 2000 }, 510),
     near = a.addPlayer({ x: 2180, y: 2000 }, 300),
     far = a.addPlayer({ x: 2600, y: 2000 }, 300)
@@ -333,7 +334,7 @@ it('removes phased cells and queued receipts, admits one anonymous near cue and 
 })
 
 it('delivers the last-cell contact at its actual location before the next interest snapshot', () => {
-  const arena = new Arena(22, 0, 'off'),
+  const arena = new MassArena(22, 0, 'off'),
     view = new InterestView()
   const victim = arena.addPlayer({ x: 9000, y: 9000 }, 40),
     hunter = arena.addPlayer({ x: 2200, y: 2100 }, 180)

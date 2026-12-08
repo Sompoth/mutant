@@ -49,7 +49,7 @@ it('caps simultaneous party admissions, gates launch, transfers leadership and e
       seats = roster.length
     })
     expect(seats).toBe(4)
-    const clan = await g.mutate(a, 'clan', 'create', { name: 'Tidal Watch', tag: 'TIDE' })
+    const clan = await g.mutate(a, 'clan', 'create', { name: 'Tidal Watch' })
     await g.mutate(b, 'clan', 'apply', { group: clan })
     await g.mutate(a, 'clan', 'approve', { username: 'bravo' })
     await expect(g.mutate(b, 'clan', 'disband', {})).rejects.toThrow()
