@@ -259,6 +259,8 @@ describe('payments', () => {
       // Unreleased: switched off by migration 22.
       'room.customization': [299, 'one-time', 'account', false],
       'membership.vip': [499, 'monthly', 'account', false],
+      // One custom clan logo upload per purchase.
+      'clan.custom-logo': [299, 'one-time', 'none', true],
     })
     expect(productsById.get('crystals.pack-500')!.grant.crystals).toBe(500)
     expect(productsById.get('crystals.pack-80')!.retired).toBe(true)
@@ -835,7 +837,7 @@ describe('payments disabled', () => {
       }
       expect(catalog.enabled).toBe(false)
       // Every released offer, listed as unavailable. Unreleased offers are not listed at all.
-      expect(catalog.offers).toHaveLength(8)
+      expect(catalog.offers).toHaveLength(9)
       expect(catalog.offers.map((o: { id: string }) => o.id)).not.toContain('room.customization')
       expect(catalog.offers.every((o) => !o.purchasable && Number.isInteger(o.amountMinor))).toBe(
         true,
@@ -883,9 +885,9 @@ it('migrates a version 17 database to the latest without changing balances, inve
     await migrate(db.sql)
     await migrate(db.sql)
     expect(await fingerprint()).toBe(before)
-    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(25)
-    expect(await db.sql`select id from commercial_products`).toHaveLength(9)
-    expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(9)
+    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(26)
+    expect(await db.sql`select id from commercial_products`).toHaveLength(10)
+    expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(10)
     expect(await reconcile(db.sql)).toEqual([])
   } finally {
     await db.close()

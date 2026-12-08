@@ -8,6 +8,7 @@ export * from './progression.js'
 export * from './seasons.js'
 export * from './battle-pass.js'
 export * from './missions.js'
+export * from './reactions.js'
 export const HEALTH_PATH = '/health'
 export const PROTOCOL_VERSION = 1
 export const SERVER_SERVICE = 'mutant-io-server'

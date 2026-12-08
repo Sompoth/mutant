@@ -155,3 +155,25 @@ it('publishes the completed mass debit in the firing frame of each held eject vo
   }
   expect(volleys).toBe(3)
 })
+
+it('shows F-key reactions from the current pack once per cooldown and mutes only others', async () => {
+  const { reactionSlot } = await import('../input/arena-input')
+  expect(reactionSlot({ code: 'F1', shiftKey: false })).toBe(0)
+  expect(reactionSlot({ code: 'F10', shiftKey: false })).toBe(9)
+  expect(reactionSlot({ code: 'F3', shiftKey: true })).toBeUndefined()
+  expect(reactionSlot({ code: 'F11', shiftKey: false })).toBeUndefined()
+  const session = new LocalSession()
+  session.frame(34, 1366, 768)
+  const self = session.world.player.id
+  session.react(0)
+  expect(session.getSnapshot().reactionsShown).toEqual([
+    expect.objectContaining({ owner: self, local: true, glyph: '😄', label: 'Happy' }),
+  ])
+  // A second reaction inside the cooldown is ignored.
+  session.cycleReactionPack()
+  expect(session.getSnapshot().reactionPack).toBe(1)
+  session.react(0)
+  expect(session.reactionOf(self)?.reaction).toBe('happy')
+  session.reactionsMuted = true
+  expect(session.reactionOf(self)?.reaction).toBe('happy')
+})

@@ -174,7 +174,7 @@ try {
         await p.getByRole('button', { name: 'Quick Play' }).click()
         await expect(p.getByLabel('Owned cells')).toHaveText('1', { timeout: 20000 })
         await attachRender(p)
-        await p.keyboard.press('F3')
+        await p.keyboard.press('Shift+F3')
         await expect(p.getByRole('complementary', { name: 'Network diagnostics' })).toBeVisible()
       }
       const room = (await pages[0]!.getByLabel('Room ID').textContent())!
@@ -305,7 +305,7 @@ try {
             ])
               assert(panel[key] && !panel[key]!.includes('—'), 'Missing live diagnostic ' + key)
           }
-          await p.keyboard.press('F3')
+          await p.keyboard.press('Shift+F3')
           await expect(p.getByRole('complementary', { name: 'Network diagnostics' })).toHaveCount(0)
           return { ...metrics, panel }
         }),

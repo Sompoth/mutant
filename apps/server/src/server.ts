@@ -171,6 +171,7 @@ export function createGameServer(options: {
         )
       : undefined
   if (admin) void admin.restoreSettings().catch(() => {})
+  if (admin && social) admin.clanChanged = (clan) => void social.publishClan(clan, [])
   const analytics =
     options.progression?.repo instanceof PostgresProgress
       ? new AnalyticsHttp(

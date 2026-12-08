@@ -74,6 +74,16 @@ export interface GroupView {
   id: string
   name: string | null
   tag: string | null
+  /** Clans only: the permanent number assigned at creation. */
+  number?: number
+  /** Clans only: the catalog logo shown in the arena, if any. */
+  logo?: string | null
+  /** Clans only: the custom logo upload shown when no catalog logo is selected. */
+  customLogo?: string | null
+  /** Clans only: catalog logos the clan owns. */
+  ownedLogos?: string[]
+  /** Clans only: the viewer's unused custom-logo upload credits. */
+  logoCredits?: number
   kind: GroupKind
   members: (PlayerCard & { role: GroupRole; ready: boolean; presence: Presence })[]
   applications: PlayerCard[]
@@ -107,4 +117,28 @@ export interface ObserverView {
   field: { id: number; kind: 'food' | 'pellet' | 'hazard'; x: number; y: number; r: number }[]
   roster: { id: number; name: string; mass: number }[]
   cells: { id: number; owner: number; x: number; y: number; r: number; species: string | null }[]
+}
+/**
+ * The clan mark shown above a member's cells. `image` is a custom logo upload, served at
+ * `/arena-net/social/clan-logo/<image>`; `logo` a catalog logo ID. With neither, `name` is shown.
+ */
+export interface ClanMark {
+  number: number
+  name: string
+  logo?: string
+  image?: string
+}
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+export function isClanMark(value: unknown): value is ClanMark {
+  if (!value || typeof value !== 'object') return false
+  const m = value as Record<string, unknown>
+  return (
+    Number.isSafeInteger(m.number) &&
+    (m.number as number) > 0 &&
+    typeof m.name === 'string' &&
+    m.name.length > 0 &&
+    m.name.length <= 24 &&
+    (m.logo === undefined || (typeof m.logo === 'string' && /^[a-z-]{1,24}$/.test(m.logo))) &&
+    (m.image === undefined || (typeof m.image === 'string' && uuidPattern.test(m.image)))
+  )
 }

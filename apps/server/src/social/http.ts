@@ -12,7 +12,8 @@ import type { LobbyDirectory } from '../lobby.js'
 import { Identities, rateLimit, source, type IdentityConfig } from './auth.js'
 import { Profiles, bad, denied, friends, missing, targetFor } from './profiles.js'
 import { Friends, PresenceBook, notice } from './friends.js'
-import { Groups } from './groups.js'
+import { Groups, groupId } from './groups.js'
+import { clanMark, logoImage } from './clan-identity.js'
 export class SocialHttp {
   readonly identity: Identities
   readonly profiles: Profiles
@@ -47,6 +48,16 @@ export class SocialHttp {
         this.repo.sql`delete from group_offers where expires_at<=now()`,
         this.repo.sql`delete from auth_challenges where expires_at<=now()`,
       ]).catch(() => {})
+    }
+  }
+  /** Sends the current clan mark of everyone affected to the arenas they play in. */
+  async publishClan(group: string, accounts: string[]) {
+    try {
+      const after = await this.repo.sql`select account from group_members where group_id=${group}`
+      for (const account of new Set([...accounts, ...after.map((r) => String(r.account))]))
+        this.progress.clanChanged(account, await clanMark(this.repo.sql, account))
+    } catch {
+      // The next admission carries the mark.
     }
   }
   async handle(req: IncomingMessage, res: ServerResponse) {
@@ -96,6 +107,23 @@ export class SocialHttp {
           60,
         )
         res.end(JSON.stringify(await this.repo.standings.board(viewer, board, limit)))
+        return
+      }
+      if (req.method === 'GET' && path.startsWith('clan-logo/')) {
+        // Public, like any image in the arena. Banned uploads are never served.
+        await this.repo.ready()
+        await rateLimit(this.repo.sql, 'clan-logo', 'ip:' + source(req, this.trustedProxy), 600, 60)
+        const image = await logoImage(this.repo.sql, groupId(path.slice('clan-logo/'.length)))
+        if (!image) throw missing()
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': image.length,
+          'Cache-Control': 'public, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          'Cross-Origin-Resource-Policy': 'same-origin',
+        })
+        res.end(image)
         return
       }
       await this.repo.ready()
@@ -166,7 +194,7 @@ export class SocialHttp {
           this.watchRates.set(owner, at)
         } else throw missing()
       } else if (req.method === 'POST') {
-        const d = await payload(req)
+        const d = await payload(req, path === 'group/upload-logo' ? 72_000 : 1024)
         if (path.startsWith('auth/')) {
           await rateLimit(this.repo.sql, 'auth-ip', ip, 45, 900)
           const action = path.slice(5)
@@ -193,6 +221,9 @@ export class SocialHttp {
         } else {
           await rateLimit(this.repo.sql, 'social-write-ip', ip, 240, 60)
           await rateLimit(this.repo.sql, 'social-write', owner, 60, 60)
+          if (path === 'group/upload-logo') {
+            await rateLimit(this.repo.sql, 'clan-logo-upload', owner, 10, 3600)
+          }
           if (
             [
               'friend/request',
@@ -228,7 +259,15 @@ export class SocialHttp {
             )
           else if (path.startsWith('group/')) {
             const action = path.slice(6)
+            // Arena marks follow clan membership, names and logos. Members before and after count.
+            const before =
+              d.kind === 'clan'
+                ? await this.repo
+                    .sql`select m.account from group_members m join group_members me on me.group_id=m.group_id where me.account=${owner} and me.kind='clan'`
+                : []
             const id = await this.groups.mutate(owner, d.kind, action, d)
+            if (d.kind === 'clan')
+              void this.publishClan(id, [owner, ...before.map((r) => String(r.account))])
             if (
               d.kind === 'party' &&
               ['leave', 'disband', 'remove', 'transfer', 'accept', 'ready'].includes(action)

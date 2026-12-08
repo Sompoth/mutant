@@ -14,6 +14,12 @@ function editing(target: EventTarget | null) {
   )
 }
 
+/** F1 through F10 send the current pack's reactions. Shift+F3 stays with network diagnostics. */
+export function reactionSlot(e: Pick<KeyboardEvent, 'code' | 'shiftKey'>) {
+  const match = /^F([1-9]|10)$/.exec(e.code)
+  return match && !e.shiftKey ? Number(match[1]) - 1 : undefined
+}
+
 export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   const abort = new AbortController()
   const options = { signal: abort.signal }
@@ -83,7 +89,13 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
       if (editing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
       const keys = session.controlMode === 'wasd' ? wasdAbilityKeys : abilityKeys
       const ability = speciesChoices.find((id) => e.code === 'Key' + keys[id])
-      if (movementKey(e.code)) {
+      const reaction = reactionSlot(e)
+      if (reaction !== undefined) {
+        // Also keeps the browser's own F1 help, F5 reload and F7 caret browsing out of play.
+        if (!e.repeat) session.react(reaction)
+      } else if (e.code === 'Backquote' && !e.shiftKey) {
+        if (!e.repeat) session.cycleReactionPack()
+      } else if (movementKey(e.code)) {
         held.add(e.code)
         move()
       } else if (ability) {

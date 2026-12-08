@@ -50,6 +50,7 @@ export const commercialOffers: readonly CommercialOffer[] = [
     false,
   ),
   offer('membership.vip', 'VIP Membership', 499, 'monthly', 'account', false),
+  offer('clan.custom-logo', 'Custom Clan Logo', 299, 'one-time', 'none', true),
 ]
 function offer(
   id: string,

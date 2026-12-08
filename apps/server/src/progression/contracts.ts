@@ -79,6 +79,8 @@ export interface Admission {
   sessionDigest?: string
   account: string
   appearance: Appearance
+  /** The account's clan mark, shown above its cells. */
+  clan?: import('@mutant-io/shared').ClanMark
 }
 export interface ProgressRepository {
   clock?: () => Date

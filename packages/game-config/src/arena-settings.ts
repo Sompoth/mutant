@@ -79,6 +79,10 @@ export const networkConfig = Object.freeze({
   signalCooldownSeconds: 3,
   signalDisplaySeconds: 4,
   maxVisibleSignals: 3,
+  /** Seconds between two emoji reactions from one owner. */
+  reactionCooldownSeconds: 1,
+  /** Seconds an emoji reaction stays above its owner's cells. */
+  reactionDisplaySeconds: 3,
   inputTimeoutSeconds: 0.75,
   maxPredictionHistory: inputWindowTicks,
   /**

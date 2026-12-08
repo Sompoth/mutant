@@ -19,7 +19,8 @@ export function NetworkDiagnostics({
   const [open, setOpen] = useState(false)
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.code === 'F3' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Plain F3 sends an emoji reaction.
+      if (e.code === 'F3' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault()
         if (!e.repeat) setOpen((v) => !v)
       }
@@ -35,9 +36,9 @@ export function NetworkDiagnostics({
         className="network-toggle"
         type="button"
         aria-label="Network diagnostics"
-        aria-keyshortcuts="F3"
+        aria-keyshortcuts="Shift+F3"
         aria-expanded={open}
-        title="Network diagnostics (F3)"
+        title="Network diagnostics (Shift+F3)"
         onClick={() => setOpen(!open)}
       >
         Ping {number(ping, 'ms')}

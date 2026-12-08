@@ -1,5 +1,6 @@
 import {
   arenaConfig as rules,
+  networkConfig,
   simulationConfig,
   speciesRules,
   counterTools,
@@ -48,7 +49,10 @@ import type {
   TacticalMessage,
   PrivateRoomInfo,
   Signal,
+  Reaction,
+  ClanMark,
 } from '@mutant-io/shared'
+import { reactionEntry, reactionPacks } from '@mutant-io/shared'
 import { regionAt, surveyArena } from './arena-hud'
 
 export type ControlMode = 'pointer' | 'wasd'
@@ -86,11 +90,23 @@ export abstract class GameSession {
   network: ConnectionStatus | null = null
   protected standings: RoomStandings | null = null
   readonly appearances = new Map<number, Appearance>()
+  /** Clan marks of visible owners, from the host. */
+  readonly clans = new Map<number, ClanMark>()
   readonly guards = new Set<number>()
   confirmMatch?(ready: boolean): void
   moderate?(action: 'kick' | 'ban', id: number): void
   sendSignal?(signal: Signal): void
   teamCall?(message: TacticalMessage): void
+  /**
+   * Emoji reactions above each owner's cells: `until` is a host tick, `shownAt` the local
+   * `performance.now()` at which it first appeared, for its entrance.
+   */
+  readonly reactions = new Map<number, { reaction: Reaction; until: number; shownAt: number }>()
+  /** Pack bound to F1 through F10. Backquote cycles it. */
+  reactionPack = 0
+  /** Hides other owners' reactions. The owner still sees its own. */
+  reactionsMuted = false
+  private reactionReadyAt = 0
   muteTeammate?(owner: number, muted: boolean): void
   abstract respawn(): void
   abstract eventControl(command: EventControl): void
@@ -315,6 +331,21 @@ export abstract class GameSession {
       bounds: this.showBounds,
       buckets: this.showBuckets,
       message: this.message,
+      reactionPack: this.reactionPack,
+      reactionsShown: [...this.reactions.keys()].flatMap((owner) => {
+        const shown = this.reactionOf(owner)
+        const entry = shown && reactionEntry(shown.reaction)
+        if (!entry || (owner !== player.id && !arena.players.get(owner)?.cells.size)) return []
+        return [
+          {
+            owner,
+            local: owner === player.id,
+            name: owner === player.id ? 'You' : this.nameOf(owner),
+            glyph: entry.glyph,
+            label: entry.label,
+          },
+        ]
+      }),
     }
   }
   protected publish() {
@@ -400,6 +431,49 @@ export abstract class GameSession {
         fromY: cell.y,
         radius: cell.radius,
       })
+  }
+  cycleReactionPack() {
+    this.reactionPack = (this.reactionPack + 1) % reactionPacks.length
+    this.publish()
+  }
+  /** Shows a reaction from the current pack above the owner's cells. Slot 0 is F1. */
+  react(slot: number) {
+    const entry = reactionPacks[this.reactionPack]?.entries[slot]
+    const { arena, player } = this.world
+    const now = performance.now()
+    if (!entry || !player.cells.size || now < this.reactionReadyAt) return
+    this.reactionReadyAt = now + networkConfig.reactionCooldownSeconds * 1000
+    this.showReaction(
+      player.id,
+      entry.id,
+      arena.tick + ticksFor(networkConfig.reactionDisplaySeconds),
+    )
+    this.sendReaction(entry.id)
+  }
+  /** Online sessions send the reaction to the host. A local arena only shows it. */
+  protected sendReaction(reaction: Reaction) {
+    void reaction
+  }
+  protected showReaction(owner: number, reaction: Reaction, until: number) {
+    const shown = this.reactions.get(owner)
+    this.reactions.set(owner, {
+      reaction,
+      until,
+      // The host's echo of the owner's own reaction keeps its entrance.
+      shownAt: shown?.reaction === reaction ? shown.shownAt : performance.now(),
+    })
+    this.publish()
+  }
+  /** The active reaction above an owner's cells, if any. */
+  reactionOf(owner: number) {
+    const shown = this.reactions.get(owner)
+    if (!shown) return undefined
+    if (shown.until <= this.world.arena.tick) {
+      this.reactions.delete(owner)
+      return undefined
+    }
+    if (this.reactionsMuted && owner !== this.world.player.id) return undefined
+    return shown
   }
   setMode(mode: ControlMode) {
     this.stop()
@@ -695,6 +769,17 @@ export abstract class GameSession {
       : this.network
         ? (this.network.match?.seats.find((s) => s.owner === id)?.name ?? 'Specimen')
         : 'DUMMY'
+  }
+  /** The owner's own name, as shown in the centre of its cells. */
+  plainName(id: number) {
+    return (
+      this.standings?.rows.find((r) => r.id === id)?.name ??
+      this.network?.match?.seats.find((s) => s.owner === id)?.name ??
+      (this.network ? '' : id === this.world.player.id ? 'You' : 'Dummy')
+    )
+  }
+  isBot(id: number) {
+    return !!this.standings?.rows.find((r) => r.id === id)?.bot
   }
   authoritativeCell(cell: Cell): Cell | undefined {
     return this.world.arena.entities.get(cell.id) === cell ? cell : undefined

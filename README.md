@@ -90,9 +90,13 @@ You start at mass 40. Follow the food trail to the right to grow and reach a sma
 | Space, right click or **Split** | Split eligible cells toward your last aim.                                                                        |
 | Left click or **Eject**         | Click or hold to eject toward the cursor. Each split cell aims at the cursor. Touch uses the current heading.     |
 | Q, W, E, R or ability bar       | Rapid Dash, Energy Shield, Spiky Carapace and Stealth. In WASD mode, F replaces W for Energy Shield.              |
+| F1–F10 or reaction bar          | Show an emoji reaction above your cells. Players who can see you see it for three seconds.                        |
+| \` (backquote)                  | Switch emoji pack: Mood, Team (help, pellets, regroup…) or Banter.                                                |
 | **Play again**                  | Start another life in the same arena.                                                                             |
 
-After the merge timer, bring split cells together or release steering to regroup. In online play, **F3** or the ping button opens live network diagnostics.
+After the merge timer, bring split cells together or release steering to regroup. In online play, **Shift+F3** or the ping button opens live network diagnostics.
+
+Each cell shows its owner's name in its centre. A clan member's cells also show the clan's logo above them, or the clan name when the clan has no logo. Every clan has a permanent number and is called “Team <number>” until its leader renames it. The leader can buy catalog logos with crystals or upload a custom logo after buying a Custom Clan Logo. Moderators remove offensive custom logos. [Clan identity](docs/economy.md#clan-identity)
 
 Absorption compares the two individual cells. The attacker needs at least 1.25 times the target’s mass. The center distance must be at most the attacker’s radius minus 35% of the target’s radius. A 125-mass cell can absorb a 100-mass cell when their centers are within about 36.9 world units, subject to protection and ability rules.
 

@@ -176,7 +176,7 @@ test('eight signed Survival seats contract, cast, collide and spectate a tied el
       expect(countdown!.x + countdown!.width).toBeLessThanOrEqual(diagnostics!.x)
     }
     await page.screenshot({ path: info.outputPath('survival-active.png') })
-    await page.keyboard.press('F3')
+    await page.keyboard.press('Shift+F3')
     const diag = page.getByRole('complementary', { name: 'Network diagnostics' })
     const metric = (name: string) =>
       diag
@@ -196,7 +196,7 @@ test('eight signed Survival seats contract, cast, collide and spectate a tied el
         const ext = gl?.getExtension('WEBGL_debug_renderer_info')
         return gl ? String(gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)) : 'Canvas'
       })
-    await page.keyboard.press('F3')
+    await page.keyboard.press('Shift+F3')
     // Install all encounters between host steps. Physics and placement still go through the ordinary full tick.
     place(world, hunter, center, center)
     const first = player('River'),

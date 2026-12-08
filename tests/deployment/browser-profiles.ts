@@ -283,7 +283,7 @@ try {
         await p
           .getByLabel('Playable online specimen arena')
           .evaluate((el) => el.setAttribute('data-profile', ''))
-      await a.keyboard.press('F3')
+      await a.keyboard.press('Shift+F3')
       await a.getByLabel('Online arena controls').focus()
       await link.setRtt(addedRtt)
       await wait(2700 + 2 * addedRtt)

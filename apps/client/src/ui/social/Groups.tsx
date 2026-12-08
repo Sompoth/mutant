@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FieldEntry, GroupKind, SocialMe } from '@mutant-io/shared'
 import { field, type FieldState } from '../../network/social'
 import type { Perform } from './Account'
+import { ClanIdentity, ClanMarkPreview } from './ClanIdentity'
 export function GroupsPanel({
   kind,
   me,
@@ -20,7 +21,7 @@ export function GroupsPanel({
     manager = member?.role === 'leader' || member?.role === 'officer',
     leader = member?.role === 'leader'
   const [results, search] = useState<
-    { id: string; name: string; tag: string; members: number }[] | null
+    { id: string; name: string; tag: string; number: number; members: number }[] | null
   >(null)
   const cmd = (action: string, data: Record<string, unknown> = {}, message?: string) =>
     void perform(async () => {
@@ -55,12 +56,12 @@ export function GroupsPanel({
                 onSubmit={(e) => {
                   e.preventDefault()
                   const d = new FormData(e.currentTarget)
-                  cmd('create', { name: d.get('name'), tag: d.get('tag') })
+                  cmd('create', { name: d.get('name') || undefined, tag: d.get('tag') })
                 }}
               >
                 <label>
-                  Clan name
-                  <input name="name" minLength={3} maxLength={24} required />
+                  Clan name (optional)
+                  <input name="name" minLength={3} maxLength={24} placeholder="Team <number>" />
                 </label>
                 <label>
                   Clan tag
@@ -76,8 +77,8 @@ export function GroupsPanel({
                 }}
               >
                 <label>
-                  Find a clan
-                  <input name="query" minLength={2} maxLength={24} required />
+                  Find a clan by name, tag or number
+                  <input name="query" minLength={1} maxLength={24} required />
                 </label>
                 <button>Search clans</button>
               </form>
@@ -88,7 +89,7 @@ export function GroupsPanel({
                   results.map((c) => (
                     <div className="field-row" key={c.id}>
                       <strong>
-                        [{c.tag}] {c.name}
+                        [{c.tag}] {c.name} · #{c.number}
                       </strong>
                       <small>{c.members} members</small>
                       <button
@@ -106,9 +107,17 @@ export function GroupsPanel({
         <>
           {g.stats && (
             <p>
-              [{g.tag}] · {g.stats.matches} public matches · {g.stats.absorbed} opponents absorbed
-              by current members
+              [{g.tag}] · Clan #{g.number} · {g.stats.matches} public matches · {g.stats.absorbed}{' '}
+              opponents absorbed by current members
             </p>
+          )}
+          {!party && (
+            <p>
+              In the arena: <ClanMarkPreview clan={g} />
+            </p>
+          )}
+          {!party && leader && (
+            <ClanIdentity clan={g} cmd={cmd} run={(work, message) => void perform(work, message)} />
           )}
           {g.members.map((p) => (
             <div className="field-row" key={p.username}>

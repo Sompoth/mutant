@@ -14,7 +14,7 @@ import type { CommercialOfferView } from '../network/payments'
  * catalog; this module only decides where an offer is shown and lists what its product grants, from
  * the same product registry the server fulfils from.
  */
-export type PremiumSection = 'crystals' | 'starter' | 'bundles' | 'pass' | 'rooms' | 'vip'
+export type PremiumSection = 'crystals' | 'starter' | 'bundles' | 'pass' | 'rooms' | 'clans' | 'vip'
 export const premiumSections: { id: PremiumSection; title: string; note: string }[] = [
   {
     id: 'crystals',
@@ -42,6 +42,11 @@ export const premiumSections: { id: PremiumSection; title: string; note: string 
     note: 'Looks for the private rooms you host. Every guest plays by the same rules.',
   },
   {
+    id: 'clans',
+    title: 'Clan logos',
+    note: 'One custom logo upload for a clan you lead. Catalog logos are bought with crystals in the clan panel.',
+  },
+  {
     id: 'vip',
     title: 'VIP membership',
     note: 'An optional monthly subscription. It renews each month until you cancel. Cosmetic only.',
@@ -54,6 +59,7 @@ export function sectionOf(offer: string): PremiumSection {
   if (offer.startsWith('bundle.')) return 'bundles'
   if (offer === premiumPassOffer) return 'pass'
   if (offer.startsWith('room.')) return 'rooms'
+  if (offer.startsWith('clan.')) return 'clans'
   return 'vip'
 }
 

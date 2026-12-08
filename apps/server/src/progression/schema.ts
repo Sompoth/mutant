@@ -24,6 +24,7 @@ import {
 } from '../payments/schema.js'
 import { membershipSchema, seedMembershipCatalog } from '../payments/membership.js'
 import { operationsSchema } from '../payments/reversal.js'
+import { clanIdentitySchema, seedClanLogoOffer } from '../social/clan-identity.js'
 
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
 export function connectDatabase(url?: string, schema = 'public') {
@@ -236,6 +237,12 @@ export async function migrate(
       // Stage 11.7: the charged total, which includes tax when Stripe Tax is enabled.
       await tx.unsafe(paymentTotalsSchema)
       await tx`insert into schema_versions(version) values(25)`
+    }
+    if (!versions.some((v) => v.version === 26)) {
+      // Clan numbers, catalog and custom logos, and the custom-logo offer.
+      await tx.unsafe(clanIdentitySchema)
+      await seedClanLogoOffer(tx, clock())
+      await tx`insert into schema_versions(version) values(26)`
     }
   })
 }

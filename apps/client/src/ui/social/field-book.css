@@ -204,3 +204,37 @@
     transition: transform 0.48s linear;
   }
 }
+.clan-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+}
+.clan-mark img {
+  border-radius: 4px;
+}
+.clan-logos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.clan-logos button {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  padding: 6px 4px;
+  font-size: 22px;
+}
+.clan-logos button small {
+  font-size: 11px;
+}
+.clan-logos button[aria-pressed='true'] {
+  outline: 2px solid #87edd3;
+}
+.clan-upload input {
+  display: block;
+  margin-top: 4px;
+}

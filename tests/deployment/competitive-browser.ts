@@ -144,7 +144,7 @@ try {
   async function measure(p: Page) {
     await p.getByRole('button', { name: 'Split cell', exact: true }).click()
     await expect(p.getByLabel('Owned cells')).toHaveText('2')
-    await p.keyboard.press('F3')
+    await p.keyboard.press('Shift+F3')
     const diag = p.getByRole('complementary', { name: 'Network diagnostics' })
     const metric = (label: string) =>
       diag

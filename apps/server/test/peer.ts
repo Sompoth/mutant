@@ -1,5 +1,5 @@
 import type { Appearance } from '@mutant-io/game-config'
-import type { SaveStatus, SeasonEventNotice } from '@mutant-io/shared'
+import type { ClanMark, SaveStatus, SeasonEventNotice } from '@mutant-io/shared'
 import { Client, type Room } from 'colyseus.js'
 import {
   ARENA_PROTOCOL,
@@ -25,6 +25,7 @@ export class ArenaPeer {
   readonly bodies = new Map<number, Entity>()
   readonly events: ArenaEvent[] = []
   readonly looks = new Map<number, Appearance>()
+  readonly clans = new Map<number, ClanMark | undefined>()
   team: TeamView | undefined
   readonly calls: TeamCall[] = []
   match: MatchState | undefined
@@ -60,6 +61,7 @@ export class ArenaPeer {
       if (frame.baseline) {
         this.bodies.clear()
         this.looks.clear()
+        this.clans.clear()
         this.seq = frame.ack
       }
       for (const id of frame.removed) this.bodies.delete(id)
@@ -74,8 +76,15 @@ export class ArenaPeer {
       if (frame.appearances || this.looks.size) {
         for (const body of this.bodies.values())
           if (body.kind === 'cell') this.visibleOwners.add(body.owner)
-        for (const look of frame.appearances ?? []) this.looks.set(look.id, look.equipped)
-        for (const id of this.looks.keys()) if (!this.visibleOwners.has(id)) this.looks.delete(id)
+        for (const look of frame.appearances ?? []) {
+          this.looks.set(look.id, look.equipped)
+          this.clans.set(look.id, look.clan)
+        }
+        for (const id of this.looks.keys())
+          if (!this.visibleOwners.has(id)) {
+            this.looks.delete(id)
+            this.clans.delete(id)
+          }
       }
       if (frame.progress) this.progress = frame.progress
       this.events.push(...frame.events)

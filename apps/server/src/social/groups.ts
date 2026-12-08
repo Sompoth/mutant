@@ -5,6 +5,15 @@ import type { GroupKind, GroupView } from '@mutant-io/shared'
 import { AccountError } from '../progression/contracts.js'
 import { bad, card, denied, friends, missing, safeName, targetFor } from './profiles.js'
 import { notice, PresenceBook } from './friends.js'
+import { defaultClanName } from '@mutant-io/game-config'
+import {
+  buyClanLogo,
+  chosenClanName,
+  logoCredits,
+  selectClanLogo,
+  uploadClanLogo,
+  validLogoPng,
+} from './clan-identity.js'
 
 export function groupId(raw: unknown) {
   if (typeof raw !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(raw))
@@ -39,11 +48,28 @@ export class Groups {
         ? []
         : await this
             .sql`select count(l.id)::int as matches,coalesce(sum(l.humans+l.bots),0)::int as absorbed from group_members m join life_receipts l using(account) where m.group_id=${group.id}`
+    const identity =
+      kind === 'clan'
+        ? {
+            number: Number(group.number),
+            logo: group.logo ?? null,
+            customLogo:
+              (
+                await this
+                  .sql`select id from clan_custom_logos where id=${group.custom_logo} and banned_at is null`
+              )[0]?.id ?? null,
+            ownedLogos: (
+              await this.sql`select logo from clan_logos where clan=${group.id} order by logo`
+            ).map((l) => String(l.logo)),
+            logoCredits: await logoCredits(this.sql, owner),
+          }
+        : {}
     return {
       id: group.id,
       kind,
       name: group.name,
       tag: group.tag,
+      ...identity,
       members: members.map((m) => ({
         ...card(m),
         ready: m.ready,
@@ -68,10 +94,15 @@ export class Groups {
   }
   async search(owner: string, q: string) {
     this.check('clan')
-    if (!/^[A-Za-z0-9 _-]{2,24}$/.test(q)) return []
+    if (
+      !/^#?[A-Za-z0-9 _-]{1,24}$/.test(q) ||
+      q.replace('#', '').length < (/^#?\d+$/.test(q) ? 1 : 2)
+    )
+      return []
+    const number = /^#?(\d{1,9})$/.exec(q)?.[1]
     return this
-      .sql`select g.id,g.name,g.tag,(select count(*)::int from group_members where group_id=g.id) as members from social_groups g
-    where kind='clan' and (starts_with(lower(name),lower(${q})) or starts_with(tag,upper(${q}))) and not exists(select 1 from group_members m join blocks b on (b.actor=${owner} and b.target=m.account) or (b.target=${owner} and b.actor=m.account) where m.group_id=g.id) order by g.name limit 20`
+      .sql`select g.id,g.name,g.tag,g.number,(select count(*)::int from group_members where group_id=g.id) as members from social_groups g
+    where kind='clan' and (starts_with(lower(name),lower(${q})) or starts_with(tag,upper(${q})) or g.number=${number ? Number(number) : null}) and not exists(select 1 from group_members m join blocks b on (b.actor=${owner} and b.target=m.account) or (b.target=${owner} and b.actor=m.account) where m.group_id=g.id) order by g.name limit 20`
   }
   private async admit(tx: TransactionSql, group: string, kind: GroupKind, owner: string) {
     if (kind === 'party') {
@@ -110,14 +141,23 @@ export class Groups {
         if (action === 'create') {
           if (current) throw denied()
           const id = randomUUID(),
-            name = kind === 'clan' ? safeName(d.name) : null,
             tag = kind === 'clan' && typeof d.tag === 'string' ? d.tag.toUpperCase() : null
           if (
             kind === 'clan' &&
             (!tag || !/^[A-Z]{2,5}$/.test(tag) || /ADMIN|STAFF|MOD|NAZI/.test(tag))
           )
             throw bad('Use a unique clan tag of 2–5 letters.')
-          await tx`insert into social_groups(id,kind,name,tag) values(${id},${kind},${name},${tag})`
+          if (kind === 'clan') {
+            // Without a chosen name the clan is called after its number.
+            const [{ number }] = (await tx`select nextval('clan_numbers')::int as number`) as [
+              { number: number },
+            ]
+            const name =
+              d.name === undefined || d.name === null || d.name === ''
+                ? defaultClanName(number)
+                : chosenClanName(safeName(d.name), number)
+            await tx`insert into social_groups(id,kind,name,tag,number) values(${id},${kind},${name},${tag},${number})`
+          } else await tx`insert into social_groups(id,kind) values(${id},${kind})`
           await tx`insert into group_members(kind,group_id,account,role) values(${kind},${id},${owner},'leader')`
           return id
         }
@@ -160,6 +200,19 @@ export class Groups {
           }
         } else if (action === 'disband' && current.role === 'leader') {
           await tx`delete from social_groups where id=${id}`
+        } else if (kind === 'clan' && current.role === 'leader' && action === 'rename') {
+          const [{ number }] = (await tx`select number from social_groups where id=${id}`) as [
+            { number: number },
+          ]
+          await tx`update social_groups set name=${chosenClanName(safeName(d.name), number)} where id=${id}`
+        } else if (kind === 'clan' && current.role === 'leader' && action === 'buy-logo') {
+          await buyClanLogo(tx, id, owner, d.logo)
+        } else if (kind === 'clan' && current.role === 'leader' && action === 'set-logo') {
+          await selectClanLogo(tx, id, d.logo ?? null)
+        } else if (kind === 'clan' && current.role === 'leader' && action === 'clear-custom-logo') {
+          await tx`update social_groups set custom_logo=null where id=${id}`
+        } else if (kind === 'clan' && current.role === 'leader' && action === 'upload-logo') {
+          await uploadClanLogo(tx, id, owner, validLogoPng(d.image))
         } else {
           if (current.role === 'member') throw denied()
           const peer = await targetFor(tx, owner, d.username),

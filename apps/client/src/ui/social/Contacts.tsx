@@ -159,6 +159,8 @@ export function Inbox({
     'party-invite': 'invited you to a party',
     'clan-invite': 'invited you to a clan',
     'arena-invite': 'invited you to a private arena',
+    'clan-logo-banned':
+      'Moderators removed your clan’s custom logo. The arena shows its name again.',
   }
   return (
     <section className="social-section">
@@ -181,7 +183,9 @@ export function Inbox({
           {state.notices.map((n) => (
             <div className="field-row" key={n.id}>
               <span>
-                {n.seen ? '' : '• '}@{n.actor} {labels[n.kind] ?? n.kind}
+                {n.seen ? '' : '• '}
+                {n.actor ? '@' + n.actor + ' ' : ''}
+                {labels[n.kind] ?? n.kind}
               </span>
               {n.kind === 'arena-invite' && (
                 <button

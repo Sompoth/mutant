@@ -2301,3 +2301,91 @@
     bottom: 228px;
   }
 }
+.reaction-bar {
+  position: absolute;
+  left: var(--field-left);
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: auto;
+}
+.reaction-toggle {
+  display: none;
+  width: 40px;
+  height: 40px;
+  font-size: 20px;
+}
+.reaction-list {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+}
+.reaction-list ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.reaction-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: #d4e5e9;
+  cursor: pointer;
+}
+.reaction-list button:hover,
+.reaction-list button:focus-visible {
+  background: #1b3a52;
+}
+.reaction-pack {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.reaction-glyph {
+  font-size: 18px;
+  font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+}
+.reaction-list kbd {
+  font-size: 10px;
+  color: #8fb3bd;
+}
+.reaction-announcements {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .reaction-toggle {
+    display: block;
+  }
+  .reaction-list {
+    display: none;
+    position: absolute;
+    left: 46px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .reaction-list ul {
+    grid-template-columns: repeat(2, auto);
+  }
+  .reaction-list kbd {
+    display: none;
+  }
+  .reaction-bar[data-open='true'] .reaction-list {
+    display: grid;
+  }
+}
+@media (max-height: 550px) {
+  .reaction-list ul {
+    grid-template-columns: repeat(2, auto);
+  }
+}

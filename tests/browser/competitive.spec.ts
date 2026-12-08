@@ -330,7 +330,7 @@ test('two human clients play all three rounds, reconnect, draw on mass and queue
     await page.screenshot({ path: info.outputPath('duel-play.png') })
     const measuredRtt = await Promise.all(
       [page, rival].map(async (tab) => {
-        await tab.keyboard.press('F3')
+        await tab.keyboard.press('Shift+F3')
         const metric = tab
           .getByRole('complementary', { name: 'Network diagnostics' })
           .locator('div')
@@ -338,7 +338,7 @@ test('two human clients play all three rounds, reconnect, draw on mass and queue
           .locator('dd')
         await expect(metric).toHaveText(/\d+ ms/)
         const ms = Number.parseInt((await metric.textContent())!, 10)
-        await tab.keyboard.press('F3')
+        await tab.keyboard.press('Shift+F3')
         return ms
       }),
     )

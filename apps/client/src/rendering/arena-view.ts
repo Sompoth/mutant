@@ -1,5 +1,6 @@
 import { teamColor } from '../game/team-colors'
-import { arenaConfig, teamRules } from '@mutant-io/game-config'
+import { arenaConfig, clanLogosById, simulationConfig, teamRules } from '@mutant-io/game-config'
+import { reactionEntry } from '@mutant-io/shared'
 import {
   activeAbility,
   dashHeading,
@@ -20,10 +21,12 @@ import { openSurface } from './surface'
 import { FieldFeedback } from './feedback'
 import { ToolEffects } from './tool-effects'
 import { CollisionOverlay } from './collision-overlay'
+import { CellMarks, ClanLogoTextures } from './cell-marks'
 
 interface SpecimenView {
   body: Organism
   label: SpecimenLabel
+  marks: CellMarks
   kind: Morphology
   frame: number
 }
@@ -73,12 +76,14 @@ export async function mountArena(
   const candidates = new Map<number, Entity>()
   const idle: SpecimenView[] = []
   const labelArt = makeLabelArt()
+  const clanLogos = new ClanLogoTextures()
   let created = 0,
     reused = 0,
     shownFood = 0
   function destroyView(view: SpecimenView) {
     view.body.destroy()
     view.label.node.destroy({ children: true })
+    view.marks.destroy()
   }
   function releaseView(view: SpecimenView) {
     if (idle.length >= 32) {
@@ -86,6 +91,7 @@ export async function mountArena(
       return
     }
     view.body.node.visible = view.label.node.visible = false
+    view.marks.hide()
     idle.push(view)
   }
   function acquireView(kind: Morphology, id: number) {
@@ -98,11 +104,12 @@ export async function mountArena(
       return view
     }
     const body = new Organism(kind, art, mesh, id),
-      label = new SpecimenLabel(labelArt)
+      label = new SpecimenLabel(labelArt),
+      marks = new CellMarks()
     creatures.addChild(body.node)
-    labels.addChild(label.node)
+    labels.addChild(label.node, marks.node)
     created++
-    return { body, label, kind, frame }
+    return { body, label, marks, kind, frame }
   }
   const merging: { view: SpecimenView; target: number; age: number; x: number; y: number }[] = []
   function clear() {
@@ -157,6 +164,7 @@ export async function mountArena(
       if (view) {
         views.delete(event.sourceId)
         view.label.node.visible = false
+        view.marks.hide()
         merging.push({
           view,
           target: event.cellId,
@@ -190,6 +198,7 @@ export async function mountArena(
       idle.length = 0
     },
     labelArt.dispose,
+    () => clanLogos.destroy(),
     () => tools.destroy(),
   )
   session.signalSpawn()
@@ -460,9 +469,14 @@ export async function mountArena(
             .circle(px, py, e.radius + 5 / zoom)
             .stroke({ color: 0x8cddff, width: 2 / zoom, alpha: 0.85 })
         const badge = glyphFor(look?.badge)
+        // The clan's logo when it has one, else its name. A custom logo draws beside the label.
+        const clan = e.kind === 'cell' ? session.clans.get(e.owner) : undefined,
+          clanImage = clan?.image ? clanLogos.get(clan.image) : undefined,
+          clanGlyph = clan?.logo ? clanLogosById.get(clan.logo)?.glyph : undefined
         const prefix =
           (badge ? badge + ' ' : '') +
-          (e.kind === 'hazard' ? 'HAZARD  ' : own ? ownLabel : session.nameOf(e.owner) + '  ')
+          (clan && !clanImage ? (clanGlyph ?? '[' + clan.name + ']') + ' ' : '') +
+          (e.kind === 'hazard' ? 'HAZARD  ' : own ? ownLabel : session.isBot(e.owner) ? 'AI  ' : '')
         view.label.set(
           prefix,
           Math.round(e.mass),
@@ -470,6 +484,25 @@ export async function mountArena(
         )
         view.label.node.scale.set(1 / zoom)
         view.label.node.position.set(px, py - e.radius - 8 / zoom)
+        view.marks.setLogo(
+          clanImage,
+          px - view.label.node.width / 2 - 3 / zoom,
+          py - e.radius - 6 / zoom,
+          zoom,
+        )
+        if (e.kind === 'cell') {
+          view.marks.setName(session.plainName(e.owner), px, py, e.radius, zoom, fade)
+          const shown = session.reactionOf(e.owner)
+          view.marks.setReaction(
+            shown && reactionEntry(shown.reaction)?.glyph,
+            px,
+            py - e.radius - 26 / zoom,
+            zoom,
+            shown ? (performance.now() - shown.shownAt) / 1000 : 0,
+            shown ? (shown.until - arena.tick) / simulationConfig.ticksPerSecond : 0,
+            settings.reduced,
+          )
+        } else view.marks.hide()
         if (own && trail && Math.hypot(vx, vy) > 80) fx.trail(px, py, e.radius)
       }
       if (session.showBounds)

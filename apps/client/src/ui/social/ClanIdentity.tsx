@@ -1,0 +1,136 @@
+import { clanLogos, clanLogosById, clanRules } from '@mutant-io/game-config'
+import type { GroupView } from '@mutant-io/shared'
+import { field } from '../../network/social'
+
+/** Downscales a chosen image onto a square canvas and returns it as base64 PNG. */
+async function logoPng(file: File) {
+  const bitmap = await createImageBitmap(file)
+  const size = clanRules.customLogoSize,
+    canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  // Cover the square from the image's centre.
+  const scale = Math.max(size / bitmap.width, size / bitmap.height)
+  const w = bitmap.width * scale,
+    h = bitmap.height * scale
+  ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h)
+  bitmap.close()
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'))
+  if (!blob || blob.size > clanRules.customLogoMaxBytes)
+    throw Error('That image is too detailed. Try a simpler logo.')
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  for (const b of bytes) binary += String.fromCharCode(b)
+  return btoa(binary)
+}
+
+/** What the arena shows above members' cells: the logo when there is one, else the name. */
+export function ClanMarkPreview({ clan }: { clan: GroupView }) {
+  const glyph = clan.logo ? clanLogosById.get(clan.logo)?.glyph : undefined
+  return (
+    <span className="clan-mark" aria-label="Arena mark">
+      {glyph ? (
+        <span aria-hidden="true">{glyph}</span>
+      ) : clan.customLogo ? (
+        <img src={'/arena-net/social/clan-logo/' + clan.customLogo} alt="" width={24} height={24} />
+      ) : (
+        <span>[{clan.name}]</span>
+      )}
+    </span>
+  )
+}
+
+/** Leader tools: rename, buy and choose catalog logos, upload a custom logo. */
+export function ClanIdentity({
+  clan,
+  cmd,
+  run,
+}: {
+  clan: GroupView
+  cmd: (action: string, data?: Record<string, unknown>, message?: string) => void
+  run: (work: () => Promise<void>, message: string) => void
+}) {
+  const owned = new Set(clan.ownedLogos ?? [])
+  return (
+    <div className="clan-identity">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          cmd('rename', { name: new FormData(e.currentTarget).get('name') }, 'Clan renamed.')
+        }}
+      >
+        <label>
+          Clan name
+          <input name="name" minLength={3} maxLength={24} required defaultValue={clan.name ?? ''} />
+        </label>
+        <button>Rename clan</button>
+      </form>
+      <h4>Clan logo</h4>
+      <p>
+        The arena shows your clan&apos;s logo above every member&apos;s cells, or its name when no
+        logo is selected. Catalog logos are bought with your crystals.
+      </p>
+      <ul className="clan-logos">
+        {clanLogos.map((logo) => {
+          const shown = clan.logo === logo.id
+          return (
+            <li key={logo.id}>
+              <button
+                aria-pressed={shown}
+                aria-label={
+                  owned.has(logo.id)
+                    ? (shown ? 'Showing ' : 'Show ') + logo.label
+                    : `Buy ${logo.label} for ${logo.price} crystals`
+                }
+                onClick={() =>
+                  owned.has(logo.id)
+                    ? cmd('set-logo', { logo: logo.id }, 'Clan logo shown.')
+                    : cmd('buy-logo', { logo: logo.id }, 'Clan logo bought.')
+                }
+              >
+                <span aria-hidden="true">{logo.glyph}</span>
+                <small>
+                  {owned.has(logo.id) ? (shown ? 'Shown' : 'Owned') : `${logo.price} 💎`}
+                </small>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      {clan.logo && (
+        <button onClick={() => cmd('set-logo', { logo: null }, 'Clan logo hidden.')}>
+          {clan.customLogo ? 'Show custom logo' : 'Show clan name instead'}
+        </button>
+      )}
+      <h4>Custom logo</h4>
+      <p>
+        Upload your own logo with a Custom Clan Logo purchase from the premium store. Logos appear
+        at once; moderators remove offensive ones. You have {clan.logoCredits ?? 0} upload
+        {clan.logoCredits === 1 ? '' : 's'} available.
+      </p>
+      {(clan.logoCredits ?? 0) > 0 && (
+        <label className="clan-upload">
+          Upload a logo (PNG, JPEG or WebP)
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => {
+              const file = e.currentTarget.files?.[0]
+              e.currentTarget.value = ''
+              if (file)
+                run(async () => {
+                  const image = await logoPng(file)
+                  await field('group/upload-logo', { kind: 'clan', image })
+                }, 'Custom logo uploaded.')
+            }}
+          />
+        </label>
+      )}
+      {clan.customLogo && !clan.logo && (
+        <button onClick={() => cmd('clear-custom-logo', {}, 'Custom logo removed.')}>
+          Remove custom logo
+        </button>
+      )}
+    </div>
+  )
+}

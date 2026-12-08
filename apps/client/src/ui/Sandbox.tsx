@@ -17,6 +17,7 @@ import {
 import { glyphFor } from '../rendering/cosmetic-marks'
 import { ArenaActionButton } from './ArenaActionButton'
 import { AbilityBar } from './Evolution'
+import { ReactionBar } from './ReactionBar'
 import { EventTools, EventBanner } from './WorldEvents'
 import { Icon } from './Icons'
 import { Joystick } from './Joystick'
@@ -50,6 +51,9 @@ export function Sandbox({
   useEffect(() => {
     session.setMode(prefs.controls)
   }, [session, prefs.controls])
+  useEffect(() => {
+    session.reactionsMuted = prefs.muteSignals
+  }, [session, prefs.muteSignals])
   const training = tutorial && session instanceof LocalSession ? session.tutorialStep : null
   const online = state.network
   const live = !online || online.state === 'live'
@@ -337,6 +341,20 @@ export function Sandbox({
           )}
         </div>
         {(!match || (playing && (state.alive || match.survival))) && <Minimap state={state} />}
+        {playing && !showMatch && state.alive && !tutorial && (
+          <ReactionBar
+            pack={state.reactionPack}
+            react={(slot) => session.react(slot)}
+            cycle={() => session.cycleReactionPack()}
+          />
+        )}
+        <ul className="reaction-announcements" aria-live="polite" aria-label="Reactions">
+          {state.reactionsShown.map((r) => (
+            <li key={r.owner}>
+              {r.name}: {r.label}
+            </li>
+          ))}
+        </ul>
         {playing && !showMatch && online && !prefs.muteSignals && (
           <ul className="arena-signals" aria-live="polite">
             {online.calls?.map((c) => (

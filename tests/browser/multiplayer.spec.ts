@@ -54,7 +54,7 @@ test('two guests share food, movement, division, recombination, consumption, res
     expect(roomId).toBeTruthy()
     await expect(out(spectator, 'Room ID')).toHaveText(roomId!)
     await expect(out(page, 'Connected players')).toHaveText('2')
-    await page.keyboard.press('F3')
+    await page.keyboard.press('Shift+F3')
     const diagnostics = page.getByRole('complementary', { name: 'Network diagnostics' })
     await expect(diagnostics).toBeVisible()
     await expect(
@@ -81,8 +81,26 @@ test('two guests share food, movement, division, recombination, consumption, res
         .locator('div')
         .filter({ has: page.getByText('Snapshot payload', { exact: true }) }),
     ).toContainText(/\d+ B/)
-    await page.keyboard.press('F3')
+    await page.keyboard.press('Shift+F3')
     await expect(diagnostics).toHaveCount(0)
+    // F1 sends the first reaction of the current pack; the visible neighbour receives it.
+    const bar = page.getByRole('navigation', { name: 'Emoji reactions' })
+    // Touch layouts start with the bar collapsed behind one button.
+    const reveal = bar.getByRole('button', { name: 'Show emoji reactions' })
+    if (await reveal.isVisible()) await reveal.click()
+    await expect(bar.getByRole('button', { name: 'Happy' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'F1',
+    )
+    await page.keyboard.press('F1')
+    await expect(page.getByRole('list', { name: 'Reactions' })).toContainText('You: Happy')
+    await expect(spectator.getByRole('list', { name: 'Reactions' })).toContainText('Aster: Happy')
+    // Backquote switches to the team pack, whose F2 asks for pellets.
+    await page.keyboard.press('Backquote')
+    await expect(bar.getByRole('button', { name: 'Feed me pellets' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'F2',
+    )
     const contact = spectator.locator('svg circle[aria-label="Aster"]')
     const neighbour = page.locator('svg circle[aria-label="Lumen"]')
     await expect(contact).toHaveText(/1 cell · \d+ mass/)

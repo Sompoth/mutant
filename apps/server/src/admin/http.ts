@@ -26,6 +26,7 @@ import type { PaymentStore } from '../payments/orders.js'
 import type { PaymentOperations } from '../payments/operations.js'
 import { orderRow } from '../payments/operations.js'
 import { validEmail } from './schema.js'
+import { banClanLogo, logoReview } from '../social/clan-identity.js'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null ? null : String(v))
@@ -111,6 +112,8 @@ function dateParam(value: string | null, fallback: Date) {
  */
 export class AdminHttp {
   readonly started = new Date()
+  /** Set by the server: refreshes the arena marks of a clan's members after a moderation change. */
+  clanChanged?: (clan: string) => void
   constructor(
     readonly repo: PostgresProgress,
     /** From ADMIN_EMAILS. Always admins; the portal cannot remove them. */
@@ -237,6 +240,8 @@ export class AdminHttp {
         return this.template(q('kind'), q('id'), q('start'))
       case '/admin/admins':
         return this.admins()
+      case '/admin/clan-logos':
+        return logoReview(this.sql)
       case '/admin/audit':
         return this.audit(q('before'))
       case '/admin/finance/dashboard': {
@@ -306,6 +311,15 @@ export class AdminHttp {
             return { restricted: restrict }
           },
         )
+      }
+      case '/admin/clan-logo/ban': {
+        const id = account(body.id),
+          why = reason(body.reason)
+        const clan = await this.audited(who, 'clan-logo.ban', id, { reason: why }, (tx) =>
+          banClanLogo(tx, id, why),
+        )
+        if (clan) this.clanChanged?.(clan)
+        return { banned: true }
       }
       case '/admin/player/adjust': {
         const target = account(body.account),

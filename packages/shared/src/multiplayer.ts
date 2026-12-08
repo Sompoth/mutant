@@ -88,7 +88,8 @@ export interface ArenaSnapshot {
     abilityUntil: number
     abilityAim?: { x: number; y: number }
   }[]
-  appearances?: { id: number; equipped: Appearance }[]
+  /** Equipped designs and clan marks of visible owners, sent when they change. */
+  appearances?: { id: number; equipped: Appearance; clan?: ClanMark }[]
   progress?: import('./progression.js').SaveStatus
   distortion: boolean
   guards: number[]
@@ -266,6 +267,7 @@ export function validJoin(
   )
 }
 import { restrictedName } from './names.js'
+import type { ClanMark } from './social.js'
 export function guestName(raw: string | undefined, id: number) {
   const clean = (raw ?? '')
     .normalize('NFKC')

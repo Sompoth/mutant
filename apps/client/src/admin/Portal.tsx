@@ -6,11 +6,13 @@ import { LiveOps } from './LiveOps'
 import { Payments } from './Payments'
 import { Players, Reports } from './Players'
 import { Admins, Audit } from './Team'
+import { ClanLogos } from './ClanLogos'
 
 const tabs = [
   ['live', 'Live ops'],
   ['players', 'Players'],
   ['reports', 'Reports'],
+  ['clan-logos', 'Clan logos'],
   ['payments', 'Payments'],
   ['analytics', 'Analytics'],
   ['admins', 'Admins'],
@@ -67,6 +69,7 @@ export function Portal() {
         {current === 'live' && <LiveOps />}
         {current === 'players' && <Players open={id} />}
         {current === 'reports' && <Reports />}
+        {current === 'clan-logos' && <ClanLogos />}
         {current === 'payments' && <Payments open={id} />}
         {current === 'analytics' && <Dashboard embedded />}
         {current === 'admins' && <Admins me={me.email ?? ''} />}

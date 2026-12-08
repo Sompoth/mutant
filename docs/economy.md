@@ -40,7 +40,15 @@ The Stage 11 payment boundary is `fulfillProduct`. A paid order fulfils through 
 
 The adapter locks the account row for grants, claims, purchases and equipment changes. A uniqueness constraint identifies each source reward and each owned item. Inventory, expenditures and balances commit together. SQL constraints enforce nonnegative balances and valid slot ownership. Each ledger row records the account, signed amount, currency, UTC timestamp, reason, source event and idempotency key. A trigger rejects ledger updates, deletes and truncation.
 
-Run `pnpm db:reconcile` to compare cached currency and seasonal XP balances against their respective journals. It also matches every purchase with its debit and every refund with its credit. The command exits nonzero on a mismatch. Diagnostics return affected account identifiers and totals. Investigate discrepancies using receipt IDs and ledger source events. Support corrections append an auditable adjustment or refund. Keep cookies, session digests, private invitations and database URLs out of support reports.
+## Clan identity
+
+Migration 26 gives every clan a permanent number from the `clan_numbers` sequence. Clans that already existed are numbered in name order. A clan created without a name is called `Team <number>`; names of that form are reserved for their own clan. The leader can rename the clan to any unique name.
+
+The leader buys catalog logos from [clans.ts](../packages/game-config/src/clans.ts) with their own crystals. A purchase locks the leader's profile, refuses a logo the clan owns and a balance that is too low, and writes the `clan_logos` row and a `clan-logo` debit with the purchase ID as its source in one transaction. The clan keeps owned logos when leadership changes. A paid `clan.custom-logo` order fulfils through `fulfillProduct` and grants one upload credit; credits are the account's unrevoked grants minus its uploads, counted under the profile lock. The browser re-encodes the image as a 128 × 128 PNG. The server checks the signature, dimensions, bit depth, chunk CRCs and a chunk whitelist before storing it in `clan_custom_logos`. Uploads appear at once. The admin portal lists them, and a ban hides the image, returns the clan to its name and notifies the leader. The spent credit is not returned.
+
+The arena shows the selected catalog logo, else the custom logo, else the clan name. The mark travels in the admission and in the visible-owner appearance stream, so observers who cannot see the owner never receive it. Membership, name and logo changes reach open arenas through the progression service.
+
+Run `pnpm db:reconcile` to compare cached currency and seasonal XP balances against their respective journals. It also matches every purchase, including clan logos, with its debit and every refund with its credit. The command exits nonzero on a mismatch. Diagnostics return affected account identifiers and totals. Investigate discrepancies using receipt IDs and ledger source events. Support corrections append an auditable adjustment or refund. Keep cookies, session digests, private invitations and database URLs out of support reports.
 
 ## Battle Pass
 

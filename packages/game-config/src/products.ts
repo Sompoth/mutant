@@ -11,6 +11,7 @@ export type EntitlementType =
   | 'season-pass'
   | 'membership'
   | 'room-customization'
+  | 'clan-logo'
 export interface ProductGrant {
   crystals?: number
   coins?: number
@@ -144,6 +145,14 @@ export const productRegistry: readonly ProductDefinition[] = [
     description: 'Lighting and arena themes for private rooms you host. Cosmetic only.',
     grant: {},
     oncePerAccount: true,
+  },
+  {
+    id: 'clan.custom-logo',
+    name: 'Custom Clan Logo',
+    type: 'clan-logo',
+    description: 'One custom logo upload for a clan you lead. Moderators remove offensive logos.',
+    // Each grant is one upload credit. See `clanRules.customLogoProduct`.
+    grant: {},
   },
 ]
 /** Battle Pass premium uses `battle-pass.<season>`. See `premiumPassProduct`. */

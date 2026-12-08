@@ -19,6 +19,10 @@ import {
   type TacticalMessage,
   type PrivateRoomInfo,
   type Signal,
+  type ArenaReaction,
+  type Reaction,
+  isReaction,
+  isClanMark,
   type RoomStandings,
   type BotObservation,
 } from '@mutant-io/shared'
@@ -273,6 +277,13 @@ export class OnlineSession extends GameSession {
       ].slice(-net.maxVisibleSignals)
       this.publish()
     })
+    room.onMessage('reaction', (data: ArenaReaction) => {
+      if (this.room !== room || !data || !isReaction(data.reaction)) return
+      if (!Number.isSafeInteger(data.owner) || !Number.isSafeInteger(data.until)) return
+      // A teammate muted for tactical calls is muted here too.
+      if (this.network?.team?.muted.includes(data.owner)) return
+      this.showReaction(data.owner, data.reaction, data.until)
+    })
     room.onMessage('mission', (data: unknown) => {
       const name = (data as { name?: unknown } | null)?.name
       if (this.room !== room || typeof name !== 'string' || !name || name.length > 80) return
@@ -335,10 +346,21 @@ export class OnlineSession extends GameSession {
         this.network!.calls = this.network!.calls.filter((c) => c.until > frame.tick)
       if (this.network!.missions?.length)
         this.network!.missions = this.network!.missions.filter((m) => m.until > now)
-      if (frame.baseline) this.appearances.clear()
-      for (const { id, equipped } of frame.appearances ?? []) this.appearances.set(id, equipped)
+      if (frame.baseline) {
+        this.appearances.clear()
+        this.clans.clear()
+      }
+      for (const { id, equipped, clan } of frame.appearances ?? []) {
+        this.appearances.set(id, equipped)
+        // A malformed mark is dropped; the owner keeps its other looks.
+        if (isClanMark(clan)) this.clans.set(id, clan)
+        else this.clans.delete(id)
+      }
       for (const id of this.appearances.keys())
-        if (id !== frame.self.id && !this.world.arena.players.has(id)) this.appearances.delete(id)
+        if (id !== frame.self.id && !this.world.arena.players.has(id)) {
+          this.appearances.delete(id)
+          this.clans.delete(id)
+        }
       if (frame.progress || frame.baseline) this.network!.progress = frame.progress ?? 'unavailable'
       this.network!.participation = frame.participation
       this.network!.distortion = frame.distortion
@@ -774,6 +796,9 @@ export class OnlineSession extends GameSession {
   }
   override sendSignal(signal: Signal) {
     this.sendOptional('signal', signal)
+  }
+  protected override sendReaction(reaction: Reaction) {
+    this.sendOptional('react', reaction)
   }
   override confirmMatch(ready: boolean) {
     const match = this.network?.match

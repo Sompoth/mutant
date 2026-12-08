@@ -3,6 +3,7 @@ import { cosmeticsById, progressionRules, type Appearance } from '@mutant-io/gam
 import { AccountError, type ProgressRepository } from './contracts.js'
 import { digest } from './tokens.js'
 import { ReceiptOutbox } from './outbox.js'
+import type { ClanMark } from '@mutant-io/shared'
 
 const cookieName = 'mutant_guest'
 export function sessionCookie(value: string, age: number, secure: boolean) {
@@ -22,7 +23,7 @@ export function credential(req: IncomingMessage) {
     .find((s) => s.startsWith(cookieName + '='))
     ?.slice(cookieName.length + 1)
 }
-export async function payload(req: IncomingMessage) {
+export async function payload(req: IncomingMessage, limit = 1024) {
   if (
     req.headers['content-type']?.split(';')[0] !== 'application/json' ||
     req.headers['x-mutant-request'] !== '1' ||
@@ -34,7 +35,7 @@ export async function payload(req: IncomingMessage) {
   for await (const chunk of req) {
     const bytes = Buffer.from(chunk as Uint8Array)
     size += bytes.length
-    if (size > 1024) throw new AccountError(413, 'Request too large.')
+    if (size > limit) throw new AccountError(413, 'Request too large.')
     parts.push(bytes)
   }
   try {
@@ -55,6 +56,7 @@ function fields(data: Record<string, unknown>, ...allowed: string[]) {
 type ProgressChange =
   | { kind: 'appearance'; account: string; appearance: Appearance }
   | { kind: 'revoke'; account: string; binding: string | null }
+  | { kind: 'clan'; account: string; clan: ClanMark | undefined }
   | {
       kind: 'rotate'
       account: string
@@ -83,6 +85,10 @@ export class ProgressionService {
   subscribe(listener: ProgressListener) {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+  /** An account's clan mark changed: it joined, left, or its clan was renamed or relogoed. */
+  clanChanged(account: string, clan: ClanMark | undefined) {
+    this.listeners.forEach((notify) => notify({ kind: 'clan', account, clan }))
   }
   revoke(account: string, secret?: string) {
     const binding = secret ? digest(secret) : null

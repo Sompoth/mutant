@@ -224,7 +224,7 @@ test('four independent clients form a party and solo Duo, share pellets and ally
     const overlapTick = duo.tick
     await expect.poll(() => duo.tick - overlapTick).toBeGreaterThan(5)
     expect(duo.players.get(receiver)!.cells.size).toBe(1)
-    await leader.keyboard.press('F3')
+    await leader.keyboard.press('Shift+F3')
     const metrics = leader.getByRole('complementary', { name: 'Network diagnostics' })
     const metric = (name: string) =>
       metrics
@@ -243,7 +243,7 @@ test('four independent clients form a party and solo Duo, share pellets and ally
         const info = gl.getExtension('WEBGL_debug_renderer_info')
         return String(gl.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER))
       })
-    await leader.keyboard.press('F3')
+    await leader.keyboard.press('Shift+F3')
     for (const rival of duo.players.values())
       if (!duo.teammates(rival.id, hunter.id)) place(duo, rival, pos.x, pos.y)
     for (const p of [leader, mate])

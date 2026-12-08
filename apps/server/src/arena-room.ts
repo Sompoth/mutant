@@ -3,7 +3,7 @@ import { MissionWatch } from './progression/mission-watch.js'
 import type { ProgressionService } from './progression/service.js'
 import type { Admission, ProgressRepository } from './progression/contracts.js'
 import type { Appearance } from '@mutant-io/game-config'
-import type { SaveStatus, SeasonEventNotice } from '@mutant-io/shared'
+import type { ClanMark, SaveStatus, SeasonEventNotice } from '@mutant-io/shared'
 import type { RankedQueue, RankedAllocation } from './ranked/queue.js'
 import { MatchLifecycle } from './match-lifecycle.js'
 import { randomInt, randomUUID } from 'node:crypto'
@@ -71,6 +71,8 @@ import {
   FrameDelta,
   validJoin,
   isSignal,
+  isReaction,
+  type ArenaReaction,
   type EventFrequency,
   type ObserverView,
   encodeArenaFrame,
@@ -139,6 +141,13 @@ export function publicWorld(
   for (let i = 0; i < mode.hazards; i++) arena.addHazard(arena.randomPoint())
   return arena
 }
+/** What observers see of an owner beyond its bodies. Replaced, never mutated, on any change. */
+interface Look {
+  equipped: Appearance
+  clan?: ClanMark
+}
+const lookOf = (equipped: Appearance, clan: ClanMark | undefined): Look =>
+  clan ? { equipped, clan } : { equipped }
 interface Seat {
   spawnSector?: number
   admission?: Admission
@@ -150,11 +159,13 @@ interface Seat {
   missions?: MissionWatch
   progress: SaveStatus
   sentProgress?: SaveStatus
-  sentLooks: Map<number, Appearance>
+  sentLooks: Map<number, Look>
   player: Player
   name: string
   link: Client | null
   signalAt: number
+  /** Host tick from which this seat may react again. */
+  reactionAt: number
   muted: Set<number>
   sentTeam?: { privateState: string; territory: string }
   ready: boolean
@@ -239,7 +250,7 @@ export function arenaRoom(
     private bots!: BotPopulation
     private hunts = new Bounties(options.bounty)
     private eventCredits = new EventCredits()
-    private looks = new Map<number, Appearance>()
+    private looks = new Map<number, Look>()
     private unsubscribe: (() => void) | undefined
     private fixed = new FixedStepClock()
     private seats = new Map<string, Seat>()
@@ -389,16 +400,25 @@ export function arenaRoom(
               s.admission.sessionDigest !== change.binding
             )
               continue
+            const previous = this.looks.get(s.player.id)
+            if (change.kind === 'clan') {
+              // A clan rename, logo or membership change. Visible observers receive the new mark.
+              if (change.clan) s.admission.clan = change.clan
+              else delete s.admission.clan
+              this.looks.set(s.player.id, lookOf(previous?.equipped ?? {}, change.clan))
+              continue
+            }
             const appearance = change.kind === 'appearance' ? change.appearance : null
             if (appearance) s.admission.appearance = appearance
             else {
               this.releaseAdmission(s)
               continue
             }
-            const look = appearance ?? {},
-              previous = this.looks.get(s.player.id)
-            if (!previous || cosmeticSlots.some((slot) => previous[slot] !== look[slot]))
-              this.looks.set(s.player.id, look)
+            if (
+              !previous ||
+              cosmeticSlots.some((slot) => previous.equipped[slot] !== appearance[slot])
+            )
+              this.looks.set(s.player.id, lookOf(appearance, previous?.clan))
           }
       })
       this.setPatchRate(null)
@@ -483,6 +503,33 @@ export function arenaRoom(
             this.writable(peer)
           )
             peer.link?.send('signal', message)
+      })
+      this.onMessage('react', (client, value: unknown) => {
+        const s = this.seat(client)
+        if (
+          !s?.ready ||
+          (this.match && this.match.phase !== 'active') ||
+          !s.player.cells.size ||
+          !isReaction(value) ||
+          s.reactionAt > this.arena.tick ||
+          isPhased(s.player, this.arena.tick)
+        )
+          return
+        s.reactionAt = this.arena.tick + ticksFor(net.reactionCooldownSeconds)
+        const message: ArenaReaction = {
+          owner: s.player.id,
+          reaction: value,
+          until: this.arena.tick + ticksFor(net.reactionDisplaySeconds),
+        }
+        // Only observers who can see the owner's cells learn of the reaction, as with signals.
+        for (const peer of this.seats.values())
+          if (
+            peer.ready &&
+            (!this.match || peer.player.cells.size > 0) &&
+            (peer === s || peer.view.visibleOwners.has(s.player.id)) &&
+            this.writable(peer)
+          )
+            peer.link?.send('reaction', message)
       })
       if (privateArena)
         this.onMessage('room-control', (client, cmd: unknown) => {
@@ -690,7 +737,7 @@ export function arenaRoom(
           this.lastStandings = undefined
           for (const s of this.seats.values()) {
             s.inputs.length = 0
-            s.held = s.signalAt = s.botCellsEaten = 0
+            s.held = s.signalAt = s.reactionAt = s.botCellsEaten = 0
             s.ack = s.received
             s.steering = idleInput.steering
             s.lastTick = s.earliestView = this.arena.tick
@@ -881,8 +928,8 @@ export function arenaRoom(
       for (const id of seat.view.visibleOwners) {
         const look = this.looks.get(id)
         if (look && look !== seat.sentLooks.get(id)) {
-          if (Object.keys(look).length || seat.sentLooks.has(id))
-            (frame.appearances ??= []).push({ id, equipped: look })
+          if (Object.keys(look.equipped).length || look.clan || seat.sentLooks.has(id))
+            (frame.appearances ??= []).push({ id, ...look })
           seat.sentLooks.set(id, look)
         }
       }
@@ -1254,7 +1301,7 @@ export function arenaRoom(
       delete s.admission
       delete s.life
       s.progress = mode.rewards !== 'public-life' ? 'practice' : 'unavailable'
-      this.looks.set(s.player.id, {})
+      this.looks.set(s.player.id, { equipped: {} })
       if (this.allocation || this.privateRules?.group || this.banned.size) {
         s.expelled = true
         s.link?.leave(4003)
@@ -1361,6 +1408,7 @@ export function arenaRoom(
         name: rank ? (rank.name ?? 'Duelist ' + player.id) : guestName(join.nickname, player.id),
         link: client,
         signalAt: 0,
+        reactionAt: 0,
         muted: new Set(),
         ready: false,
         debug: false,
@@ -1410,7 +1458,7 @@ export function arenaRoom(
       }
       if (privateArena) this.refreshHost()
       if (ops) ops.counts.joins++
-      if (admission) this.looks.set(player.id, admission.appearance)
+      if (admission) this.looks.set(player.id, lookOf(admission.appearance, admission.clan))
       const collector = progression?.repo.analytics
       if (admission && collector)
         s.analytics = new SeatAnalytics(collector, admission.account, modeId, this.arena)

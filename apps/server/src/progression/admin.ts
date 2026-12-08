@@ -12,6 +12,7 @@ import {
   reconcileSeasonXp,
 } from './schema.js'
 import { adjustBalance, reconcilePurchases, refundPurchase, scheduleCollection } from './shop.js'
+import { reconcileClanLogos } from '../social/clan-identity.js'
 import { randomUUID } from 'node:crypto'
 import { seasonalEventTemplates } from '@mutant-io/game-config'
 import { reconcileSeasonalClaims, scheduleSeasonalEvent } from './seasonal-events.js'
@@ -121,15 +122,17 @@ try {
     })
     console.info('Recorded adjustment ' + source)
   } else if (process.argv[2] === 'reconcile') {
-    const [differences, seasons, passes, rewards, purchases, events, ranked] = await Promise.all([
-      reconcile(sql),
-      reconcileSeasonXp(sql),
-      reconcilePassClaims(sql),
-      reconcileMissionRewards(sql),
-      reconcilePurchases(sql),
-      reconcileSeasonalClaims(sql),
-      reconcileRankedRewards(sql),
-    ])
+    const [differences, seasons, passes, rewards, purchases, events, ranked, clanLogos] =
+      await Promise.all([
+        reconcile(sql),
+        reconcileSeasonXp(sql),
+        reconcilePassClaims(sql),
+        reconcileMissionRewards(sql),
+        reconcilePurchases(sql),
+        reconcileSeasonalClaims(sql),
+        reconcileRankedRewards(sql),
+        reconcileClanLogos(sql),
+      ])
     const mismatches =
       differences.length +
       seasons.length +
@@ -137,7 +140,8 @@ try {
       rewards.length +
       purchases.length +
       events.length +
-      ranked.length
+      ranked.length +
+      clanLogos.length
     console.info(
       JSON.stringify({
         mismatches,
@@ -148,6 +152,7 @@ try {
         purchases,
         events,
         ranked,
+        clanLogos,
       }),
     )
     if (mismatches) process.exitCode = 1

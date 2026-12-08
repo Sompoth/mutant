@@ -1,3 +1,4 @@
+import { clanMark } from '../social/clan-identity.js'
 import {
   claimAllMissions,
   claimLogin,
@@ -209,6 +210,7 @@ export class PostgresProgress implements ProgressRepository {
         sessionDigest: String(row.digest),
         ...(row.authenticated_at ? { expiresAt: new Date(row.expires_at).getTime() } : {}),
         appearance: await appearance(tx, account, this.now()),
+        ...(await clanMark(tx, account).then((clan) => (clan ? { clan } : {}))),
       }
     })
   }
