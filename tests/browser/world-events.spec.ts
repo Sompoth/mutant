@@ -89,7 +89,6 @@ for (const kind of worldEventKinds) {
           c.y = center.y
           a.index.update(c)
           a.setPlayerMass(owner.id, 510)
-          await page.getByRole('button', { name: 'Buy Stealth' }).click()
           await page.getByRole('button', { name: 'Use Stealth' }).click()
           await expect
             .poll(() => guest.frame?.distortion && !guest.bodies.has(c.id), {

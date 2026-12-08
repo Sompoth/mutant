@@ -137,7 +137,6 @@ declare global {
         splitReach: boolean
         point?: Point
         dashReach?: boolean
-        shop?: string
         eats: number
         mass: number
         id: number
@@ -265,9 +264,8 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
           const range = d(e)
           const player = live.world.player
           const readyDash =
-            (player.species === 'predator' || player.species === 'lancer') &&
-            (player.charges[player.species] ?? 0) > 0 &&
-            player.abilityReadyAt <= live.world.arena.tick
+            (player.charges.predator ?? 0) > 0 &&
+            (player.abilityReadyAt.predator ?? 0) <= live.world.arena.tick
           if (range < c.radius + 90 || c.mass > 2.6 * e.mass || readyDash) return true
           const away = ((e.x - c.x) * e.vx + (e.y - c.y) * e.vy) / Math.max(1, range)
           return away < 90
@@ -326,18 +324,7 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
             ? { x: victim.x + victim.vx * lead, y: victim.y + victim.vy * lead }
             : (food ?? way)
           const owner = live.world.player
-          const form = owner.species
           const active = owner.abilityUntil > live.world.arena.tick
-          const shop =
-            !active && owner.peakMass >= 340 && form === 'predator'
-              ? 'Buy Lance Rush'
-              : !active && owner.peakMass >= 150 && !form
-                ? 'Buy Rapid Dash'
-                : form === 'lancer' && !owner.charges.lancer
-                  ? 'Refill Lance Rush'
-                  : form === 'predator' && !owner.charges.predator
-                    ? 'Refill Rapid Dash'
-                    : undefined
           const goalDx = point.x - c.x,
             goalDy = point.y - c.y
           const heading = Math.atan2(goalDy, goalDx),
@@ -371,18 +358,17 @@ export async function observeDraws(page: Page, fieldReceipts = false) {
             aim: victim?.id ?? food?.id ?? 0,
             bot: !!victim,
             point: { x: steering.x, y: steering.y },
-            ...(shop ? { shop } : {}),
             splitReach:
               !!victim &&
               c.mass > 2.6 * victim.mass &&
               Math.min(gap, d(sample(victim).rendered)) < 170 + c.radius,
             dashReach:
               !!victim &&
-              (form === 'predator' || form === 'lancer') &&
-              !!owner.charges[form] &&
-              owner.abilityReadyAt <= live.world.arena.tick &&
+              // Q buys a pack when needed and casts at once.
+              owner.peakMass >= 150 &&
+              (owner.abilityReadyAt.predator ?? 0) <= live.world.arena.tick &&
               !active &&
-              gap < (form === 'lancer' ? 520 : 400) + c.radius &&
+              gap < 400 + c.radius &&
               gap > c.radius / 2,
             eats: live.network.botCellsEaten,
             mass: c.mass,

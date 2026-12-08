@@ -112,7 +112,7 @@ test('two guests confirm a duel, split, see the result and return to the lobby',
     await expect(page.getByRole('heading', { name: /Starting in/ })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Split cell' })).toBeVisible({ timeout: 7000 })
     await expect(page.getByLabel('Owned cells')).toHaveText('1')
-    await expect(page.getByRole('button', { name: 'Ability shop' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Use Rapid Dash' })).toBeVisible()
     await measureSplit(page)
     const split = page.getByRole('button', { name: 'Split cell' })
     if (isMobile) await split.tap()

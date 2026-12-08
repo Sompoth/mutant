@@ -26,7 +26,7 @@ The concept boards embedded in the project guides supplied visual direction. The
 
 The golden nutrient diamond and its halo are drawn into the existing procedural light atlas. Arena mass digits share a ten-glyph runtime atlas rasterized from the browser’s monospace font. Stable guest names and badges retain the browser’s shaped text, including Unicode. Both atlases are generated locally when an arena opens.
 
-The Lancer, Bastion and Wisp reuse the project’s evolved organism atlas. Each has a distinct tint, aspect and membrane marking. Their chevrons, armor plates and paired crescents are drawn in the existing Pixi field overlay. The vault, Broodheart, gates and crown use project-authored vector geometry. Gate transit uses two synthesized notes. The objectives reuse the existing event warning cues.
+The Lancer, Bastion and Wisp mutation forms have been removed along with their overlay markings. The vault, Broodheart, gates and crown use project-authored vector geometry. Gate transit uses two synthesized notes. The objectives reuse the existing event warning cues.
 
 The field-pickup diamonds and hexagons use original procedural Canvas paths. The game bakes their ability and counter symbols into the same Pixi light atlas as food when the arena opens. [Light atlas](../apps/client/src/rendering/atmosphere.ts)
 

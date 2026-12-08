@@ -33,8 +33,7 @@ export const trainingSteps = [
   'Touch a glowing nutrient to eat it.',
   'Split your cell with Space or the Split button.',
   'Regroup to merge. Release directional controls or point between your cells.',
-  'Buy the Rapid Dash pack with your mass.',
-  'Activate Rapid Dash with Q or the ability button.',
+  'Press Q or tap Rapid Dash. The first use buys its pack with your mass.',
   'Training complete. Your next arena is endless.',
 ] as const
 export class LocalSession extends GameSession {
@@ -55,7 +54,6 @@ export class LocalSession extends GameSession {
         player.foodEaten > 0,
         player.cells.size > 1,
         player.cells.size === 1,
-        !!player.species,
         arena.events.some((e) => e.kind === 'ability-start' && e.owner === player.id),
       ]
       if (done[this.tutorialStep]) {

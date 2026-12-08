@@ -50,7 +50,7 @@ export function Account({
               {me.registered ? 'Link Google to this account' : 'Register with Google'}
             </button>
           )}
-          {mode !== 'register' && (
+          {!me.registered && mode !== 'register' && (
             <button onClick={() => google('login')}>Sign in with Google</button>
           )}
         </div>

@@ -109,8 +109,8 @@ export const missionTemplates: readonly MissionTemplate[] = [
   daily('evolve-titan', 'evolve-species', 'Evolve into a {species}', 1, 'normal', 25, 10, {
     species: 'titan',
   }),
-  daily('evolve-lancer', 'evolve-species', 'Evolve into a {species}', 1, 'normal', 25, 10, {
-    species: 'lancer',
+  daily('evolve-spiky', 'evolve-species', 'Evolve into a {species}', 1, 'normal', 25, 10, {
+    species: 'spiky',
   }),
   daily('adapt', 'evolution-paths', 'Try two different species', 2, 'normal', 25, 12),
   daily(

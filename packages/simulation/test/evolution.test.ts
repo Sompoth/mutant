@@ -31,7 +31,7 @@ function setup(species: Species, mass = 300) {
   return { arena, p }
 }
 describe('evolution and authoritative abilities', () => {
-  it('unlocks each tier at its exact peak, retains it after loss and keeps cooldown across switches', () => {
+  it('unlocks each tier at its exact peak, retains it after loss and keeps a separate cooldown per ability', () => {
     const a = new Arena(1, 0),
       p = a.addPlayer(origin, firstUnlockMass - 1)
     step(a, p, { evolve: 'predator' })
@@ -51,14 +51,18 @@ describe('evolution and authoritative abilities', () => {
       expect(p.species).toBe(id)
     }
     step(a, p, { evolve: 'titan', ability: true })
-    const ready = p.abilityReadyAt
+    const ready = p.abilityReadyAt.titan
     step(a, p, { evolve: 'predator' })
     expect(p.species).toBe('titan')
     expect(a.actionFailures.get(p.id)).toMatch(/ends/)
     while (a.tick < p.abilityUntil) a.step()
+    // Titan's cooldown does not hold back the dash: each key has its own timer.
     step(a, p, { evolve: 'predator', ability: true })
     expect(p.species).toBe('predator')
-    expect(p.abilityReadyAt).toBe(ready)
+    expect(activeAbility(p, a.tick)?.effect).toBe('dash')
+    expect(p.abilityReadyAt.titan).toBe(ready)
+    while (a.tick < p.abilityUntil) a.step()
+    step(a, p, { evolve: 'titan', ability: true })
     expect(a.actionFailures.get(p.id)).toMatch(/cooling/)
     expect(a.massFlow.abilitySpent).toBe(96)
   })
@@ -70,7 +74,7 @@ describe('evolution and authoritative abilities', () => {
     expect(groupCenter(p).mass).toBeCloseTo(before, 8)
     const first = lead(p),
       start = a.tick,
-      ready = p.abilityReadyAt
+      ready = p.abilityReadyAt.predator!
     expect(ready - start).toBe(ticksFor(12))
     expect(a.events.filter((e) => e.kind === 'ability-start')).toHaveLength(1)
     const burst = speciesRules.predator.ability
@@ -85,21 +89,22 @@ describe('evolution and authoritative abilities', () => {
     a.setPlayerMass(p.id, rules.metabolicFloor + 5)
     step(a, p, { ability: true })
     expect(p.charges.predator).toBe(1)
-    while (a.tick < p.abilityReadyAt - 1) a.step()
+    while (a.tick < p.abilityReadyAt.predator! - 1) a.step()
     step(a, p, { ability: true })
     expect(p.charges.predator).toBe(0)
-    while (a.tick < p.abilityReadyAt) a.step()
+    while (a.tick < p.abilityReadyAt.predator!) a.step()
     step(a, p, { ability: true })
     expect(a.actionFailures.get(p.id)).toContain('No charges')
-    step(a, p, { evolve: 'predator' })
-    expect(a.actionFailures.get(p.id)).toContain('spent')
+    // The key re-buys an empty pack from mass, which this cell does not have.
+    step(a, p, { evolve: 'predator', ability: true })
+    expect(a.actionFailures.get(p.id)).toContain('Needs 22 current mass')
     expect(a.massFlow.abilitySpent).toBe(12)
   })
   it('refills a living owner during a cast and at exhaustion, charging mass exactly once per purchase', () => {
     const { arena: a, p } = setup('predator')
     step(a, p, { ability: true })
     const deadline = p.abilityUntil,
-      cooldown = p.abilityReadyAt
+      cooldown = { ...p.abilityReadyAt }
     a.setPlayerMass(p.id, 100)
     const before = groupCenter(p).mass
     step(a, p, { buyAbility: 'predator' })
@@ -204,7 +209,7 @@ describe('evolution and authoritative abilities', () => {
     expect(activeAbility(t, a.tick)?.effect).toBe('shield')
     a.step()
     expect(prey.cells.size).toBe(0)
-    expect(t.abilityReadyAt - t.abilityStartedAt).toBe(ticksFor(20))
+    expect(t.abilityReadyAt.titan! - t.abilityStartedAt).toBe(ticksFor(20))
   })
   it('allows hazards to fracture a shielded Titan without breaking its active shield', () => {
     const { arena: a, p } = setup('titan')
@@ -222,7 +227,7 @@ describe('evolution and authoritative abilities', () => {
         food = a.addFood(origin),
         target = a.addPlayer({ x: origin.x + 48, y: origin.y }, 12)
       step(a, p, { ability: true })
-      const ready = p.abilityReadyAt
+      const ready = p.abilityReadyAt.phantom!
       expect(isPhased(p, a.tick)).toBe(true)
       for (let i = 0; i < 32; i++) a.step()
       expect(a.entities.has(h.id)).toBe(true)
@@ -232,14 +237,14 @@ describe('evolution and authoritative abilities', () => {
       step(a, p, { [action]: true })
       expect(isPhased(p, a.tick)).toBe(false)
       expect(a.events.map((e) => e.kind)).toContain('ability-end')
-      expect(p.abilityReadyAt).toBe(ready)
+      expect(p.abilityReadyAt.phantom).toBe(ready)
       expect(ready - p.abilityStartedAt).toBe(ticksFor(18))
     },
   )
   it('ends phase on the expiry tick, rejects conflicting inputs and resets the group after death', () => {
     const { arena: a, p } = setup('phantom')
     step(a, p, { eject: true, ability: true })
-    expect(p.abilityReadyAt).toBe(0)
+    expect(p.abilityReadyAt).toEqual({})
     step(a, p, { ability: true })
     const giant = a.addPlayer(origin, 1500),
       end = p.abilityUntil
@@ -251,7 +256,7 @@ describe('evolution and authoritative abilities', () => {
     expect(p.species).toBeNull()
     expect(a.respawn(p.id)).toBe(true)
     expect(canEvolve(p)).toBe(false)
-    expect(p.abilityReadyAt).toBe(0)
+    expect(p.abilityReadyAt).toEqual({})
   })
   it('preserves the species and cooldown when one of several cells is eaten', () => {
     const { arena: a, p } = setup('predator')
@@ -260,13 +265,13 @@ describe('evolution and authoritative abilities', () => {
     second!.x = origin.x + 800
     a.index.update(second!)
     a.addPlayer({ x: first!.x, y: first!.y }, 550)
-    const cooldown = p.abilityReadyAt
+    const cooldown = { ...p.abilityReadyAt }
     a.step()
     expect(p.cells.size).toBe(1)
     expect(p.partialLosses).toBe(1)
     expect(p.diedAt).toBeNull()
     expect(p.species).toBe('predator')
-    expect(p.abilityReadyAt).toBe(cooldown)
+    expect(p.abilityReadyAt).toEqual(cooldown)
   })
   it('returns each pack to normal movement, split and decay when its duration ends', () => {
     const outcomes = (['neutral', 'predator', 'titan', 'spiky', 'phantom'] as const).map((id) => {
@@ -306,43 +311,29 @@ describe('evolution and authoritative abilities', () => {
     expect(p.cells.size).toBe(1)
     expect(rival.partialLosses).toBe(0)
   })
-  it('cycles owned, unspent packs without a purchase and resets inventory on replay', () => {
+  it('casts each ability from its own key, buying an empty pack once and never cycling', () => {
     const { arena: a, p } = setup('predator', 510)
-    step(a, p, { evolve: 'titan' })
-    step(a, p, { cycle: true })
-    expect(p.species).toBe('predator')
-    step(a, p, { cycle: true, ability: true })
+    const spent = a.massFlow.abilitySpent
+    // One input equips Titan, buys its pack and casts it.
+    step(a, p, { evolve: 'titan', ability: true })
     expect(p.species).toBe('titan')
-    expect(a.massFlow.abilitySpent).toBe(32)
+    expect(activeAbility(p, a.tick)?.effect).toBe('shield')
+    expect(p.charges.titan).toBe(speciesRules.titan.ability.charges - 1)
+    expect(a.massFlow.abilitySpent).toBe(spent + speciesRules.titan.ability.cost)
     const end = p.abilityUntil
     while (a.tick < end) a.step()
-    const killer = a.addPlayer(origin, 1500)
+    // Predator still holds its own unspent pack: no second purchase.
+    step(a, p, { evolve: 'predator', ability: true })
+    expect(activeAbility(p, a.tick)?.effect).toBe('dash')
+    expect(p.charges.predator).toBe(speciesRules.predator.ability.charges - 1)
+    expect(a.massFlow.abilitySpent).toBe(spent + speciesRules.titan.ability.cost)
+    while (a.tick < p.abilityUntil) a.step()
+    const killer = a.addPlayer({ x: lead(p).x, y: lead(p).y }, 1500)
     a.step()
     expect(killer.opponentsDefeated).toBe(1)
-    expect(p.lastSpecies).toBe('titan')
+    expect(p.lastSpecies).toBe('predator')
     expect(p.charges).toEqual({})
     expect(a.respawn(p.id)).toBe(true)
     expect(p.lastSpecies).toBeNull()
   })
-})
-
-it.each([
-  ['predator', 'lancer'],
-  ['titan', 'bastion'],
-  ['phantom', 'wisp'],
-] as const)('requires the %s lineage to first specialize into %s', (parent, child) => {
-  const a = new Arena(7, 0),
-    p = a.addPlayer(origin, 700)
-  step(a, p, { evolve: child })
-  expect(p.species).toBeNull()
-  expect(a.massFlow.abilitySpent).toBe(0)
-  step(a, p, { evolve: parent })
-  step(a, p, { evolve: child })
-  expect(p.species).toBe(child)
-  step(a, p, { ability: true })
-  expect(p.charges[child]).toBe(speciesRules[child].ability.charges - 1)
-  expect(activeAbility(p, a.tick)?.name).toBe(speciesRules[child].ability.name)
-  expect(a.massFlow.abilitySpent).toBe(
-    speciesRules[parent].ability.cost + speciesRules[child].ability.cost,
-  )
 })

@@ -302,8 +302,8 @@ test('four independent clients form a party and solo Duo, share pellets and ally
     expect(Math.round(groupCenter(victim).mass)).toBe(64)
     place(wars, first, center - 65, center)
     place(wars, ally, center + 65, center)
-    wars.addPickup(groupCenter(ally), 'bastion')
-    await expect.poll(() => ally.fieldSpecies).toBe('bastion')
+    wars.addPickup(groupCenter(ally), 'titan')
+    await expect.poll(() => ally.fieldSpecies).toBe('titan')
     await expect.poll(() => outcomes.length, { timeout: 21000 }).toBe(2)
     const result = outcomes[1]!
     expect(result).toMatchObject({

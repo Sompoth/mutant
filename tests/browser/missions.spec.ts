@@ -95,7 +95,7 @@ test('shows, claims and resets daily, weekly, season and login rewards and dates
           'portals',
           'king-arena',
         ],
-        species: ['predator', 'titan', 'lancer', 'phantom'],
+        species: ['predator', 'titan', 'spiky', 'phantom'],
         abilityCasts: 12,
         counters: 10,
         bestMulti: 2,

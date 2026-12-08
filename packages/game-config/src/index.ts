@@ -135,8 +135,11 @@ export const sandboxConfig = Object.freeze({
   toolSpawnGap: 16,
 })
 
-/** Counts for a full-size arena, scaled with its nutrient population. */
-export const arenaPickupConfig = Object.freeze({ abilities: 64, counters: 64, radius: 14 })
+/**
+ * Counts for a full-size arena, scaled with its nutrient population. Lowered from 64 each after
+ * players found pickups everywhere; they are now an occasional find, not a constant supply.
+ */
+export const arenaPickupConfig = Object.freeze({ abilities: 16, counters: 16, radius: 14 })
 export type ArenaPickup =
   | import('./evolution.js').Species
   | import('./counter-tools.js').CounterTool

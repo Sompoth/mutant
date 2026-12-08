@@ -227,7 +227,7 @@ describe('authoritative public rooms over real WebSockets', () => {
       await defender.leave()
     }
   })
-  it('replicates a switched form after mass loss and preserves its shared cooldown', async () => {
+  it('replicates a switched form after mass loss and keeps each ability cooldown separate', async () => {
     const owner = await join('Switcher'),
       observer = await join('Witness')
     const arena = worlds.at(-1)!,
@@ -243,8 +243,10 @@ describe('authoritative public rooms over real WebSockets', () => {
       owner.input({ ...idleInput, evolve: 'phantom' })
       await vi.waitFor(() => expect(owner.notices.at(-1)).toMatch(/500 peak mass/))
       owner.input({ ...idleInput, evolve: 'predator', ability: true })
-      await vi.waitFor(() => expect(owner.frame!.self.abilityReadyAt).toBeGreaterThan(0))
-      const cooldown = owner.frame!.self.abilityReadyAt
+      await vi.waitFor(() =>
+        expect(owner.frame!.self.abilityReadyAt.predator ?? 0).toBeGreaterThan(0),
+      )
+      const cooldown = owner.frame!.self.abilityReadyAt.predator
       arena.setPlayerMass(id, 300)
       arena.setPlayerMass(id, 40)
       await vi.waitFor(() => expect(player.abilityUntil).toBe(0))
@@ -252,9 +254,10 @@ describe('authoritative public rooms over real WebSockets', () => {
       await vi.waitFor(() =>
         expect(observer.frame?.forms.find((p) => p.id === id)?.species).toBe('titan'),
       )
-      expect(owner.frame!.self.abilityReadyAt).toBe(cooldown)
+      // Each ability key keeps its own cooldown: Titan casts while the dash cools down.
+      await vi.waitFor(() => expect(owner.frame!.self.abilityReadyAt.titan ?? 0).toBeGreaterThan(0))
+      expect(owner.frame!.self.abilityReadyAt.predator).toBe(cooldown)
       expect(owner.frame!.self.peakMass).toBe(300)
-      expect(owner.notices.at(-1)).toMatch(/cooling/)
       expect(arena.massFlow.abilitySpent).toBe(32)
     } finally {
       await owner.leave()
@@ -285,7 +288,7 @@ describe('authoritative public rooms over real WebSockets', () => {
       await vi.waitFor(() =>
         expect(rival.frame?.distortion && !rival.bodies.has(body.id)).toBe(true),
       )
-      const cooldown = owner.frame!.self.abilityReadyAt,
+      const cooldown = owner.frame!.self.abilityReadyAt.phantom,
         token = owner.room.reconnectionToken
       expect(cooldown).toBeGreaterThan(0)
       expect(owner.bodies.has(body.id)).toBe(true)
@@ -295,7 +298,7 @@ describe('authoritative public rooms over real WebSockets', () => {
       restored = await ArenaPeer.reconnect(endpoint, token)
       await vi.waitFor(() => expect(restored?.frame?.self.species).toBe('phantom'))
       expect(restored.frame!.self.abilityUntil).toBe(0)
-      expect(restored.frame!.self.abilityReadyAt).toBe(cooldown)
+      expect(restored.frame!.self.abilityReadyAt.phantom).toBe(cooldown)
       expect(restored.frame!.self.charges.phantom).toBe(0)
       restored.input({ ...idleInput, ability: true })
       await vi.waitFor(() => expect(restored?.notices.at(-1)).toMatch(/cooling down/))

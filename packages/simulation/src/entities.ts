@@ -60,7 +60,6 @@ export interface PlayerInput {
   /** World cursor for a shot when steering independently by keyboard. */
   ejectTarget?: Point
   evolve?: Species
-  cycle?: boolean
   ability?: boolean
   toolTarget?: Point
   tool?: CounterTool
@@ -83,7 +82,7 @@ export function neutralEvolution(startingUses = 0) {
     fieldSpecies: null as Species | null,
     abilityStartedAt: 0,
     abilityUntil: 0,
-    abilityReadyAt: 0,
+    abilityReadyAt: {} as Partial<Record<Species, number>>,
     revealedUntil: 0,
     toolReadyAt: {} as Partial<Record<CounterTool, number>>,
     toolCharges: {

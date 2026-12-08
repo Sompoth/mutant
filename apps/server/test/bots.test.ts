@@ -4,6 +4,7 @@ import {
   botConfig as tuning,
   botProfiles,
   counterTools,
+  speciesRules,
 } from '@mutant-io/game-config'
 import { Arena, groupCenter, ticksFor, type Player, type PlayerInput } from '@mutant-io/simulation'
 import { ARENA_PROTOCOL, isInputFrame } from '@mutant-io/shared'
@@ -329,17 +330,19 @@ it('refills a depleted wave only when threatened and able to pay', () => {
   expect(brain.held().buyTool).toBeUndefined()
 })
 
-it('chooses an affordable defensive pack when its preferred pack has run out', () => {
+it('rebuys and casts its defensive pack from one input when the pack has run out', () => {
   const arena = new Arena(33, 0),
     p = arena.addPlayer(origin, 420)
   arena.addPlayer({ x: origin.x + 220, y: origin.y }, 900)
   p.species = 'titan'
   p.charges.titan = 0
   const choice = new BotBrain('Survivor', 'normal').think(arena, p)
-  expect(choice.evolve).toBe('spiky')
+  expect(choice).toMatchObject({ evolve: 'titan', ability: true })
   arena.step(new Map([[p.id, choice]]))
-  expect(p.charges.spiky).toBe(2)
-  expect(arena.massFlow.abilitySpent).toBe(28)
+  const { charges, cost } = speciesRules.titan.ability
+  expect(p.charges.titan).toBe(charges - 1)
+  expect(arena.massFlow.abilitySpent).toBe(cost)
+  expect(p.abilityUntil).toBeGreaterThan(arena.tick)
 })
 
 it('drops a previously observed target on the next decision when it phases', () => {

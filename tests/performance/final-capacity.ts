@@ -257,7 +257,12 @@ try {
             pages.map(async (p) => {
               const respawn = p.getByRole('button', { name: 'Play again' })
               if (await respawn.isVisible()) await respawn.click()
-              else await p.keyboard.press(slice === 0 ? 'Space' : 'KeyW')
+              else if (slice === 0) await p.keyboard.press('Space')
+              else {
+                // Eject is on the left mouse button.
+                const box = (await p.locator('canvas').boundingBox())!
+                await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+              }
             }),
           )
       }

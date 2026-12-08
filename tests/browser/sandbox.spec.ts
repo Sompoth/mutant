@@ -137,7 +137,8 @@ test('splits, ejects and naturally merges through the keyboard and touch actions
   if (desktop) await page.keyboard.press('Space')
   else await page.getByRole('button', { name: 'Split cell' }).tap()
   await expect(stat(page, 'Owned cells')).toHaveText('2')
-  if (desktop) await page.keyboard.press('w')
+  // Left click on the arena also ejects (see evolution.spec); the button keeps steering idle here.
+  if (desktop) await page.getByRole('button', { name: 'Eject mass' }).click()
   else await page.getByRole('button', { name: 'Eject mass' }).tap()
   // A nearby hazard or dummy can absorb a pellet before the next HUD sample.
   await expect(page.locator('.field-notification')).toHaveText('Mass ejected')
@@ -150,7 +151,7 @@ test('splits, ejects and naturally merges through the keyboard and touch actions
     await page.keyboard.up('w')
     await waitTicks(page, 8)
     const stopped = await value(page, 'World Y')
-    await page.keyboard.press('f')
+    await page.getByRole('button', { name: 'Eject mass' }).click()
     await expect(page.locator('.field-notification')).toHaveText('Mass ejected')
     expect(await value(page, 'World Y')).toBe(stopped)
     await toolsToggle(page).click()

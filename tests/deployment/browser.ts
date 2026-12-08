@@ -172,10 +172,7 @@ try {
   await expect
     .poll(async () => direction * (Number(await observer.getAttribute('cx')) - remoteX))
     .toBeGreaterThan(0.2)
-  await a.getByRole('button', { name: 'Ability shop', exact: true }).click()
-  const shop = a.getByRole('region', { name: 'Ability shop' })
-  await expect(shop.getByRole('button', { name: 'Buy Rapid Dash' })).toBeVisible()
-  await shop.getByRole('button', { name: 'Close ability choices' }).click()
+  await expect(a.getByRole('group', { name: 'Abilities' }).getByRole('button')).toHaveCount(4)
   await a.getByRole('button', { name: 'Split cell' }).click()
   await expect(a.getByLabel('Owned cells')).toHaveText('2')
   await expect(observer).toHaveText(/2 cells/)

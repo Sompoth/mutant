@@ -325,13 +325,16 @@ try {
         fixtureTick = liveWorld!.tick
         effectCounts = {}
         await page.keyboard.press('Space')
-        await page.keyboard.down('KeyW')
+        // Hold the left mouse button at the arena centre for a pellet stream.
+        const box = (await page.locator('canvas').boundingBox())!
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await page.mouse.down()
         for (const key of ['Digit3', 'KeyQ', 'Digit2', 'Digit1']) {
           await page.waitForTimeout(380)
           await page.keyboard.press(key)
         }
         await page.waitForTimeout(900)
-        await page.keyboard.up('KeyW')
+        await page.mouse.up()
       }
       const [result] = await Promise.all([
         Promise.race([

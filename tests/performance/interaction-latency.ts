@@ -115,6 +115,21 @@ async function installProbe(tab: Page) {
       },
       true,
     )
+    // Eject is on the left mouse button; record presses the same way as keys.
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        probe.marks['Mouse' + e.button] = performance.now()
+      },
+      true,
+    )
+    window.addEventListener(
+      'pointerup',
+      (e) => {
+        probe.marks['upMouse' + e.button] = performance.now()
+      },
+      true,
+    )
     // Count real Web Audio voices scheduled synchronously by the feedback listener.
     let voices = 0
     window.addEventListener(
@@ -332,18 +347,9 @@ try {
       world.setPlayerMass(owner.id, 180)
       place(lead(), 5000, 5000)
       place([...other.cells][0]!, 5000, 5700)
-      await a.getByRole('button', { name: 'Buy Rapid Dash' }).click()
+      // Each ability has its own key; the first press buys the pack and casts at once.
       await expect(a.getByLabel('Use Rapid Dash')).toBeVisible()
       await link.setRtt(rtt)
-      if (field) {
-        world.setPlayerMass(owner.id, speciesRules.lancer.unlockMass + 5)
-        await a.getByRole('button', { name: 'Ability shop', exact: true }).click()
-        await a.getByRole('button', { name: 'Mutation tree' }).click()
-        await a.getByRole('button', { name: 'Buy Lance Rush' }).click()
-        await expect(a.getByLabel('Use Lance Rush')).toBeVisible()
-        assert.equal(owner.species, 'lancer')
-        world.setPlayerMass(owner.id, 180 - speciesRules.predator.ability.cost)
-      }
       await wait(1000 + rtt * 2)
       const controls = a.getByLabel('Online arena controls')
       await controls.focus()
@@ -357,6 +363,20 @@ try {
           window.interactionProbe.marks[key] = performance.now()
         }, name)
       const settle = () => wait(700 + rtt * 2)
+      // Hover inside the steering dead zone along the current aim, so a click ejects that way
+      // without moving the owner.
+      const hoverAim = async () => {
+        const box = (await controls.boundingBox())!
+        await a.mouse.move(
+          box.x + box.width / 2 + owner.aim.x * 4,
+          box.y + box.height / 2 + owner.aim.y * 4,
+        )
+      }
+      const clickEject = async () => {
+        await hoverAim()
+        await a.mouse.down()
+        await a.mouse.up()
+      }
 
       if (field) {
         const before = (await probe()).frames.at(-1)!.confirmed ?? 0
@@ -373,7 +393,7 @@ try {
           cast.events.filter((e) => e.t >= press && e.kind === 'ability-start').length,
           1,
         )
-        assert.equal(owner.charges.lancer, 1)
+        assert.equal(owner.charges.predator, speciesRules.predator.ability.charges - 1)
         const entry = { x: 6000, y: 6000 }
         assert(world.worldEvents.trigger(world, 'portals', entry))
         while (world.worldEvents.state.phase === 'announced') world.step()
@@ -532,13 +552,13 @@ try {
       }
       // Ejection: key press → projectile drawn, and → host pellet arrives.
       await traceBoth(lead().x, lead().y)
-      await a.keyboard.press('KeyW')
+      await clickEject()
       await expect
         .poll(() => world.pellets.size, { message: 'Host accepts free ejection', timeout: 8000 })
         .toBe(1)
       await settle()
       p = await probe()
-      const ejectPress = p.marks.KeyW!
+      const ejectPress = p.marks.Mouse0!
       const ejectShown = after(
         p.frames,
         ejectPress,
@@ -638,7 +658,7 @@ try {
         )
         .toEqual([0, 0])
       await mark('push')
-      await a.keyboard.press('KeyW')
+      await clickEject()
       await expect
         .poll(() => target.mass, { timeout: 8000 })
         .toBe(arenaConfig.hazardMass + arenaConfig.ejectMass)
@@ -690,19 +710,20 @@ try {
           'every isolated interaction scheduled its audio cue',
         )
       }
-      // Exercise the real held keyboard path with a stationary owner. Count every launch processed
+      // Exercise the real held mouse path with a stationary owner. Count every launch processed
       // on the host, including pellets that subsequently leave the visible area or hit something.
       place(lead(), 7500, 7200)
       await settle()
       const massBefore = lead().mass
       const shotsBefore = shotCount.get(owner.id) ?? 0
-      await a.keyboard.down('KeyW')
+      await hoverAim()
+      await a.mouse.down()
       await wait(1150)
-      await a.keyboard.up('KeyW')
+      await a.mouse.up()
       await settle()
       const burst = await probe()
-      const burstStart = burst.marks.KeyW!
-      const heldMs = burst.marks.upKeyW! - burstStart
+      const burstStart = burst.marks.Mouse0!
+      const heldMs = burst.marks.upMouse0! - burstStart
       const launches = burst.events.filter((e) => e.kind === 'eject' && e.t >= burstStart)
       const lastShotSeq = launches.at(-1)?.inputSeq
       if (lastShotSeq !== undefined)

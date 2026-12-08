@@ -18,7 +18,7 @@ The server sanitizes guest nicknames and binds ownership to a reserved Colyseus 
 
 During a disconnect, steering stops and cells remain in play. A bearer reconnection token held by the running tab can recover the same seat for 12 seconds by default. A reconnect receives a fresh baseline, including any death that happened while away. Deliberate leave or expiry removes the guest’s cells. Refreshing the page creates a fresh session. After room loss, the HUD offers **Join new arena** and **Return to field**. Rooms live in server memory.
 
-Set `ROOM_CAPACITY`, `SNAPSHOT_HZ`, `SPAWN_PROTECTION_SECONDS`, `RECONNECT_SECONDS` or the server-only `LAG_COMPENSATION_MS` (0–1000 ms, default 600) to override defaults. Setting the server-only `ABSORPTION_LAG_COMPENSATION_ENABLED=false` disables rival rewind even with a positive cap. Setting it to `true` uses the configured cap. The server advertises its reconnect window in each baseline. The Vite and nginx proxies serve both matchmaking HTTP and WebSocket upgrades under `/arena-net/` on the page’s origin.
+Set `ROOM_CAPACITY`, `SNAPSHOT_HZ`, `SPAWN_PROTECTION_SECONDS`, `RECONNECT_SECONDS` or the server-only `LAG_COMPENSATION_MS` (0–1000 ms, default 1000) to override defaults. Setting the server-only `ABSORPTION_LAG_COMPENSATION_ENABLED=false` disables rival rewind even with a positive cap. Setting it to `true` uses the configured cap. The server advertises its reconnect window in each baseline. The Vite and nginx proxies serve both matchmaking HTTP and WebSocket upgrades under `/arena-net/` on the page’s origin.
 
 The local host and public rooms use same-tick swept contact for rival cells. [Collision diagnostics, processing order and rewind comparison](../ABSORPTION_AUDIT.md)
 
@@ -30,7 +30,7 @@ The local host and public rooms use same-tick swept contact for rival cells. [Co
 | Shoot a hazard  | A swept pellet hit transfers its four mass and pushes the first hazard struck along the shot direction. The hazard slows under drag and stays inside the arena.                                                                                                |
 | Eject range     | A clear shot travels about 400 world units from its release point.                                                                                                                                                                                             |
 | Split and merge | Merge eligibility begins after `10 + 0.28 × √parentMass` seconds, rounded up to whole ticks. Siblings must then overlap deeply. The renderer grows a new lobe from its parent and folds the retiring lobe into the survivor. Reduced motion uses steady poses. |
-| Input           | Quick taps can queue across cooldowns for half a second. Hold W to eject repeatedly in mouse mode or E in WASD mode. Leaving the window or opening a text field clears held actions.                                                                           |
+| Input           | Quick taps can queue across cooldowns for half a second. Hold the left mouse button to eject repeatedly. Right click and Space split. Leaving the window or opening a text field clears held actions.                                                          |
 
 ## Verification
 

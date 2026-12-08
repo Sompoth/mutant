@@ -153,9 +153,8 @@ test('eight signed Survival seats contract, cast, collide and spectate a tied el
     await page.getByRole('button', { name: 'Split cell', exact: true }).click()
     await expect.poll(() => hunter.cells.size).toBe(2)
     world.setPlayerMass(hunter.id, 450)
-    await page.getByRole('button', { name: 'Buy Energy Shield', exact: true }).click()
     await page.getByRole('button', { name: 'Use Energy Shield', exact: true }).click()
-    await expect.poll(() => hunter.abilityReadyAt).toBeGreaterThan(0)
+    await expect.poll(() => hunter.abilityReadyAt.titan ?? 0).toBeGreaterThan(0)
     const stock = hunter.toolCharges.dust
     await page.getByRole('button', { name: 'Reveal Dust', exact: true }).click()
     await expect.poll(() => hunter.toolCharges.dust).toBe(stock - 1)

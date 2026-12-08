@@ -99,9 +99,10 @@ export const networkConfig = Object.freeze({
   maxEventsPerFrame: 128,
   /**
    * Longest rival rewind the host applies to an attacker's absorption check, in ms. Covers a
-   * round trip of about 330 ms plus the interpolation buffer and input batching.
+   * round trip of about 500 ms plus the interpolation buffer and input batching. At 350 ms RTT
+   * the attacker's view already trails the host by 550–700 ms, so 600 ms refused real covers.
    */
-  lagCompensationMs: 600,
+  lagCompensationMs: 1000,
   /** Upper bound accepted from server configuration for the rewind window, in ms. */
   maxLagCompensationMs: 1000,
   /** Unconfirmed local interaction predictions kept at once. */

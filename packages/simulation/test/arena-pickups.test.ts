@@ -14,7 +14,7 @@ it.each(speciesChoices)(
     const a = new Arena(234, 0, 'off'),
       owner = a.addPlayer({ x: 3000, y: 3000 }),
       c = [...owner.cells][0]!
-    owner.abilityReadyAt = 1000
+    owner.abilityReadyAt = { [species]: 1000 }
     const token = a.addPickup(c, species)
     a.step()
     expect(a.events.filter((e) => e.sourceId === token.id && e.pickup === species)).toHaveLength(1)
@@ -22,7 +22,7 @@ it.each(speciesChoices)(
     expect(activeAbility(owner, a.tick)).toEqual(speciesRules[species].ability)
     expect(owner.species).toBeNull()
     expect(owner.charges).toEqual({})
-    expect(owner.abilityReadyAt).toBe(1000)
+    expect(owner.abilityReadyAt).toEqual({ [species]: 1000 })
     expect(groupCenter(owner).mass).toBe(arenaConfig.startMass + arenaConfig.foodMass)
     expect(isHidden(owner, a.tick)).toBe(speciesRules[species].ability.effect === 'phase')
     for (let i = 0; i < ticksFor(speciesRules[species].ability.duration); i++) a.step()
@@ -49,12 +49,12 @@ it.each(counterToolIds)(
   },
 )
 
-it('replaces a field ability cleanly and returns to the equipped mutation when disrupted', () => {
+it('replaces a field ability cleanly and returns to the equipped form when disrupted', () => {
   const a = new Arena(50, 0, 'off'),
     owner = a.addPlayer({ x: 2500, y: 2000 }, 55),
     attacker = a.addPlayer({ x: 2250, y: 2000 })
-  owner.species = 'wisp'
-  owner.charges.wisp = 2
+  owner.species = 'phantom'
+  owner.charges.phantom = 2
   a.addPickup(groupCenter(owner), 'predator')
   a.step()
   a.addPickup(groupCenter(owner), 'titan')
@@ -65,8 +65,8 @@ it('replaces a field ability cleanly and returns to the equipped mutation when d
   a.step(new Map([[attacker.id, { ...idleInput, tool: 'disruptor' }]]))
   expect(activeAbility(owner, a.tick)).toBeUndefined()
   expect(owner.fieldSpecies).toBeNull()
-  expect(owner.species).toBe('wisp')
-  expect(owner.charges.wisp).toBe(2)
+  expect(owner.species).toBe('phantom')
+  expect(owner.charges.phantom).toBe(2)
 })
 it('distributes a bounded seeded supply and preserves ordinary food accounting', () => {
   const spawn = () => {

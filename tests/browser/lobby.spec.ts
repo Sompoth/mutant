@@ -80,13 +80,12 @@ test('completes the interactive training and can skip a second visit', async ({ 
   }
   await start()
   await page.keyboard.down('ArrowRight')
-  await expect(page.locator('.training-card')).toContainText('3/6')
+  await expect(page.locator('.training-card')).toContainText('3/5')
   await page.keyboard.up('ArrowRight')
   await page.getByRole('button', { name: 'Split cell' }).click()
-  await expect(page.locator('.training-card')).toContainText('4/6')
-  await expect(page.locator('.training-card')).toContainText('5/6', { timeout: 15_000 })
-  await page.getByRole('button', { name: 'Buy Rapid Dash' }).click()
-  await expect(page.locator('.training-card')).toContainText('6/6')
+  await expect(page.locator('.training-card')).toContainText('4/5')
+  await expect(page.locator('.training-card')).toContainText('5/5', { timeout: 15_000 })
+  // One press buys the Rapid Dash pack and uses it.
   await page.getByRole('button', { name: 'Use Rapid Dash' }).click()
   await expect(page.locator('.training-card')).toContainText('Training complete')
   await page.getByRole('button', { name: 'Return to lobby' }).click()

@@ -55,8 +55,10 @@ try {
     await a.keyboard.up(key)
   }
   const food = Number(await a.getByLabel('Food eaten').textContent())
+  const box = (await a.getByLabel('Online arena controls').boundingBox())!
   for (let i = 0; i < 3; i++) {
-    await a.keyboard.press('KeyW')
+    // Eject is on the left mouse button.
+    await a.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await wait(400)
   }
   await a.keyboard.press('Space')

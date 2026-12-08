@@ -22,6 +22,8 @@ import {
   type EventControl,
   type Participation,
   abilityFailure,
+  abilityReadyAt,
+  castFailure,
   isHidden,
   type Arena,
   type Player,
@@ -112,12 +114,11 @@ export abstract class GameSession {
   private available = { split: 0, eject: 0 }
   private nextEvolution: Species | undefined
   private abilityPurchases: Species[] = []
-  private nextCycle = false
   private nextAbility = false
   private pendingTools: CounterTool[] = []
   private pendingToolPurchases: CounterTool[] = []
   private inputTick = 0
-  private ejectHolds = new Set<'keyboard' | 'pointer'>()
+  private ejectHolds = new Set<'keyboard' | 'pointer' | 'mouse'>()
   protected get heldEject() {
     return this.ejectHolds.size > 0
   }
@@ -243,8 +244,26 @@ export abstract class GameSession {
           simulationConfig.ticksPerSecond
         : 0,
       abilityActive: Math.max(0, player.abilityUntil - ownerTick) / simulationConfig.ticksPerSecond,
-      abilityCooldown:
-        Math.max(0, player.abilityReadyAt - ownerTick) / simulationConfig.ticksPerSecond,
+      abilityCooldown: player.species
+        ? Math.max(0, abilityReadyAt(player, player.species) - ownerTick) /
+          simulationConfig.ticksPerSecond
+        : 0,
+      abilitySlots: speciesChoices.map((id) => ({
+        id,
+        name: speciesRules[id].ability.name,
+        charges: player.charges[id] ?? 0,
+        cost: speciesRules[id].ability.cost,
+        unlockMass: speciesRules[id].unlockMass,
+        active: !!active && player.species === id && !player.fieldSpecies,
+        cooldown: Math.max(
+          0,
+          Math.ceil((abilityReadyAt(player, id) - ownerTick) / simulationConfig.ticksPerSecond),
+        ),
+        failure:
+          arena.mode.abilities && arena.mode.evolution
+            ? castFailure(player, ownerTick + 1, id, center.mass)
+            : 'Abilities are off in this mode.',
+      })),
       distortion: this.network?.distortion ?? survey.distortion,
       network: this.network ? { ...this.network } : null,
       shieldSeconds: Math.max(
@@ -415,9 +434,14 @@ export abstract class GameSession {
     this.nextEvolution = species
     this.actionQueued()
   }
-  cycleAbility() {
-    if (!this.world.arena.mode.abilities) return
-    this.nextCycle = true
+  /** One key per ability: equip that form (buying an empty pack from mass) and cast it. */
+  castAbility(species: Species) {
+    const { arena, player } = this.world
+    if (!arena.mode.abilities || !arena.mode.evolution) return
+    const reason = castFailure(player, this.ownerTick + 1, species, groupCenter(player).mass)
+    if (reason) return this.actionNotice(reason)
+    this.nextEvolution = species
+    this.nextAbility = true
     this.actionQueued()
   }
   buyAbility(species: Species) {
@@ -464,7 +488,7 @@ export abstract class GameSession {
     this.noticeUntil = this.world.arena.tick + ticksFor(2)
     this.publish()
   }
-  holdEject(held: boolean, source: 'keyboard' | 'pointer' = 'keyboard') {
+  holdEject(held: boolean, source: 'keyboard' | 'pointer' | 'mouse' = 'keyboard') {
     const starting = held && !this.heldEject
     if (held) this.ejectHolds.add(source)
     else this.ejectHolds.delete(source)
@@ -493,7 +517,6 @@ export abstract class GameSession {
     this.abilityPurchases.length = 0
     this.nextEvolution = undefined
     this.nextAbility = false
-    this.nextCycle = false
   }
   protected currentSteering(): Steering {
     return this.pointer ? { mode: 'target', ...this.worldTarget(this.pointer) } : this.steering
@@ -619,7 +642,6 @@ export abstract class GameSession {
       !buyTool &&
       !buyAbility &&
       !this.nextEvolution &&
-      !this.nextCycle &&
       !this.nextAbility
     ) {
       this.inputTick--
@@ -635,14 +657,12 @@ export abstract class GameSession {
       ...(buyTool ? { buyTool } : {}),
       ...(tool ? { tool } : {}),
       ...(this.nextEvolution ? { evolve: this.nextEvolution } : {}),
-      ...(this.nextCycle ? { cycle: true } : {}),
       ...(this.nextAbility ? { ability: true } : {}),
       split,
       eject,
     }
     this.nextEvolution = undefined
     this.nextAbility = false
-    this.nextCycle = false
     return input
   }
   protected abstract advance(input: PlayerInput): void

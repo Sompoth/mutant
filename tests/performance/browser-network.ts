@@ -119,21 +119,37 @@ async function installProbe(tab: Page) {
       const playout = live.replica.clock.displayTick
       const delays: number[] = []
       try {
+        const surface = document.querySelector('[aria-label="Online arena controls"]')!
+        const box = surface.getBoundingClientRect()
         for (const [code, field] of [
           ['Space', 'split'],
-          ['KeyW', 'eject'],
+          ['Mouse0', 'eject'],
           ['KeyQ', 'ability'],
           ['Digit1', 'tool'],
         ] as const) {
           watching = field
           sendTime = undefined
           const start = performance.now()
-          window.dispatchEvent(
-            new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }),
-          )
-          window.dispatchEvent(
-            new KeyboardEvent('keyup', { code, bubbles: true, cancelable: true }),
-          )
+          if (code === 'Mouse0') {
+            // Eject is on the left mouse button, aimed at the arena centre.
+            const at = {
+              button: 0,
+              pointerType: 'mouse',
+              clientX: box.left + box.width / 2,
+              clientY: box.top + box.height / 2,
+              bubbles: true,
+              cancelable: true,
+            }
+            surface.dispatchEvent(new PointerEvent('pointerdown', at))
+            surface.dispatchEvent(new PointerEvent('pointerup', at))
+          } else {
+            window.dispatchEvent(
+              new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }),
+            )
+            window.dispatchEvent(
+              new KeyboardEvent('keyup', { code, bubbles: true, cancelable: true }),
+            )
+          }
           if (sendTime === undefined)
             throw Error(field + ' did not transmit inside its input handler')
           delays.push(sendTime - start)
@@ -470,7 +486,8 @@ try {
           b.evaluate(() => window.chaseSteering(0)),
         ])
         if (other.diedAt === null) place(respawned, 7000, 6500)
-        owner.abilityReadyAt = owner.abilityUntil = owner.ejectAt = owner.splitAt = 0
+        owner.abilityReadyAt = {}
+        owner.abilityUntil = owner.ejectAt = owner.splitAt = 0
         owner.charges.predator = 2
         owner.toolCharges.disruptor = 1
         owner.toolReadyAt = {}

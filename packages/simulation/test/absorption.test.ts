@@ -5,6 +5,7 @@ import {
   absorptionVerdict,
   hazardAngle,
   idleInput,
+  maxTravel,
   radiusForMass,
   type Cell,
   type Player,
@@ -477,9 +478,19 @@ describe('escape, protection and entity continuity across the history window', (
     expect(d.prey.diedAt).not.toBeNull()
     expect(d.arena.lagCompensatedAbsorptions).toBe(1)
   })
-  it('refuses a defender that has broken contact, whatever the attacker saw', () => {
+  it('absorbs a defender that broke contact by ordinary travel since the attacker saw it covered', () => {
     const d = witnessedContact(7)
+    // Outside the present broad phase: only the attacker's view tick finds it.
     place(d.arena, d.b, d.a.radius + d.b.radius + 1, d.a)
+    const row = useHistory(d)[0]!
+    expect(row).toMatchObject({ outcome: 'historical', rewind: { tick: 1 } })
+    expect(d.prey.diedAt).not.toBeNull()
+    expect(d.arena.lagCompensatedAbsorptions).toBe(1)
+  })
+  it('refuses a defender that moved farther than ordinary travel allows since the view', () => {
+    const d = witnessedContact(7)
+    const now = d.arena.tick + 1
+    place(d.arena, d.b, d.a.radius + d.b.radius + maxTravel(now - 1) + 5, d.a)
     for (const row of useHistory(d)) expect(row.rewind?.reason).toBe('escaped')
     expect(d.prey.diedAt).toBeNull()
     expect(d.arena.lagCompensatedAbsorptions).toBe(0)

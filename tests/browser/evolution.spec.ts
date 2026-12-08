@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { speciesChoices, speciesRules, mutationParents } from '@mutant-io/game-config'
+import { abilityKeys, speciesChoices, speciesRules } from '@mutant-io/game-config'
 import { Arena, groupCenter } from '@mutant-io/simulation'
 import { createGameServer } from '../../apps/server/src/server.js'
 import { ArenaPeer } from '../../apps/server/test/peer.js'
@@ -35,25 +35,23 @@ for (const species of speciesChoices)
         rival = world.players.get(peer.frame!.self.id)!
       const c = [...player.cells][0]!,
         r = [...rival.cells][0]!
-      // The host arranges a near-threshold encounter. Selection and abilities use normal guest inputs.
-      world.setPlayerMass(player.id, speciesRules[species].unlockMass - 1)
+      // The host arranges an encounter. The ability bar and its key are ordinary guest inputs.
+      world.setPlayerMass(player.id, speciesRules[species].unlockMass + 40)
       world.setPlayerMass(rival.id, 300)
       r.x = c.x
       r.y = c.y + 200
       world.index.update(r)
-      world.addFood(c)
-      world.addFood(c)
-      const choice = page.getByRole('region', { name: 'Ability shop' })
-      await expect(choice).toBeVisible()
+      const bar = page.getByRole('group', { name: 'Abilities' })
+      await expect(bar.getByRole('button')).toHaveCount(4)
+      await expect(page.getByRole('button', { name: 'Ability shop' })).toHaveCount(0)
+      await expect(page.getByText('Mutation tree')).toHaveCount(0)
+      const rule = speciesRules[species]
+      const control = bar.getByRole('button', { name: 'Use ' + rule.ability.name }),
+        status = control.locator('small')
+      await expect(control.locator('kbd')).toHaveText(abilityKeys[species])
+      await expect(status).toHaveText(rule.ability.cost + ' mass')
       if (species === 'predator') {
-        const field = page.locator('canvas[aria-label="Playable online specimen arena"]')
-        if (isMobile) {
-          const [panel, viewport] = await Promise.all([choice.boundingBox(), field.boundingBox()])
-          expect(panel!.y + panel!.height).toBeLessThan(viewport!.y + viewport!.height / 2 - 16)
-        }
-        const choiceTick = world.tick
-        await page.screenshot({ path: info.outputPath('choose-evolution.png') })
-        await expect.poll(() => world.tick).toBeGreaterThan(choiceTick)
+        await page.screenshot({ path: info.outputPath('ability-bar.png') })
         expect(
           await page.evaluate(
             () =>
@@ -62,44 +60,29 @@ for (const species of speciesChoices)
           ),
         ).toBe(true)
       }
-      const rule = speciesRules[species]
-      const parent = mutationParents[species]?.[0]
-      if (parent) {
-        await choice
-          .getByRole('button', { name: 'Buy ' + speciesRules[parent].ability.name })
-          .click()
-        await expect.poll(() => player.species).toBe(parent)
-        await page.getByRole('button', { name: 'Ability shop', exact: true }).click()
-        await choice.getByRole('button', { name: 'Mutation tree', exact: true }).click()
-        await expect(choice).toContainText(rule.name)
-        const guide = choice.getByText('Traits and counterplay', { exact: true })
-        await guide.click()
-        const trait = choice.locator('.mutation-reference li').filter({ hasText: rule.name })
-        await expect(trait).toBeVisible()
-        await expect(trait).toContainText(rule.description)
-        await expect(trait).toContainText(rule.ability.cooldown + 's cooldown')
-        await guide.click()
-        await page.screenshot({ path: info.outputPath(species + '-tree.png') })
-      }
-      await choice.getByRole('button', { name: 'Buy ' + rule.ability.name }).click()
-      await expect(choice).toHaveCount(0)
-      const control = page.getByRole('button', { name: 'Use ' + rule.ability.name }),
-        status = page.locator('#ability-status')
-      await expect(status).toHaveText('Ready')
-      await expect
-        .poll(() => peer.frame?.forms.find((f) => f.id === player.id)?.species)
-        .toBe(species)
       const start = groupCenter(player),
         peerStart = peer.events.length
+      // One press buys the pack from mass, equips the form and casts it.
       if (isMobile) await control.tap()
-      else await page.keyboard.press('q')
-      await expect.poll(() => player.abilityReadyAt).toBeGreaterThan(0)
+      else await page.keyboard.press(abilityKeys[species].toLowerCase())
+      await expect.poll(() => player.abilityReadyAt[species] ?? 0).toBeGreaterThan(0)
+      // A phased owner's form is withheld from the observer until the phase ends.
+      const remoteForm = () =>
+        expect.poll(() => peer.frame?.forms.find((f) => f.id === player.id)?.species).toBe(species)
+      if (rule.ability.effect !== 'phase') await remoteForm()
+      expect(world.massFlow.abilitySpent).toBe(rule.ability.cost)
+      expect(player.charges[species]).toBe(rule.ability.charges - 1)
       if (rule.ability.effect === 'phase') {
+        // Keep the observer inside the distortion radius while the owner is phased.
+        r.x = c.x
+        r.y = c.y + 160
+        world.index.update(r)
         await expect.poll(() => peer.frame?.distortion && !peer.bodies.has(c.id)).toBe(true)
         await expect(status).toContainText('Active')
         await page.screenshot({ path: info.outputPath('phase-owner.png') })
         await page.getByRole('button', { name: 'Eject mass' }).click()
         await expect.poll(() => peer.bodies.has(c.id)).toBe(true)
+        await remoteForm()
         expect(
           peer.events
             .slice(peerStart)
@@ -115,15 +98,12 @@ for (const species of speciesChoices)
           .toBe(true)
         if (rule.ability.effect === 'dash') {
           await expect.poll(() => Math.hypot(c.x - start.x, c.y - start.y)).toBeGreaterThan(130)
-          expect(world.massFlow.abilitySpent).toBe(
-            rule.ability.cost + (parent ? speciesRules[parent].ability.cost : 0),
-          )
         } else {
           await expect(status).toContainText('Active')
           await expect
             .poll(() => peer.frame?.forms.find((f) => f.id === player.id)?.abilityUntil ?? 0)
             .toBeGreaterThan(world.tick)
-          // A larger opponent overlaps the protected Titan, then separates before expiry.
+          // A larger opponent overlaps the protected cell, then separates before expiry.
           world.setPlayerMass(rival.id, 600)
           r.x = c.x
           r.y = c.y
@@ -140,19 +120,15 @@ for (const species of speciesChoices)
         await page.screenshot({ path: info.outputPath(species + '-arena.png') })
       }
       await expect(status).toContainText('Cooldown')
-      if (isMobile) await control.tap()
-      else await page.keyboard.press('q')
-      await expect(page.locator('.field-notification')).toHaveText(/cooling down/)
-      if (species === 'predator') {
-        const remaining = player.charges.predator!
-        const readyAt = player.abilityReadyAt
-        await page.getByRole('button', { name: 'Ability shop', exact: true }).click()
-        await choice.getByRole('button', { name: 'Refill Rapid Dash' }).click()
-        await expect.poll(() => player.charges.predator).toBe(remaining + rule.ability.charges)
-        await expect(choice).toBeVisible()
-        expect(player.abilityReadyAt).toBe(readyAt)
-        expect(world.massFlow.abilitySpent).toBe(rule.ability.cost * 2)
-      }
+      // A late "ended" receipt can replace the notice, so press again until the refusal shows.
+      await expect(async () => {
+        // The refused button is aria-disabled but still reports why when tapped.
+        if (isMobile) await control.tap({ force: true })
+        else await page.keyboard.press(abilityKeys[species].toLowerCase())
+        await expect(page.locator('.field-notification')).toHaveText(/cooling down/, {
+          timeout: 1000,
+        })
+      }).toPass()
       expect(await page.pageErrors()).toEqual([])
     } finally {
       await observer?.leave()
@@ -162,80 +138,65 @@ for (const species of speciesChoices)
     }
   })
 
-test('uses the same life choice and ability controls in the offline practice arena', async ({
+test('uses one key per ability and mouse buttons for eject and split in the offline practice arena', async ({
   page,
   isMobile,
 }) => {
   await page.route('**/health', (route) => route.fulfill({ status: 503, body: 'Offline' }))
   await page.goto('/')
   await page.getByRole('button', { name: 'Play sandbox' }).click()
-  await expect(page.locator('canvas[aria-label="Playable local specimen arena"]')).toBeVisible()
+  const field = page.locator('canvas[aria-label="Playable local specimen arena"]')
+  // Software WebGL in CI can take several seconds to mount after the online cases.
+  await expect(field).toBeVisible({ timeout: 20_000 })
   const tools = page.locator('.sandbox-tools summary'),
     mass = page.getByRole('spinbutton', { name: 'Player mass' })
   await tools.click()
   await mass.fill('300')
   await mass.press('Enter')
-  const choice = page.getByRole('region', { name: 'Ability shop' })
-  await expect(choice).toBeVisible()
-  await choice.getByRole('heading').click()
-  await expect(choice).toBeVisible()
-  if (isMobile) await tools.tap()
-  else await tools.click()
-  await expect(choice).toHaveCount(0)
-  const reopen = page.getByRole('button', { name: 'Ability shop', exact: true })
-  await reopen.click()
-  await page.keyboard.press('Escape')
-  await expect(choice).toHaveCount(0)
-  await reopen.click()
-  await choice.getByRole('button', { name: 'Buy Energy Shield' }).click()
-  const shield = page.getByRole('button', { name: 'Use Energy Shield' })
-  await expect(shield).toBeVisible()
-  await reopen.click()
-  await choice.getByRole('button', { name: 'Refill Energy Shield' }).click()
-  await expect(page.locator('#ability-charges')).toContainText('4 uses')
-  await choice.getByRole('button', { name: 'Close ability choices' }).click()
   await tools.click()
-  await mass.fill('35')
-  await mass.press('Enter')
-  await mass.press('q')
-  await expect(page.locator('#ability-status')).toHaveText('Ready')
-  await tools.click()
-  await shield.click()
-  await expect(page.locator('#ability-status')).toHaveText(/Active/)
-  const change = page.getByRole('button', { name: 'Ability shop', exact: true })
-  await change.click()
-  const menu = page.getByRole('region', { name: 'Ability shop' })
-  await expect(menu.getByRole('button', { name: 'Buy Stealth' })).toBeDisabled()
-  await expect(menu).toContainText('Requires 500 peak mass')
-  await expect(menu.getByRole('button', { name: 'Buy Rapid Dash' })).toBeEnabled()
-  await menu.getByRole('button', { name: 'Buy Rapid Dash' }).click()
-  await expect(page.getByRole('button', { name: 'Use Rapid Dash' })).toBeVisible()
-  await expect(page.locator('#ability-status')).toContainText('Cooldown')
-  await page.keyboard.press('e')
-  await expect(shield).toBeVisible()
+  const bar = page.getByRole('group', { name: 'Abilities' })
+  await expect(bar.getByRole('button')).toHaveCount(4)
+  for (const id of speciesChoices)
+    await expect(
+      bar.getByRole('button', { name: 'Use ' + speciesRules[id].ability.name }).locator('kbd'),
+    ).toHaveText(abilityKeys[id])
+  const shield = bar.getByRole('button', { name: 'Use Energy Shield' }),
+    dash = bar.getByRole('button', { name: 'Use Rapid Dash' }),
+    stealth = bar.getByRole('button', { name: 'Use Stealth' })
+  await expect(stealth).toContainText('Unlocks at 500')
+  if (isMobile) await shield.tap()
+  else await page.keyboard.press('w')
+  // Another key waits for the active effect to end. It does not cycle or replace it.
+  // Dash is aria-disabled while the shield is up; a forced tap still reaches it.
+  await expect(dash).toHaveAttribute('aria-disabled', 'true')
+  if (isMobile) await dash.tap({ force: true })
+  else await page.keyboard.press('q')
+  await expect(page.locator('.field-notification')).toHaveText(/already active/)
+  await expect(shield.locator('small')).toHaveText(/Active|Cooldown/)
+  await expect(shield.locator('small')).toHaveText(/Cooldown/, { timeout: 6000 })
+  if (isMobile) await dash.tap()
+  else await page.keyboard.press('q')
+  await expect(dash.locator('small')).toHaveText(/Active|Cooldown/)
+  await expect(shield.locator('small')).toHaveText(/Cooldown/)
+  if (isMobile) await stealth.tap({ force: true })
+  else await page.keyboard.press('r')
+  await expect(page.locator('.field-notification')).toHaveText(/Unlocks at 500/)
   if (!isMobile) {
+    // Left click ejects mass and right click splits, as Space does.
+    await expect(dash.locator('small')).toHaveText(/Cooldown/)
+    const box = (await field.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2)
+    await page.mouse.down({ button: 'left' })
+    await page.mouse.up({ button: 'left' })
+    await tools.click()
+    await expect(page.getByLabel('Ejected pellets', { exact: true })).not.toHaveText('0')
+    await tools.click()
+    await page.mouse.click(box.x + box.width / 2 + 120, box.y + box.height / 2, {
+      button: 'right',
+    })
+    await expect(page.getByLabel('Owned cells')).not.toHaveText('1')
     await page.getByLabel('Steering mode').selectOption('wasd')
-    await page.keyboard.press('e')
-  } else await page.getByRole('button', { name: 'Cycle purchased ability' }).tap()
-  const pellets = page.getByLabel('Ejected pellets', { exact: true })
-  await expect(page.getByRole('button', { name: 'Use Rapid Dash' })).toBeVisible()
-  await tools.click()
-  await expect(pellets).toHaveText('0')
-  await page.getByRole('button', { name: 'Reset arena' }).click()
-  await expect(shield).toHaveCount(0)
-  await expect(choice).toHaveCount(0)
-  await expect(page.locator('.arena-objective')).toHaveText('Protoform · Single cell')
-  await mass.fill('300')
-  await mass.press('Enter')
-  await tools.click()
-  await reopen.click()
-  await choice.getByRole('button', { name: 'Buy Rapid Dash' }).click()
-  await tools.click()
-  await mass.fill('15')
-  await mass.press('Enter')
-  await tools.click()
-  await expect(page.locator('#ability-status')).toHaveText('Ready')
-  await page.getByRole('button', { name: 'Use Rapid Dash' }).click()
-  await expect(page.locator('#ability-status')).toContainText(/Active|Cooldown/)
+    await expect(shield.locator('kbd')).toHaveText('F')
+  }
   expect(await page.pageErrors()).toEqual([])
 })

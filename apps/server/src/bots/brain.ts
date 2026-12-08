@@ -16,6 +16,8 @@ import {
   eventRegion,
   absorptionRatio,
   abilityFailure,
+  abilityReadyAt,
+  castFailure,
   purchaseFailure,
   packMassFailure,
   activeAbility,
@@ -302,14 +304,6 @@ export class BotBrain {
             : 'titan'
     const candidates: (Species | null)[] = [preferred, player.species]
     if (threat) candidates.push('spiky')
-    if (player.species)
-      candidates.unshift(
-        this.personality === 'Hunter'
-          ? 'lancer'
-          : this.personality === 'Survivor'
-            ? 'bastion'
-            : 'wisp',
-      )
     const equip = [...candidates, ...speciesChoices].find(
       (id): id is Species => id !== null && !purchaseFailure(player, id, center.mass),
     )
@@ -317,7 +311,7 @@ export class BotBrain {
       equip &&
       equip !== player.species &&
       (!player.species || !threat || !!abilityFailure(player, arena.tick)) &&
-      (!player.species || player.abilityReadyAt <= arena.tick) &&
+      (!player.species || abilityReadyAt(player, player.species) <= arena.tick) &&
       !activeAbility(player, arena.tick)
     ) {
       choice.input.evolve = equip
@@ -325,13 +319,16 @@ export class BotBrain {
       player.species &&
       !choice.input.split &&
       !choice.input.eject &&
-      !abilityFailure(player, arena.tick)
+      !castFailure(player, arena.tick, player.species, center.mass)
     ) {
+      // Like a player's ability key: name the form so an exhausted pack is rebought and cast.
       if (
         choice.activity === 'flee' ||
         (speciesRules[player.species].ability.effect === 'dash' && choice.activity === 'hunt')
-      )
+      ) {
+        choice.input.evolve = player.species
         choice.input.ability = true
+      }
     }
     if (!choice.input.ability && !activeAbility(player, arena.tick)) {
       const ready = (id: keyof typeof counterTools) =>

@@ -11,7 +11,7 @@ import {
 import { Container, Graphics, Sprite } from 'pixi.js'
 import type { GameSession } from '../game/session'
 import type { PresentationSettings } from '../game/preferences'
-import { Organism, drawMembraneEdge, drawMutationMarks, type Morphology } from './specimens'
+import { Organism, drawMembraneEdge, type Morphology } from './specimens'
 import { makeLabelArt, SpecimenLabel } from './specimen-label'
 import { glyphFor } from './cosmetic-marks'
 import { drawCosmetics, drawElimination } from './cosmetic-layer'
@@ -370,7 +370,6 @@ export async function mountArena(
         // Keep the visible centres of split children and opponents on their collision poses.
         // Their membranes, trails and event particles carry the split animation.
         view.body.node.position.set(px, py)
-        drawMutationMarks(overlay, kind, px, py, e.radius, zoom)
         const side = e.kind === 'cell' ? arena.teams.get(e.owner) : undefined
         const ability = activeAbility(player, abilityTick)
         const effect = ability?.effect

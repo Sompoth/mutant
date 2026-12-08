@@ -1738,37 +1738,6 @@
   border-color: #84dfc7;
   color: #edfffa;
 }
-.evolution-options.branches {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.mutation-lineage {
-  color: var(--species-ink);
-  font-size: 10px;
-}
-.lancer {
-  --sprite-x: 0%;
-  --species-ink: #ffc46d;
-  --species-tint: #433223;
-}
-.bastion {
-  --sprite-x: 50%;
-  --species-ink: #8ee1ca;
-  --species-tint: #213f39;
-}
-.wisp {
-  --sprite-x: 100%;
-  --species-ink: #d9bcff;
-  --species-tint: #3b2b4a;
-}
-.lancer .species-art {
-  filter: sepia(0.6) saturate(1.6);
-}
-.bastion .species-art {
-  filter: hue-rotate(325deg);
-}
-.wisp .species-art {
-  filter: hue-rotate(18deg) saturate(1.4);
-}
 .bounty-mark {
   color: #ffcb76;
 }
@@ -2265,4 +2234,70 @@
 }
 [data-motion='reduced'] .mission-toast {
   animation: none;
+}
+
+/* One fixed-key button per ability (Q, W, E, R). */
+.ability-bar {
+  display: flex;
+  gap: 6px;
+}
+.ability-bar .ability-control.game-action small {
+  white-space: nowrap;
+}
+.ability-control.game-action.unavailable {
+  opacity: 0.62;
+}
+.ability-control.game-action.active {
+  box-shadow:
+    0 0 0 2px var(--species-ink),
+    0 0 14px color-mix(in srgb, var(--species-ink) 55%, transparent);
+}
+.ability-control.field-ability {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 47px;
+  border: 1px solid var(--species-ink);
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .ability-bar {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    gap: 4px;
+  }
+  /* Touch: four compact buttons directly above Split and Eject; counter-tools move up a row. */
+  .ability-bar .ability-control.game-action {
+    min-width: 0;
+    width: 62px;
+    height: 48px;
+    padding: 3px 4px;
+    gap: 2px;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .ability-bar .ability-control.game-action strong,
+  .ability-bar .ability-control.game-action kbd {
+    display: none;
+  }
+  .ability-bar .ability-control.game-action small {
+    white-space: normal;
+    font-size: 9px;
+    line-height: 1.1;
+    text-align: center;
+  }
+  .ability-bar .ability-control .species-art {
+    width: 18px;
+    height: 18px;
+  }
+  .arena-hud:has(.ability-bar) .counter-tools {
+    bottom: 164px;
+  }
+  .arena-hud:has(.ability-bar) .radar {
+    bottom: 218px;
+  }
+  .arena-hud:has(.ability-bar) .field-notification {
+    bottom: 228px;
+  }
 }

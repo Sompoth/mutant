@@ -1,6 +1,6 @@
 # Stage 8 · Guest progression and cosmetics
 
-The lobby collection contains the guest wallet, daily missions, lifetime records and a 12-item cosmetic catalog. New guests receive the Field Scout badge. Earned coins pay for cosmetics. The independent ability shop stays usable during play, has translucent cards and closes on an outside pointer press or Escape. [Economy specification](economy.md)
+The lobby collection contains the guest wallet, daily missions, lifetime records and a 12-item cosmetic catalog. New guests receive the Field Scout badge. Earned coins pay for cosmetics. Abilities are bought and cast from their own keys and the in-arena ability bar. [Economy specification](economy.md)
 
 ## Reproduce the gate
 

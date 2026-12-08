@@ -1,6 +1,6 @@
 # Stage 5 · Evolution and special abilities
 
-This report records the Stage 5 build. Stage 6 introduces tiered unlock masses, switching and slower decay. [Current ability rules](stage-6.md#life-balance-and-ability-switching)
+This report records the Stage 5 build. Stage 6 introduces tiered unlock masses, switching and slower decay. [Current ability rules](stage-6.md#life-balance-and-ability-switching) The mutation tree has since been removed. Each of the four abilities now has its own key, pack and cooldown. [Current controls](../README.md#evolution)
 
 At 300 total living mass, an organism earns one species choice for that life. Mass can fall below 300 before selection. Every surviving piece shares the form and cooldown. Whole-player death ends the life, and respawn starts a neutral organism. The three choices appear over the running arena. Select a card, then press **Q** or tap the named ability.
 

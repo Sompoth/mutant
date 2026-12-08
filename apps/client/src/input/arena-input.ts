@@ -1,4 +1,10 @@
-import { counterToolIds, counterTools } from '@mutant-io/game-config'
+import {
+  abilityKeys,
+  counterToolIds,
+  counterTools,
+  speciesChoices,
+  wasdAbilityKeys,
+} from '@mutant-io/game-config'
 import type { GameSession } from '../game/session'
 
 function editing(target: EventTarget | null) {
@@ -11,15 +17,15 @@ function editing(target: EventTarget | null) {
 export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   const abort = new AbortController()
   const options = { signal: abort.signal }
-  const keys = new Set<string>()
+  const held = new Set<string>()
   const clear = () => {
-    keys.clear()
+    held.clear()
     session.stop()
   }
   const move = () => {
     const wasd = session.controlMode === 'wasd'
     const key = (arrow: string, letter: string) =>
-      Number(keys.has(arrow) || (wasd && keys.has(letter)))
+      Number(held.has(arrow) || (wasd && held.has(letter)))
     session.direction(
       key('ArrowRight', 'KeyD') - key('ArrowLeft', 'KeyA'),
       key('ArrowDown', 'KeyS') - key('ArrowUp', 'KeyW'),
@@ -34,44 +40,57 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
     session.aimAtScreenOffset(
       e.clientX - rect.left - rect.width / 2,
       e.clientY - rect.top - rect.height / 2,
-      !keys.size,
+      !held.size,
     )
   }
   surface.addEventListener('pointermove', aim, options)
+  // Mouse: left button ejects mass (held for a stream), right button splits.
   surface.addEventListener(
     'pointerdown',
     (e) => {
       surface.focus({ preventScroll: true })
-      if (e.pointerType === 'touch') session.clearCursor()
-      else aim(e)
+      if (e.pointerType === 'touch') {
+        session.clearCursor()
+        return
+      }
+      aim(e)
+      if (e.button === 0) {
+        try {
+          surface.setPointerCapture?.(e.pointerId)
+        } catch {
+          // A synthetic or already released pointer cannot be captured; the click still ejects.
+        }
+        session.action('eject')
+        session.holdEject(true, 'mouse')
+        e.preventDefault()
+      } else if (e.button === 2) {
+        session.action('split')
+        e.preventDefault()
+      }
     },
     options,
   )
+  const releaseMouse = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch' && e.button === 0) session.holdEject(false, 'mouse')
+  }
+  surface.addEventListener('pointerup', releaseMouse, options)
+  surface.addEventListener('pointercancel', releaseMouse, options)
+  surface.addEventListener('lostpointercapture', () => session.holdEject(false, 'mouse'), options)
+  surface.addEventListener('contextmenu', (e) => e.preventDefault(), options)
   window.addEventListener(
     'keydown',
     (e) => {
       if (editing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
+      const keys = session.controlMode === 'wasd' ? wasdAbilityKeys : abilityKeys
+      const ability = speciesChoices.find((id) => e.code === 'Key' + keys[id])
       if (movementKey(e.code)) {
-        keys.add(e.code)
+        held.add(e.code)
         move()
-      } else if (e.code === 'KeyE') {
-        if (!e.repeat) session.cycleAbility()
-      } else if (e.code === 'KeyQ') {
-        if (!e.repeat) session.activateAbility()
-      } else if (
-        e.code === 'Space' ||
-        e.code === (session.controlMode === 'wasd' ? 'KeyF' : 'KeyW')
-      ) {
-        if (
-          e.code === 'Space' &&
-          e.target instanceof HTMLElement &&
-          e.target.closest('button, summary')
-        )
-          return
-        if (!e.repeat) {
-          session.action(e.code === 'Space' ? 'split' : 'eject')
-          if (e.code !== 'Space') session.holdEject(true)
-        }
+      } else if (ability) {
+        if (!e.repeat) session.castAbility(ability)
+      } else if (e.code === 'Space') {
+        if (e.target instanceof HTMLElement && e.target.closest('button, summary')) return
+        if (!e.repeat) session.action('split')
       } else {
         const tool = counterToolIds.find(
           (id) =>
@@ -87,16 +106,15 @@ export function attachArenaInput(surface: HTMLElement, session: GameSession) {
   window.addEventListener(
     'keyup',
     (e) => {
-      if (e.code === (session.controlMode === 'wasd' ? 'KeyF' : 'KeyW')) session.holdEject(false)
-      if (keys.delete(e.code)) move()
+      if (held.delete(e.code)) move()
     },
     options,
   )
   window.addEventListener(
     'blur',
     () => {
-      if (keys.size) {
-        keys.clear()
+      if (held.size) {
+        held.clear()
         session.direction(0, 0)
       }
       session.releaseEject()

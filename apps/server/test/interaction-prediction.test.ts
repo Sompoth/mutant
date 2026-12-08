@@ -648,7 +648,7 @@ describe.each([20, 100, 200, 350, 500])('ability settlement with a %i ms receipt
       self.species = species
       self.charges[species] = 1
       const c = link(arena, self, lag, 60)
-      self.abilityReadyAt = 1000
+      self.abilityReadyAt = { [species]: 1000 }
       const rival = arena.addPlayer(point, 200)
       c.step({ ...idleInput, ability: true })
       expect(c.predicted.map((e) => e.kind)).toEqual(['ability-start'])
@@ -862,7 +862,7 @@ it('keeps predicted shields out of host collision diagnostics and honors visible
   expect(replica.duelOwner(rival.id)!.protectedUntil).toBe(0)
 })
 
-describe('mutation and gate anticipation', () => {
+describe('form selection and gate anticipation', () => {
   it.each([20, 50, 100, 200, 350, 500])(
     'keeps local selection and gate anticipation cosmetic under %d ms RTT',
     (rtt) => {
@@ -877,7 +877,7 @@ describe('mutation and gate anticipation', () => {
       const exit = arena.worldEvents.state.exit!
       arena.addPlayer(exit, 650)
       const client = link(arena, p, lag)
-      client.step({ ...idleInput, evolve: 'lancer' }, idleInput)
+      client.step({ ...idleInput, evolve: 'titan' }, idleInput)
       expect(client.predicted.filter((e) => e.kind === 'evolve')).toHaveLength(1)
       expect(client.predicted.filter((e) => e.kind === 'transit')).toHaveLength(1)
       expect(groupCenter(p).x).toBe(center.x)
@@ -886,9 +886,9 @@ describe('mutation and gate anticipation', () => {
       expect(client.replica.interactions.size).toBe(0)
       expect(arena.massFlow.abilitySpent).toBe(0)
       expect(client.delivered.some((e) => e.kind === 'transit')).toBe(false)
-      client.step({ ...idleInput, evolve: 'lancer' })
+      client.step({ ...idleInput, evolve: 'titan' })
       client.drain()
-      expect(client.replica.world.player.species).toBe('lancer')
+      expect(client.replica.world.player.species).toBe('titan')
       expect(client.delivered.filter((e) => e.kind === 'evolve')).toHaveLength(0)
     },
   )

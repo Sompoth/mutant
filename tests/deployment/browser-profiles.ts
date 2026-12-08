@@ -119,6 +119,13 @@ async function instrument(context: BrowserContext) {
       },
       true,
     )
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        log.key['Mouse' + e.button] = performance.now()
+      },
+      true,
+    )
     window.addEventListener('arena-profile', (e) => {
       const d = (e as CustomEvent<{ particles: number; drawn: number }>).detail
       log.draws.push({
@@ -164,7 +171,11 @@ async function exercise(a: Page, b: Page, key: string, kind: 'eject' | 'split' |
     .poll(() => a.evaluate(() => window.fieldQA.draws.at(-1)?.particles), { timeout: 10000 })
     .toBe(0)
   const observerStart = await b.evaluate(() => performance.now())
-  await a.keyboard.press(key)
+  if (key === 'Mouse0') {
+    // Eject is on the left mouse button. Click the arena centre so the owner keeps its heading.
+    const box = (await a.getByLabel('Online arena controls').boundingBox())!
+    await a.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  } else await a.keyboard.press(key)
   const start = await a.evaluate((k) => window.fieldQA.key[k]!, key)
   const actorEvents = async () =>
     (await received(a, start)).flatMap((f) =>
@@ -277,7 +288,7 @@ try {
       await link.setRtt(addedRtt)
       await wait(2700 + 2 * addedRtt)
       const begin = await a.evaluate(() => performance.now())
-      const eject = await exercise(a, b, 'KeyW', 'eject')
+      const eject = await exercise(a, b, 'Mouse0', 'eject')
       await wait(900)
       const dust = await exercise(a, b, 'Digit2', 'tool')
       await wait(1200)

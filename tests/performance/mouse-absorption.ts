@@ -349,11 +349,11 @@ try {
             prey.vx = 165
           }
           if (name === 'rush-ai') {
-            // A travelling Wisp can split at a real Bastion fleeing toward the arena edge.
+            // A travelling Phantom can split at a real Titan fleeing toward the arena edge.
             // The actual mouse, space key and bot controller determine the outcome.
-            ours.species = 'wisp'
-            victim.species = 'bastion'
-            victim.abilityReadyAt = arena.tick + 900
+            ours.species = 'phantom'
+            victim.species = 'titan'
+            victim.abilityReadyAt = { titan: arena.tick + 900 }
             arena.setPlayerMass(ours.id, 180)
             const screen = await a.getByLabel('Online arena controls').boundingBox()
             assert(screen)
@@ -387,13 +387,12 @@ try {
             await a.mouse.move(mx + ux * 125, my + uy * 125)
           }
           if (name === 'parallel-ai') {
-            // Equipping these two branches makes a large hunter and a small bot almost equally
-            // fast. Let the real mouse input and the bot controller drive the entire measured run.
-            ours.species = 'wisp'
-            victim.species = 'bastion'
+            // Equipping these two forms makes a large hunter and a small bot similarly fast. Let the real mouse input and the bot controller drive the entire measured run.
+            ours.species = 'phantom'
+            victim.species = 'titan'
             arena.setPlayerMass(ours.id, 240)
             arena.setPlayerMass(victim.id, 64)
-            victim.abilityReadyAt = arena.tick + 450
+            victim.abilityReadyAt = { titan: arena.tick + 450 }
             place(prey, 8500, 5500)
             const surface = await a.getByLabel('Online arena controls').boundingBox()
             assert(surface)
@@ -584,7 +583,13 @@ try {
               assert.equal(resolved[0]?.outcome, 'endpoint')
               assert.equal(resolved[0]?.tick, ticks[0]?.tick, 'First eligible host tick')
             }
-            if (name === 'escape') assert.equal(kills, 0, 'escaping opponent')
+            // The host favours the attacker's view: an escaping cell is absorbed only when the
+            // attacker covered it on screen and it has not since outrun ordinary travel.
+            if (name === 'escape')
+              assert(
+                resolved.every((d) => d.outcome === 'historical'),
+                'an escaping opponent is taken only from the attacker view',
+              )
             assert(
               resolved.every(
                 (d) =>

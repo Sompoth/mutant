@@ -39,7 +39,7 @@ it.each(['titan', 'spiky'] as const)(
     cast({ tool: 'disruptor' }, { evolve: species, ability: true })
     expect(activeAbility(defender, a.tick)).toBeUndefined()
     expect(defender.charges[species]).toBe(speciesRules[species].ability.charges - 1)
-    expect(defender.abilityReadyAt).toBeGreaterThan(a.tick)
+    expect(defender.abilityReadyAt[species]).toBeGreaterThan(a.tick)
     expect(a.events.map((e) => e.kind)).toContain('ability-end')
     expect(a.events.find((e) => e.tool === 'disruptor')?.disrupted).toBe(
       species === 'titan' ? 'shield' : 'spikes',
@@ -245,13 +245,12 @@ it('pays for a refill proportionally from all owned cells', () => {
   }
 })
 
-it('interrupts a specialist dash in its windup once and preserves charged cooldown', () => {
-  const { a, defender, cast } = encounter('lancer')
-  cast({}, { evolve: 'predator' })
-  cast({ tool: 'wave' }, { evolve: 'lancer', ability: true })
+it('interrupts a dash in its windup once and preserves charged cooldown', () => {
+  const { a, defender, cast } = encounter('predator')
+  cast({ tool: 'wave' }, { evolve: 'predator', ability: true })
   expect(defender.abilityUntil).toBe(0)
-  expect(defender.abilityReadyAt).toBeGreaterThan(a.tick)
-  expect(defender.charges.lancer).toBe(1)
+  expect(defender.abilityReadyAt.predator).toBeGreaterThan(a.tick)
+  expect(defender.charges.predator).toBe(speciesRules.predator.ability.charges - 1)
   expect(a.events.filter((e) => e.cancelledBy === 'wave')).toHaveLength(1)
   expect(a.events.find((e) => e.tool === 'wave')?.disrupted).toBe('dash')
 })

@@ -1,5 +1,7 @@
 # Stage 7 · Lobby, invitations and per-life ability packs
 
+The cycle key and ability shop described here have since been replaced by one key per ability: Q, W, E and R. Left click ejects and right click also splits. [Current controls](../README.md#evolution)
+
 ## Guest journey
 
 Quick Play joins or starts a public arena. The browser lists live public rooms, configured regions, connected humans, living bots, human capacity and availability. The lobby total includes public and private participants. Private arenas appear only to guests who have their invitation. The region is optional. Lobby counts refresh every four seconds. The game measures a seated player's round-trip time over the room socket.

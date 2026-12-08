@@ -165,7 +165,6 @@ try {
   let lastDash = 0,
     dashPresses = 0,
     lastStatus = 0,
-    lastShop = 0,
     trackedAt = 0,
     last = 0,
     kills = 0,
@@ -181,19 +180,6 @@ try {
       await wait(110)
       continue
     }
-    const close = a.getByLabel('Close ability choices')
-    if (intercept && state.shop && Date.now() - lastShop > 1800) {
-      lastShop = Date.now()
-      if (!(await close.isVisible()))
-        await a
-          .getByRole('button', { name: 'Ability shop', exact: true })
-          .click({ timeout: 550 })
-          .catch(() => undefined)
-      const pack = a.getByRole('button', { name: state.shop, exact: true })
-      if ((await pack.isVisible()) && (await pack.isEnabled()))
-        await pack.click({ timeout: 550 }).catch(() => undefined)
-    }
-    if (await close.isVisible()) await a.keyboard.press('Escape')
     maxMass = Math.max(maxMass, state.mass)
     kills = Math.max(kills, state.eats)
     if (state.bot) targets.add(state.aim)

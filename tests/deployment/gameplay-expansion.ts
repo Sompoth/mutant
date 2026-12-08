@@ -144,12 +144,12 @@ async function mutations(actor: ArenaPeer, counter: ArenaPeer) {
   async function ready() {
     await until(
       'host ability cooldown',
-      () => actor.frame!.self.abilityReadyAt <= actor.frame!.tick,
+      () =>
+        (actor.frame!.self.abilityReadyAt[actor.frame!.self.species!] ?? 0) <= actor.frame!.tick,
       40,
     )
   }
   await equip('predator')
-  await equip('lancer')
   await align()
   await ready()
   const rush = send(actor, { ...idleInput, ability: true })
@@ -167,15 +167,14 @@ async function mutations(actor: ArenaPeer, counter: ArenaPeer) {
         (e) => e.inputSeq === wave && e.tool === 'wave' && e.disrupted === 'dash',
       ),
   )
-  assert.equal(actor.frame!.self.charges.lancer, speciesRules.lancer.ability.charges - 1)
+  assert.equal(actor.frame!.self.charges.predator, speciesRules.predator.ability.charges - 1)
   stage('lance-interrupted', {
     peak: actor.frame!.self.peakMass,
     food: actor.frame!.self.foodEaten,
-    charges: actor.frame!.self.charges.lancer,
+    charges: actor.frame!.self.charges.predator,
   })
 
-  await equip('predator')
-  await equip('wisp')
+  await equip('phantom')
   await align()
   await ready()
   const tissue = cell(actor)!.id
@@ -195,10 +194,9 @@ async function mutations(actor: ArenaPeer, counter: ArenaPeer) {
       own((e) => e.cancelledBy === 'aggression').length === 1 &&
       counter.bodies.has(tissue),
   )
-  stage('veil-ended-on-eject', { charges: actor.frame!.self.charges.wisp })
+  stage('veil-ended-on-eject', { charges: actor.frame!.self.charges.phantom })
 
   await equip('titan')
-  await equip('bastion')
   await align()
   await ready()
   const shell = send(actor, { ...idleInput, ability: true })
@@ -219,7 +217,7 @@ async function mutations(actor: ArenaPeer, counter: ArenaPeer) {
   stage('shell-disrupted', {
     equipped,
     peak: actor.frame!.self.peakMass,
-    charges: actor.frame!.self.charges.bastion,
+    charges: actor.frame!.self.charges.titan,
   })
 }
 async function objectives(runner: ArenaPeer) {

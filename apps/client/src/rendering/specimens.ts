@@ -39,9 +39,6 @@ export async function loadFieldArt() {
   const frame = (slot: number, texture = atlas) =>
     new Texture({ source: texture.source, frame: new Rectangle(slot * 512, 0, 512, 512) })
   const textures = {
-    lancer: frame(0, evolved),
-    bastion: frame(1, evolved),
-    wisp: frame(2, evolved),
     predator: frame(anatomy.predator.slot, evolved),
     titan: frame(anatomy.titan.slot, evolved),
     phantom: frame(anatomy.phantom.slot, evolved),
@@ -125,9 +122,6 @@ export class Organism {
       this.tissue = plane
     } else this.tissue = new Sprite(texture)
     const shape = anatomy[kind]
-    if (kind === 'lancer' || kind === 'bastion' || kind === 'wisp') {
-      this.tissue.tint = { lancer: 0xffb85e, bastion: 0x77dec5, wisp: 0xcb9fff }[kind]
-    }
     this.tissue.pivot.set(shape.centerX, shape.centerY)
     this.node.addChild(this.tissue)
   }
@@ -183,18 +177,7 @@ export class Organism {
     const breath = reduced ? 1 : 1 + 0.012 * Math.sin(phase)
     const scale = this.visualRadius / shape.radius
     this.tissue.rotation = this.angle
-    const profile =
-      this.kind === 'lancer'
-        ? 1.13
-        : this.kind === 'bastion'
-          ? 0.91
-          : this.kind === 'wisp'
-            ? 1.08
-            : 1
-    this.tissue.scale.set(
-      scale * breath * (1 + stretch) * profile,
-      scale / breath / (1 + stretch) / profile,
-    )
+    this.tissue.scale.set(scale * breath * (1 + stretch), scale / breath / (1 + stretch))
     if (!(this.tissue instanceof MeshPlane) || !this.original) return
     const preset = graphicsPresets[quality]
     const deform = preset.deform && !reduced
@@ -224,43 +207,6 @@ export class Organism {
   destroy() {
     if (this.tissue instanceof MeshPlane) this.tissue.geometry.destroy()
     this.node.destroy({ children: true })
-  }
-}
-
-/** Distinct silhouettes remain legible in monochrome. All markings share the field overlay batch. */
-export function drawMutationMarks(
-  g: Graphics,
-  kind: Morphology,
-  x: number,
-  y: number,
-  r: number,
-  zoom: number,
-) {
-  if (kind === 'lancer') {
-    for (const n of [-1, 1])
-      g.moveTo(x - r * 0.48, y + n * r * 0.35)
-        .lineTo(x + r * 0.2, y + n * r * 0.17)
-        .lineTo(x + r * 0.65, y + n * r * 0.12)
-    g.stroke({ color: 0xffce80, width: 2 / zoom, alpha: 0.88 })
-  } else if (kind === 'bastion') {
-    for (let i = 0; i < 3; i++) {
-      const a = (i * Math.PI * 2) / 3 - Math.PI / 2
-      g.arc(x, y, r * 0.8, a - 0.48, a + 0.48).stroke({
-        color: 0xade1c8,
-        width: 4 / zoom,
-        alpha: 0.85,
-      })
-    }
-  } else if (kind === 'wisp') {
-    g.moveTo(x - r * 0.62, y - r * 0.36).quadraticCurveTo(
-      x - r * 0.05,
-      y + r * 0.4,
-      x + r * 0.52,
-      y - r * 0.3,
-    )
-    g.moveTo(x - r * 0.54, y - r * 0.13)
-      .quadraticCurveTo(x + r * 0.05, y + r * 0.65, x + r * 0.65, y - r * 0.15)
-      .stroke({ color: 0xe3cdff, width: 2 / zoom, alpha: 0.8 })
   }
 }
 

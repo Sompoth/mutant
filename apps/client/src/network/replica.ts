@@ -12,6 +12,7 @@ import {
   simulationConfig,
   speciesRules,
   type CounterTool,
+  type Species,
 } from '@mutant-io/game-config'
 import {
   Arena,
@@ -20,8 +21,9 @@ import {
   purchaseFailure,
   isPhased,
   eventRunning,
-  nextPurchased,
+  castFailure,
   absorptionVerdict,
+  maxTravel,
   rewindTicks,
   launchPellet,
   counterToolFailure,
@@ -226,15 +228,17 @@ export class ArenaReplica {
   }
   private move(input: InputFrame, tick: number, fresh = false) {
     const player = this.world.player
-    if (fresh && this.world.arena.mode.evolution && (input.evolve || input.cycle)) {
-      const species = input.evolve ?? nextPurchased(player),
+    const cast = !!input.ability && this.world.arena.mode.abilities
+    if (fresh && this.world.arena.mode.evolution && input.evolve) {
+      const species = input.evolve,
         cell = player.cells.values().next().value
       if (
         cell &&
-        species &&
         species !== player.species &&
         player.abilityUntil <= tick &&
-        !purchaseFailure(player, species, groupCenter(player).mass) &&
+        !(cast
+          ? castFailure(player, tick, species, groupCenter(player).mass)
+          : purchaseFailure(player, species, groupCenter(player).mass)) &&
         this.track({
           kind: 'evolve',
           seq: input.seq,
@@ -247,8 +251,7 @@ export class ArenaReplica {
       )
         this.emit('evolve', cell, cell, { species, inputSeq: input.seq, provisional: true })
     }
-    if (fresh && this.world.arena.mode.abilities && input.ability && !input.evolve && !input.cycle)
-      this.anticipateAbility(input, tick)
+    if (fresh && cast) this.anticipateAbility(input, tick, input.evolve)
     const split =
       input.split && (fresh || this.interactions.oldest('split', (p) => p.seq === input.seq))
     const eject =
@@ -354,7 +357,10 @@ export class ArenaReplica {
     } else if (p.kind === 'ability' && p.species) {
       beginAbility(player, p.species, p.tick, false)
       if (p.aim) player.abilityAim = { ...p.aim }
-      player.charges = { ...player.charges, [p.species]: (player.charges[p.species] ?? 1) - 1 }
+      // A key cast on an empty pack buys a fresh pack first.
+      const stock = player.charges[p.species] || speciesRules[p.species].ability.charges
+      player.charges = { ...player.charges, [p.species]: stock - 1 }
+      player.species = p.species
       player.protectedUntil = 0
     } else if (p.kind === 'tool' && p.tool) {
       player.toolReadyAt = {
@@ -369,10 +375,14 @@ export class ArenaReplica {
     this.overlay(this.world.player, p)
     if (this.preview) this.overlay(this.preview.player, p)
   }
-  private anticipateAbility(input: InputFrame, tick: number) {
+  private anticipateAbility(input: InputFrame, tick: number, key?: Species) {
     const player = this.world.player
-    if (abilityFailure(player, tick)) return
-    const species = player.species!
+    const species = key ?? player.species
+    if (!species) return
+    if (
+      key ? castFailure(player, tick, key, groupCenter(player).mass) : abilityFailure(player, tick)
+    )
+      return
     if ((input.split || input.eject) && speciesRules[species].ability.cancelsOnAggression) return
     updateAim(player, input.steering, groupCenter(player))
     const first = player.cells.values().next().value!
@@ -490,8 +500,9 @@ export class ArenaReplica {
   }
   /**
    * A rival cell this owner absorbs on screen: the owner's predicted cell against the rival's
-   * drawn pose. The host compares the same pair through attacker-view lag compensation and also
-   * requires the bodies to still touch, so the prediction checks the rival's extrapolated host pose.
+   * drawn pose. The host compares the same pair through attacker-view lag compensation, so a
+   * covered rival is absorbed at once. Like the host, only a jump beyond ordinary travel since
+   * the viewed tick (a teleport) is refused.
    */
   private rivalContact(actor: Cell, rival: Cell, tick: number): Cell | undefined {
     const self = this.world.player.id
@@ -512,7 +523,11 @@ export class ArenaReplica {
     const ahead = Math.max(0, tick - this.latest) / simulationConfig.ticksPerSecond
     const hostX = rival.x + (rival.vx + rival.impulseX) * ahead,
       hostY = rival.y + (rival.vy + rival.impulseY) * ahead
-    if (Math.hypot(actor.x - hostX, actor.y - hostY) > actor.radius + rival.radius) return
+    if (
+      Math.hypot(actor.x - hostX, actor.y - hostY) >
+      actor.radius + rival.radius + maxTravel(tick - view)
+    )
+      return
     return { ...rival, x: at.x, y: at.y }
   }
   /** Idle owners still consume moving nutrients and hazards, and must advance pending claim deadlines. */

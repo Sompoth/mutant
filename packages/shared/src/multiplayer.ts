@@ -20,7 +20,7 @@ import type {
 } from '@mutant-io/simulation'
 
 /** Version 12 adds branching forms and authoritative arena objectives. */
-export const ARENA_PROTOCOL = 13
+export const ARENA_PROTOCOL = 14
 export const ARENA_ROOM = 'public_arena'
 export interface InputFrame extends PlayerInput {
   v: number
@@ -142,7 +142,6 @@ export function isInputFrame(value: unknown, size: number = arenaConfig.size): v
       'ejectTarget',
       'toolTarget',
       'evolve',
-      'cycle',
       'ability',
       'tool',
       'buyTool',
@@ -157,7 +156,6 @@ export function isInputFrame(value: unknown, size: number = arenaConfig.size): v
     (value.tool === undefined || isCounterTool(value.tool)) &&
     (value.buyTool === undefined || isCounterTool(value.buyTool)) &&
     (value.buyAbility === undefined || isSpecies(value.buyAbility)) &&
-    (value.cycle === undefined || typeof value.cycle === 'boolean') &&
     (value.evolve === undefined || isSpecies(value.evolve)) &&
     (value.ability === undefined || typeof value.ability === 'boolean') &&
     (value.split === undefined || typeof value.split === 'boolean') &&
@@ -184,16 +182,7 @@ export function sameSteering(a: Steering, b: Steering) {
   )
 }
 export function hasInputAction(i: PlayerInput) {
-  return !!(
-    i.split ||
-    i.eject ||
-    i.evolve ||
-    i.cycle ||
-    i.ability ||
-    i.buyAbility ||
-    i.tool ||
-    i.buyTool
-  )
+  return !!(i.split || i.eject || i.evolve || i.ability || i.buyAbility || i.tool || i.buyTool)
 }
 // At most one ordinary transmission batch of cursor drift while the camera follows a moving cell.
 const cursorBatchTravel =

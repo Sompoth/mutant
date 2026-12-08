@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { teamColor } from '../game/team-colors'
 import { MatchPanel } from './MatchPanel'
 import { RoomTools } from './RoomTools'
@@ -16,7 +16,7 @@ import {
 } from '@mutant-io/game-config'
 import { glyphFor } from '../rendering/cosmetic-marks'
 import { ArenaActionButton } from './ArenaActionButton'
-import { AbilityControl, EvolutionChoice } from './Evolution'
+import { AbilityBar } from './Evolution'
 import { EventTools, EventBanner } from './WorldEvents'
 import { Icon } from './Icons'
 import { Joystick } from './Joystick'
@@ -46,19 +46,11 @@ export function Sandbox({
 }) {
   const [session] = useState(() => supplied ?? new LocalSession(tutorial))
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
-  const [switching, setSwitching] = useState(false)
   const prefs = useSyncExternalStore(settings.subscribe, settings.get)
   useEffect(() => {
     session.setMode(prefs.controls)
   }, [session, prefs.controls])
   const training = tutorial && session instanceof LocalSession ? session.tutorialStep : null
-  const [dismissed, setDismissed] = useState(false)
-  const closeShop = useCallback(() => {
-    setSwitching(false)
-    setDismissed(true)
-  }, [])
-  const shopVisible =
-    (switching || (state.evolutionAvailable && !dismissed)) && (training === null || training === 4)
   const online = state.network
   const live = !online || online.state === 'live'
   const match = online?.match
@@ -67,19 +59,11 @@ export function Sandbox({
   const matchSeconds = match
     ? Math.max(0, Math.ceil(((online?.matchDeadline ?? 0) - performance.now()) / 1000))
     : 0
-  useEffect(() => {
-    setSwitching(false)
-    setDismissed(false)
-  }, [match?.round, match?.matchId])
   const mode = session.world.arena.mode
   const surface = useRef<HTMLDivElement>(null)
   const respawnButton = useRef<HTMLButtonElement>(null)
   const [engine, setEngine] = useState<'loading' | 'ready' | 'failed'>('loading')
   useEffect(() => {
-    if (!state.alive) {
-      setSwitching(false)
-      setDismissed(false)
-    }
     if (!state.alive && !document.activeElement?.closest('.sandbox-tools[open], dialog[open]'))
       respawnButton.current?.focus({ preventScroll: true })
   }, [state.alive])
@@ -265,23 +249,16 @@ export function Sandbox({
                   (state.cells > 1 ? 'Divided' : 'Single cell')
                 : 'Life ended'}
           </p>
-          {playing && mode.abilities && state.alive && (training === null || training === 4) && (
-            <button
-              className="switch-ability hud-panel"
-              aria-expanded={shopVisible}
-              onClick={() => (shopVisible ? closeShop() : setSwitching(true))}
-            >
-              Ability shop
-            </button>
-          )}
           {training !== null && (
             <aside className="training-card hud-panel" aria-live="polite">
               <strong>
-                {training < 6 ? 'Tutorial · ' + (training + 1) + '/6' : 'Tutorial complete'}
+                {training < trainingSteps.length - 1
+                  ? 'Tutorial · ' + (training + 1) + '/' + (trainingSteps.length - 1)
+                  : 'Tutorial complete'}
               </strong>
               <p>{trainingSteps[training]}</p>
               <button className="practice-entry" onClick={onExit}>
-                {training < 6 ? 'Skip tutorial' : 'Return to lobby'}
+                {training < trainingSteps.length - 1 ? 'Skip tutorial' : 'Return to lobby'}
               </button>
             </aside>
           )}
@@ -476,18 +453,6 @@ export function Sandbox({
                 </p>
               </div>
               <Joystick session={session} />
-              {mode.evolution && shopVisible && (
-                <EvolutionChoice
-                  state={state}
-                  close={closeShop}
-                  refill={(id) => session.buyAbility(id)}
-                  choose={(id) => {
-                    setSwitching(false)
-                    session.evolve(id)
-                    surface.current?.focus({ preventScroll: true })
-                  }}
-                />
-              )}
               {mode.abilities && (
                 <CounterTools
                   state={state}
@@ -524,7 +489,7 @@ export function Sandbox({
                   {state.splitCooldown > 0 ? (
                     <span className="action-timer">{state.splitCooldown.toFixed(1)}s</span>
                   ) : (
-                    <kbd>Space</kbd>
+                    <kbd>Space · R-click</kbd>
                   )}
                 </ArenaActionButton>
                 <ArenaActionButton
@@ -541,26 +506,14 @@ export function Sandbox({
                   {state.ejectCooldown > 0 ? (
                     <span className="action-timer">{state.ejectCooldown.toFixed(1)}s</span>
                   ) : (
-                    <kbd>{state.mode === 'wasd' ? 'F' : 'W'}</kbd>
+                    <kbd>Click</kbd>
                   )}
                 </ArenaActionButton>
-                {state.species && (
-                  <button
-                    className="game-action hud-panel cycle-pack"
-                    aria-label="Cycle purchased ability"
-                    onClick={() => {
-                      session.cycleAbility()
-                      surface.current?.focus()
-                    }}
-                  >
-                    Cycle <kbd>E</kbd>
-                  </button>
-                )}
-                {mode.abilities && (
-                  <AbilityControl
+                {mode.abilities && mode.evolution && (
+                  <AbilityBar
                     state={state}
-                    activate={() => {
-                      session.activateAbility()
+                    cast={(id) => {
+                      session.castAbility(id)
                       surface.current?.focus({ preventScroll: true })
                     }}
                   />
@@ -628,8 +581,6 @@ export function Sandbox({
                 className="enter-sandbox"
                 ref={respawnButton}
                 onClick={() => {
-                  setSwitching(false)
-                  setDismissed(false)
                   session.respawn()
                   surface.current?.focus({ preventScroll: true })
                 }}

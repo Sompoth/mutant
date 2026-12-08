@@ -45,11 +45,11 @@ import {
   purchaseFailure,
   abilityPackFailure,
   packMassFailure,
-  nextPurchased,
   activeForm,
   activeAbility,
   isPhased,
   abilityFailure,
+  castFailure,
 } from './evolution.js'
 import { castCounterTool } from './counter-tools.js'
 import {
@@ -576,21 +576,19 @@ export class Arena {
     const aggressive = input.split || input.eject
     if (aggressive && activeAbility(player, this.tick)?.cancelsOnAggression)
       this.cancelAbility(player, 'aggression')
-    const equip = this.mode.evolution
-      ? (input.evolve ?? (input.cycle ? nextPurchased(player) : undefined))
-      : undefined
-    if (input.cycle && !equip)
-      this.actionFailures.set(player.id, 'Buy a pack with available charges.')
+    // An ability key sends `evolve` and `ability` together: equip that form and cast it at once.
+    const equip = this.mode.evolution ? input.evolve : undefined
     if (equip !== undefined) {
       if (!isSpecies(equip)) return
-      const failure = purchaseFailure(player, equip, mass)
+      const failure =
+        input.ability && this.mode.abilities
+          ? castFailure(player, this.tick, equip, mass)
+          : purchaseFailure(player, equip, mass)
       if (failure || (equip !== player.species && activeAbility(player, this.tick))) {
         this.actionFailures.set(player.id, failure ?? 'Switch after the active ability ends.')
         return
       }
-      if (player.charges[equip] === undefined) {
-        this.buyAbility(player, equip, mass)
-      }
+      if (!player.charges[equip]) this.buyAbility(player, equip, mass)
       if (player.species !== equip) {
         player.species = player.lastSpecies = equip
         this.record('evolve', first)
@@ -608,7 +606,7 @@ export class Arena {
       this.actionFailures.set(player.id, 'Release split and eject to use stealth.')
       return
     }
-    player.charges[equipped] = player.charges[equipped]! - 1
+    player.charges = { ...player.charges, [equipped]: player.charges[equipped]! - 1 }
     this.startAbility(player, equipped, first)
   }
   private startAbility(player: Player, species: Species, cell: Cell, pickup?: Food) {
@@ -825,6 +823,18 @@ export class Arena {
     const nearby = this.index.query(cell.x - r, cell.y - r, cell.x + r, cell.y + r)
     const paths = this.rivalMotion.candidates(cell)
     const extra = paths.filter((p) => p.owner !== cell.owner && !nearby.includes(p))
+    // Rivals the attacker saw within reach at its view tick, even if they have moved on since.
+    if (
+      view !== undefined &&
+      this.rewindWindow &&
+      view < this.tick &&
+      view >= this.tick - this.rewindWindow
+    )
+      for (const id of this.rewindHistory.near(view, cell.owner, cell.x, cell.y, r)) {
+        const seen = this.entities.get(id)
+        if (seen?.kind === 'cell' && !nearby.includes(seen) && !extra.includes(seen))
+          extra.push(seen)
+      }
     const candidates = extra.length ? nearby.concat(extra).sort((a, b) => a.id - b.id) : nearby
     for (const target of candidates) {
       if (phased && target.kind !== 'cell') continue

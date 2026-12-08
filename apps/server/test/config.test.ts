@@ -46,7 +46,7 @@ describe('server configuration', () => {
       teamWarsSize: 3,
       teamWarsScoreLimit: 60,
       protectionSeconds: 1,
-      lagCompensationMs: 600,
+      lagCompensationMs: 1000,
       populationTarget: 40,
       botDifficulty: 'normal',
       botDiagnostics: false,
@@ -81,8 +81,8 @@ describe('server configuration', () => {
     ).toBe(100)
     expect(
       readArenaOptions({ ABSORPTION_LAG_COMPENSATION_ENABLED: 'true' }).lagCompensationMs,
-    ).toBe(600)
-    expect(readArenaOptions({}).lagCompensationMs).toBe(600)
+    ).toBe(1000)
+    expect(readArenaOptions({}).lagCompensationMs).toBe(1000)
     expect(() => readArenaOptions({ ABSORPTION_LAG_COMPENSATION_ENABLED: 'yes' })).toThrow(
       'ABSORPTION_LAG_COMPENSATION_ENABLED',
     )

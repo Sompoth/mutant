@@ -18,7 +18,7 @@ All defaults work without configuration. To change the client or server host, po
 
 ## Guest progression
 
-Open **Collection** in the lobby for your coin balance, cosmetic previews, daily missions and personal records. End a public life by leaving or being absorbed to bank its rewards. Once you have 8 coins, you can buy **Tidal Ink**, equip it and see it in your next arena. You can dismiss the translucent ability shop by clicking or tapping outside it or pressing Escape. Its ability packs use mass during the current life. [Progression and economy](docs/economy.md)
+Open **Collection** in the lobby for your coin balance, cosmetic previews, daily missions and personal records. End a public life by leaving or being absorbed to bank its rewards. Once you have 8 coins, you can buy **Tidal Ink**, equip it and see it in your next arena. Ability packs use mass during the current life. [Progression and economy](docs/economy.md)
 
 PostgreSQL runs locally in Docker. The server applies migrations and seeds the catalog on first connection. Local practice and guest arena entry also work during a storage outage. Run `pnpm db:up` before the integration or browser suites. Tests create isolated schemas in PostgreSQL. `TEST_DATABASE_URL` selects an alternative test database. [Stage 8 verification](docs/stage-8.md)
 
@@ -38,7 +38,7 @@ In both modes, every second of a life drains 0.2% of the organism’s current to
 
 ## Evolution
 
-Peak mass unlocks each pack for the current life. Buying a pack equips it. You can refill it in play, including during an active ability or cooldown. Every purchase costs current mass and leaves at least 10 mass. E cycles purchased packs with charges left. Q or the ability button uses one charge. Your organism returns to its ordinary form when the timer ends. A shared cooldown carries across switches. A reconnect preserves your selection and charges. A new life starts with empty packs.
+Each ability has its own key: **Q** Rapid Dash, **W** Energy Shield, **E** Spiky Carapace and **R** Stealth. The ability bar shows the same four buttons. Peak mass unlocks each ability for the current life. The first press buys a pack with current mass and uses one charge at once. Later presses use the remaining charges, and a press with an empty pack buys another one. Every purchase leaves at least 10 mass. Each ability has its own cooldown, so you can shield while the dash recharges. One ability is active at a time. Your organism returns to its ordinary form when the timer ends. A reconnect preserves your charges and cooldowns. A new life starts with empty packs. In WASD mode, W moves up and **F** casts Energy Shield.
 
 | Pack           | Peak mass | Price in mass | Uses | Active time | Cooldown |
 | -------------- | --------: | ------------: | ---: | ----------: | -------: |
@@ -67,7 +67,7 @@ Disruptor leaves a cyan bolt trail from your group’s center of mass. It can ba
 
 Ejected pellets, moving hazards and cells rebound from the walls. Glancing hits preserve sideways motion. A pellet that banks into a hazard pushes it in the direction it arrives.
 
-Glowing diamonds carry an ability that activates as soon as you eat it, including before your first evolution. It replaces the current active effect and preserves your equipped mutation, pack charges and manual cooldown. Eating a glowing hexagon adds one use of its pictured counter-tool for this life.
+Glowing diamonds carry an ability that activates as soon as you eat it, including before you unlock it. It replaces the current active effect and preserves your pack charges and cooldowns. Each arena keeps at most 16 diamonds and 16 hexagons, so they stay occasional finds. Eating a glowing hexagon adds one use of its pictured counter-tool for this life.
 
 ## World events
 
@@ -82,18 +82,17 @@ Afterward, a personal summary shows what you collected or how long you were expo
 
 You start at mass 40. Follow the food trail to the right to grow and reach a small purple dummy. Larger dummies can absorb you. A cell with at least 64 mass can eat an amber hazard. It gains the hazard’s 20 base mass plus any pellets the hazard absorbed, then fractures into available cell slots. A fresh hazard appears elsewhere. A single pellet now pushes an unobstructed hazard about 356 world units. The shared food target is 6,400 nutrients.
 
-| Control             | Action                                                                                                                                 |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Mouse or arrow keys | Point to steer. Your last mouse aim stays active over controls and outside the window. Release an arrow to brake.                      |
-| WASD                | Select **WASD** in the steering menu for keyboard movement.                                                                            |
-| Touch               | Drag the joystick to steer. Lift your finger to brake.                                                                                 |
-| Space or **Split**  | Split eligible cells toward your last aim. After the merge timer, bring siblings together or release steering to regroup.              |
-| W or **Eject**      | Tap or hold to eject. Each split cell aims at the mouse cursor. Touch uses the current heading. In WASD mode, F ejects and W moves up. |
-| Q or ability button | Activate your current species ability.                                                                                                 |
-| E or **Cycle**      | Equip the next purchased pack with charges left. Open **Ability shop** to buy another pack.                                            |
-| **Play again**      | Start another life in the same arena.                                                                                                  |
+| Control                         | Action                                                                                                            |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Mouse or arrow keys             | Point to steer. Your last mouse aim stays active over controls and outside the window. Release an arrow to brake. |
+| WASD                            | Select **WASD** in the steering menu for keyboard movement.                                                       |
+| Touch                           | Drag the joystick to steer. Lift your finger to brake.                                                            |
+| Space, right click or **Split** | Split eligible cells toward your last aim.                                                                        |
+| Left click or **Eject**         | Click or hold to eject toward the cursor. Each split cell aims at the cursor. Touch uses the current heading.     |
+| Q, W, E, R or ability bar       | Rapid Dash, Energy Shield, Spiky Carapace and Stealth. In WASD mode, F replaces W for Energy Shield.              |
+| **Play again**                  | Start another life in the same arena.                                                                             |
 
-Open **Ability shop** during a life to buy or refill packs with current mass. Refills add charges without interrupting an active ability or its cooldown. Press **E** to cycle stocked packs and **Q** to use the equipped ability. In online play, **F3** or the ping button opens live network diagnostics.
+After the merge timer, bring split cells together or release steering to regroup. In online play, **F3** or the ping button opens live network diagnostics.
 
 Absorption compares the two individual cells. The attacker needs at least 1.25 times the target’s mass. The center distance must be at most the attacker’s radius minus 35% of the target’s radius. A 125-mass cell can absorb a 100-mass cell when their centers are within about 36.9 world units, subject to protection and ability rules.
 

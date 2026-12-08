@@ -1,4 +1,9 @@
-import { networkConfig, simulationConfig } from '@mutant-io/game-config'
+import {
+  arenaConfig,
+  evolutionConfig,
+  networkConfig,
+  simulationConfig,
+} from '@mutant-io/game-config'
 import {
   absorptionVerdict,
   type AbsorptionRejection,
@@ -13,6 +18,14 @@ export function rewindTicks(ms: number) {
   return Math.floor(
     (Math.min(networkConfig.maxLagCompensationMs, ms) * simulationConfig.ticksPerSecond) / 1000,
   )
+}
+
+/** The farthest a cell can move in `ticks` under the rules: full speed plus a dash or split launch. */
+export function maxTravel(ticks: number) {
+  const fastest =
+    arenaConfig.speedAtStartMass * 1.25 +
+    Math.max(evolutionConfig.dashSpeed, arenaConfig.splitImpulse, arenaConfig.hazardMaxSpeed)
+  return (Math.max(0, ticks) * fastest) / simulationConfig.ticksPerSecond
 }
 
 type HistoricalOwner = DuelOwner & { bornAt: number }
@@ -48,9 +61,10 @@ export interface RewindDecision {
  * Authoritative end-of-tick samples for attacker-view lag compensation.
  *
  * An attacker's screen shows its own cells at the present and rivals as they were at its
- * reported view tick. A historical claim compares exactly that pair. The rival must still be
- * physically touching the attacker now, so an escape that already broke contact is never undone.
- * Losing a cell, splitting or merging breaks the rival's lineage.
+ * reported view tick. A historical claim compares exactly that pair, so what the attacker saw
+ * covered is what the host absorbs (favour the attacker, within the rewind window). The rival
+ * may have moved on since, but only by ordinary travel: a jump beyond the fastest movement the
+ * rules allow is refused. Losing a cell, splitting, merging or a portal breaks the lineage.
  */
 export class AbsorptionHistory {
   private frames = new Map<number, Frame>()
@@ -59,6 +73,15 @@ export class AbsorptionHistory {
   }
   forget(id: number) {
     for (const frame of this.frames.values()) frame.cells.delete(id)
+  }
+  /** Rival cell IDs whose viewed pose lay within `reach` of a point: candidates the present broad phase misses. */
+  near(tick: number, owner: number, x: number, y: number, reach: number) {
+    const frame = this.frames.get(tick)
+    const ids: number[] = []
+    if (!frame) return ids
+    for (const c of frame.cells.values())
+      if (c.owner !== owner && Math.hypot(c.x - x, c.y - y) <= reach + c.radius) ids.push(c.id)
+    return ids
   }
   record(
     tick: number,
@@ -102,7 +125,8 @@ export class AbsorptionHistory {
     if (!cap) return { tick, reason: 'disabled' }
     if (!Number.isSafeInteger(tick) || tick < now - cap || tick >= now)
       return { tick, reason: 'outside-window' }
-    if (current.distance > cell.radius + target.radius) return { tick, reason: 'escaped' }
+    if (current.distance > cell.radius + target.radius + maxTravel(now - tick))
+      return { tick, reason: 'escaped' }
     const frame = this.frames.get(tick)
     const seen = frame?.cells.get(target.id),
       owner = frame?.players.get(cell.owner)

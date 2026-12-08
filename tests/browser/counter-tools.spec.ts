@@ -10,7 +10,7 @@ test('uses every counter-tool from the arena controls with independent cooldowns
   const tools = page.getByRole('group', { name: 'Counter-tools' })
   await expect(tools).toBeVisible()
   const bounds = await tools.boundingBox()
-  const slot = await page.locator('.ability-slot').boundingBox()
+  const slot = await page.getByRole('group', { name: 'Abilities' }).boundingBox()
   if (bounds && slot)
     expect(
       bounds.y + bounds.height <= slot.y ||

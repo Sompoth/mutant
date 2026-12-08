@@ -61,7 +61,7 @@ async function fixture(start = at(0)) {
         'world-boss',
         'world-boss',
       ],
-      species: ['predator', 'titan', 'lancer', 'phantom'],
+      species: ['predator', 'titan', 'spiky', 'phantom'],
       abilityCasts: 12,
       counters: 10,
       bestMulti: 5,

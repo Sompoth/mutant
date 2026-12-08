@@ -233,7 +233,9 @@ test('split cells fire toward the desktop cursor or the touch heading on the ord
       const { width, height } = page.viewportSize()!
       await page.keyboard.down('d')
       await page.mouse.move(width / 2, height * 0.37)
-      await page.keyboard.press('f')
+      // Left click ejects; the held movement key keeps keyboard steering.
+      await page.mouse.down()
+      await page.mouse.up()
       await page.keyboard.up('d')
     }
     const shots = () =>
