@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Icon } from './Icons'
+import { useBackdropDismiss } from './backdrop'
 export function FieldDialog({
   title,
   close,
   children,
-  dismissOnBackdrop = false,
+  dismissOnBackdrop = true,
 }: {
   title: string
   close: () => void
@@ -12,7 +13,8 @@ export function FieldDialog({
   dismissOnBackdrop?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null),
-    id = useId()
+    id = useId(),
+    backdrop = useBackdropDismiss(close)
   useEffect(() => {
     const el = ref.current!
     el.showModal()
@@ -28,17 +30,7 @@ export function FieldDialog({
         event.preventDefault()
         close()
       }}
-      onClick={(event) => {
-        if (!dismissOnBackdrop || event.target !== event.currentTarget) return
-        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
-        if (
-          event.clientX < left ||
-          event.clientX > right ||
-          event.clientY < top ||
-          event.clientY > bottom
-        )
-          close()
-      }}
+      {...(dismissOnBackdrop ? backdrop : {})}
     >
       <div className="settings-head">
         <h2 id={id}>{title}</h2>

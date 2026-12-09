@@ -2,6 +2,7 @@ import { clanLogos, clanLogosById, clanRules } from '@mutant-io/game-config'
 import type { GroupView } from '@mutant-io/shared'
 import { useEffect, useState } from 'react'
 import { field } from '../../network/social'
+import { logoPng } from './logo-png'
 import {
   formatMoney,
   readPaymentCatalog,
@@ -9,37 +10,17 @@ import {
   type CommercialOfferView,
 } from '../../network/payments'
 
-/** Downscales a chosen image onto a square canvas and returns it as base64 PNG. */
-async function logoPng(file: File) {
-  const bitmap = await createImageBitmap(file)
-  const size = clanRules.customLogoSize,
-    canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  // Cover the square from the image's centre.
-  const scale = Math.max(size / bitmap.width, size / bitmap.height)
-  const w = bitmap.width * scale,
-    h = bitmap.height * scale
-  ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h)
-  bitmap.close()
-  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'))
-  if (!blob || blob.size > clanRules.customLogoMaxBytes)
-    throw Error('That image is too detailed. Try a simpler logo.')
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  let binary = ''
-  for (const b of bytes) binary += String.fromCharCode(b)
-  return btoa(binary)
-}
-
 /** What the arena shows above members' cells: the logo when there is one, else the name. */
 export function ClanMarkPreview({ clan }: { clan: GroupView }) {
   const glyph = clan.logo ? clanLogosById.get(clan.logo)?.glyph : undefined
+  // A selected logo that is not built in is admin art, served like an upload.
+  const image = glyph ? undefined : (clan.logo ?? clan.customLogo)
   return (
     <span className="clan-mark" aria-label="Arena mark">
       {glyph ? (
         <span aria-hidden="true">{glyph}</span>
-      ) : clan.customLogo ? (
-        <img src={'/arena-net/social/clan-logo/' + clan.customLogo} alt="" width={24} height={24} />
+      ) : image ? (
+        <img src={'/arena-net/social/clan-logo/' + image} alt="" width={24} height={24} />
       ) : (
         <span>[{clan.name}]</span>
       )}
@@ -126,6 +107,29 @@ export function ClanIdentity({
                 <small>
                   {owned.has(logo.id) ? (shown ? 'Shown' : 'Owned') : `${logo.price} 💎`}
                 </small>
+              </button>
+            </li>
+          )
+        })}
+        {(clan.logoArt ?? []).map((art) => {
+          const shown = clan.logo === art.id
+          return (
+            <li key={art.id}>
+              <button
+                aria-pressed={shown}
+                aria-label={
+                  owned.has(art.id)
+                    ? (shown ? 'Showing ' : 'Show ') + art.label
+                    : `Buy ${art.label} for ${art.price} crystals`
+                }
+                onClick={() =>
+                  owned.has(art.id)
+                    ? cmd('set-logo', { logo: art.id }, 'Clan logo shown.')
+                    : cmd('buy-logo', { logo: art.id }, 'Clan logo bought.')
+                }
+              >
+                <img src={'/arena-net/social/clan-logo/' + art.id} alt="" width={28} height={28} />
+                <small>{owned.has(art.id) ? (shown ? 'Shown' : 'Owned') : `${art.price} 💎`}</small>
               </button>
             </li>
           )

@@ -896,7 +896,7 @@ it('migrates a version 17 database to the latest without changing balances, inve
     await migrate(db.sql)
     await migrate(db.sql)
     expect(await fingerprint()).toBe(before)
-    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(29)
+    expect((await db.sql`select max(version)::int v from schema_versions`)[0]!.v).toBe(30)
     expect(await db.sql`select id from commercial_products`).toHaveLength(20)
     expect(await db.sql`select 1 from commercial_product_changes`).toHaveLength(20)
     expect(await reconcile(db.sql)).toEqual([])

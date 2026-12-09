@@ -3,6 +3,7 @@ import { testDatabase } from './database.js'
 import { createGameServer } from '../src/server.js'
 import { AdminHttp } from '../src/admin/http.js'
 import { PaymentStore } from '../src/payments/orders.js'
+import { png } from './logo-png.js'
 
 it('lets only verified admins use the portal, records every change and survives restart', async () => {
   const db = await testDatabase(),
@@ -128,6 +129,25 @@ it('lets only verified admins use the portal, records every change and survives 
         .restricted,
     ).toBe(false)
 
+    // Catalog logo art: uploaded with a name and price, repriced and retired, every change audited.
+    const art = await json(
+      await call('/admin/clan-logo-art/add', boss, {
+        label: 'Phoenix',
+        price: 90,
+        image: png().toString('base64'),
+      }),
+    )
+    expect(art).toMatchObject({ label: 'Phoenix', price: 90, enabled: true })
+    expect(
+      (await call('/admin/clan-logo-art/add', boss, { label: 'Bad', price: 90, image: 'x' }))
+        .status,
+    ).toBe(400)
+    await json(await call('/admin/clan-logo-art/edit', boss, { id: art.id, price: 120 }))
+    await json(await call('/admin/clan-logo-art/edit', boss, { id: art.id, enabled: false }))
+    expect(await json(await call('/admin/clan-logo-art', boss))).toEqual([
+      expect.objectContaining({ id: art.id, price: 120, enabled: false, sold: 0 }),
+    ])
+
     // Admins added in the portal gain access at once and lose it on removal.
     await json(await call('/admin/admins/add', boss, { email: 'Helper@Example.test' }))
     const helper = await register('helper@example.test')
@@ -179,6 +199,9 @@ it('lets only verified admins use the portal, records every change and survives 
       'payments.checkout-pause',
       'admin.remove',
       'admin.add',
+      'clan-logo-art.edit',
+      'clan-logo-art.edit',
+      'clan-logo-art.add',
       'player.unrestrict',
       'player.restrict',
       'player.adjust',

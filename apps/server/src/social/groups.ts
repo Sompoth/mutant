@@ -8,6 +8,7 @@ import { notice, PresenceBook } from './friends.js'
 import { defaultClanName } from '@mutant-io/game-config'
 import {
   buyClanLogo,
+  clanArt,
   chosenClanName,
   logoCredits,
   selectClanLogo,
@@ -62,6 +63,11 @@ export class Groups {
               await this.sql`select logo from clan_logos where clan=${group.id} order by logo`
             ).map((l) => String(l.logo)),
             logoCredits: await logoCredits(this.sql, owner),
+            logoArt: (await clanArt(this.sql, group.id)).map(({ id, label, price }) => ({
+              id,
+              label,
+              price,
+            })),
           }
         : {}
     return {

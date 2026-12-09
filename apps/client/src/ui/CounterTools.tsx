@@ -48,7 +48,7 @@ export function CounterTools({
         </button>
       </div>
       {open && (
-        <FieldDialog title="Refill tools" close={() => setOpen(false)} dismissOnBackdrop>
+        <FieldDialog title="Refill tools" close={() => setOpen(false)}>
           <div className="tool-shop">
             <div className="refill-balance">
               <span>Available to spend</span>

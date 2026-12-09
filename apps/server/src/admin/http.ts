@@ -26,7 +26,13 @@ import type { PaymentStore } from '../payments/orders.js'
 import type { PaymentOperations } from '../payments/operations.js'
 import { orderRow } from '../payments/operations.js'
 import { validEmail } from './schema.js'
-import { banClanLogo, logoReview } from '../social/clan-identity.js'
+import {
+  addLogoArt,
+  banClanLogo,
+  editLogoArt,
+  logoArt,
+  logoReview,
+} from '../social/clan-identity.js'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null ? null : String(v))
@@ -242,6 +248,8 @@ export class AdminHttp {
         return this.admins()
       case '/admin/clan-logos':
         return logoReview(this.sql)
+      case '/admin/clan-logo-art':
+        return logoArt(this.sql)
       case '/admin/audit':
         return this.audit(q('before'))
       case '/admin/finance/dashboard': {
@@ -320,6 +328,24 @@ export class AdminHttp {
         )
         if (clan) this.clanChanged?.(clan)
         return { banned: true }
+      }
+      case '/admin/clan-logo-art/add': {
+        const input = { label: body.label, price: body.price, image: body.image }
+        // The audit records the name and price, not the image.
+        return this.audited(
+          who,
+          'clan-logo-art.add',
+          null,
+          { label: body.label, price: body.price },
+          (tx) => addLogoArt(tx, who.account, input),
+        )
+      }
+      case '/admin/clan-logo-art/edit': {
+        const id = account(body.id),
+          changes = { label: body.label, price: body.price, enabled: body.enabled }
+        return this.audited(who, 'clan-logo-art.edit', id, changes, (tx) =>
+          editLogoArt(tx, id, changes),
+        )
       }
       case '/admin/player/adjust': {
         const target = account(body.account),

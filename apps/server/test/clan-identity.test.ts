@@ -1,53 +1,23 @@
 import { randomUUID } from 'node:crypto'
-import { deflateSync } from 'node:zlib'
 import { it, expect } from 'vitest'
 import { clanLogosById, clanRules } from '@mutant-io/game-config'
 import { testDatabase } from './database.js'
+import { chunk, png } from './logo-png.js'
 import { Profiles } from '../src/social/profiles.js'
 import { PresenceBook } from '../src/social/friends.js'
 import { Groups } from '../src/social/groups.js'
 import {
+  addLogoArt,
   banClanLogo,
   clanMark,
+  editLogoArt,
+  logoArt,
   logoImage,
   reconcileClanLogos,
   validLogoPng,
 } from '../src/social/clan-identity.js'
 import { adjustBalance, fulfillProduct } from '../src/progression/shop.js'
 import { migrate, reconcile } from '../src/progression/schema.js'
-
-function crc32(bytes: Buffer) {
-  let c = 0xffffffff
-  for (const b of bytes) {
-    c ^= b
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-  }
-  return (c ^ 0xffffffff) >>> 0
-}
-function chunk(type: string, data: Buffer) {
-  const head = Buffer.alloc(8)
-  head.writeUInt32BE(data.length)
-  head.write(type, 4, 'latin1')
-  const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])))
-  return Buffer.concat([head, data, crc])
-}
-/** An RGBA PNG of one colour, with optional extra chunks before IEND. */
-function png(size: number = clanRules.customLogoSize, extra: Buffer[] = []) {
-  const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(size, 0)
-  ihdr.writeUInt32BE(size, 4)
-  ihdr[8] = 8
-  ihdr[9] = 6
-  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(size * 4, 0x7f)])
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(Buffer.concat(Array(size).fill(row)))),
-    ...extra,
-    chunk('IEND', Buffer.alloc(0)),
-  ])
-}
 
 it('numbers clans, names them after the number, sells logos and spends logo credits once', async () => {
   const db = await testDatabase()
@@ -177,6 +147,90 @@ it('numbers clans, names them after the number, sells logos and spends logo cred
     expect(await db.sql`select 1 from clan_logos where clan is null`).toHaveLength(1)
     expect(await reconcileClanLogos(db.sql)).toHaveLength(0)
     expect(second).not.toBe(first)
+  } finally {
+    await db.close()
+  }
+})
+
+it('sells admin logo art at its current price and keeps retired art with its owners', async () => {
+  const db = await testDatabase()
+  try {
+    const presence = new PresenceBook({ where: () => undefined }),
+      g = new Groups(db.sql, presence, true),
+      admin = randomUUID()
+    const profiles = new Profiles(db.repo, { origin: 'http://localhost', clans: true })
+    const player = async (name: string) => {
+      const id = await db.repo.authenticate(await db.repo.session())
+      await profiles.me(id)
+      await profiles.edit(id, {
+        username: name,
+        label: name,
+        avatar: 'phage',
+        visibility: 'public',
+        show_presence: true,
+        accept_requests: true,
+      })
+      return id
+    }
+    const lead = await player('artlead')
+    const clan = await g.mutate(lead, 'clan', 'create', {})
+    const add = (input: Record<string, unknown>) =>
+      db.sql.begin((tx) =>
+        addLogoArt(tx, admin, { label: input.label, price: input.price, image: input.image }),
+      )
+    const image = png().toString('base64')
+    await expect(add({ label: '', price: 50, image })).rejects.toThrow('name')
+    await expect(add({ label: 'Phoenix', price: 0, image })).rejects.toThrow('Price')
+    await expect(
+      add({ label: 'Phoenix', price: 50, image: png(64).toString('base64') }),
+    ).rejects.toThrow()
+    const art = await add({ label: ' Phoenix ', price: 50, image })
+    expect(art).toMatchObject({ label: 'Phoenix', price: 50, enabled: true })
+    expect((await logoImage(db.sql, art.id))?.toString('base64')).toBe(image)
+    expect((await g.list(lead, 'clan'))!.logoArt).toEqual([
+      { id: art.id, label: 'Phoenix', price: 50 },
+    ])
+
+    // A new price applies to the next purchase; the debit matches the price paid.
+    await db.sql.begin((tx) => editLogoArt(tx, art.id, { price: 70 }))
+    await adjustBalance(db.sql, {
+      source: randomUUID(),
+      account: lead,
+      currency: 'crystals',
+      amount: 69,
+      reason: 'test',
+      at: new Date(),
+    })
+    await expect(g.mutate(lead, 'clan', 'buy-logo', { logo: art.id })).rejects.toThrow(
+      'Insufficient',
+    )
+    await adjustBalance(db.sql, {
+      source: randomUUID(),
+      account: lead,
+      currency: 'crystals',
+      amount: 1,
+      reason: 'test',
+      at: new Date(),
+    })
+    await g.mutate(lead, 'clan', 'buy-logo', { logo: art.id })
+    const mark = await clanMark(db.sql, lead)
+    expect(mark).toMatchObject({ image: art.id })
+    expect(mark?.logo).toBeUndefined()
+    expect((await logoArt(db.sql))[0]).toMatchObject({ id: art.id, price: 70, sold: 1 })
+    expect(await reconcile(db.sql)).toHaveLength(0)
+    expect(await reconcileClanLogos(db.sql)).toHaveLength(0)
+
+    // Retired art leaves the shop for everyone else but stays with the clan that owns it.
+    await db.sql.begin((tx) => editLogoArt(tx, art.id, { enabled: false }))
+    const other = await player('artother')
+    await g.mutate(other, 'clan', 'create', {})
+    expect((await g.list(other, 'clan'))!.logoArt).toEqual([])
+    await expect(g.mutate(other, 'clan', 'buy-logo', { logo: art.id })).rejects.toThrow('Unknown')
+    expect((await g.list(lead, 'clan'))!.logoArt).toHaveLength(1)
+    await g.mutate(lead, 'clan', 'set-logo', { logo: null })
+    await g.mutate(lead, 'clan', 'set-logo', { logo: art.id })
+    expect(await clanMark(db.sql, lead)).toMatchObject({ image: art.id })
+    expect(clan).toBeTruthy()
   } finally {
     await db.close()
   }

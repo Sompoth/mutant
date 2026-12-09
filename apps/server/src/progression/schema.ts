@@ -30,6 +30,7 @@ import {
   clanIdentitySchema,
   clanTaglessSchema,
   seedClanLogoOffer,
+  clanLogoArtSchema,
 } from '../social/clan-identity.js'
 
 export const localDatabase = 'postgresql://mutant:mutant_local@127.0.0.1:15432/mutant'
@@ -265,6 +266,11 @@ export async function migrate(
       // Crystal arena packs, free pack credits and the daily login wheel.
       await tx.unsafe(arenaPackSchema)
       await tx`insert into schema_versions(version) values(29)`
+    }
+    if (!versions.some((v) => v.version === 30)) {
+      // Admin-uploaded clan logo art with crystal prices.
+      await tx.unsafe(clanLogoArtSchema)
+      await tx`insert into schema_versions(version) values(30)`
     }
   })
 }

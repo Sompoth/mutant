@@ -83,6 +83,11 @@ export interface GroupView {
   ownedLogos?: string[]
   /** Clans only: the viewer's unused custom-logo upload credits. */
   logoCredits?: number
+  /**
+   * Clans only: admin-uploaded logo art on sale, plus retired art the clan owns. Its image is
+   * served at `clan-logo/<id>`; `logo` names the art when it is shown.
+   */
+  logoArt?: { id: string; label: string; price: number }[]
   kind: GroupKind
   members: (PlayerCard & { role: GroupRole; ready: boolean; presence: Presence })[]
   applications: PlayerCard[]

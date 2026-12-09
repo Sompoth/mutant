@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/barlow": "5.2.6",
     "@fontsource/barlow-condensed": "5.2.6",
     "@fontsource/ibm-plex-mono": "5.2.6",
     "@mutant-io/game-config": "workspace:*",

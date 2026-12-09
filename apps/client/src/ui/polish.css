@@ -1,0 +1,263 @@
+/*
+ * Shared finish for menus and dialogs, loaded after every other stylesheet. One set of tokens
+ * gives tabs, buttons, inputs and dialogs the same shape everywhere. Component files keep their
+ * layout; this file only settles type, colour, radius and states.
+ */
+:root {
+  --ink: #e9f2f1;
+  --ink-muted: #a7bbbf;
+  --ink-faint: #7f9499;
+  --line: rgba(150, 196, 190, 0.16);
+  --line-strong: rgba(150, 196, 190, 0.3);
+  --surface: #121d2a;
+  --surface-top: #162333;
+  --field: rgba(5, 12, 20, 0.62);
+  --accent: #58e4c8;
+  --accent-soft: rgba(88, 228, 200, 0.13);
+  --accent-line: rgba(88, 228, 200, 0.5);
+  --radius: 9px;
+  --radius-lg: 16px;
+  --ease: 140ms ease;
+  font-family:
+    'Barlow',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  font-size: 15px;
+  /* Barlow is narrower than the monospace face it replaces; match its x-height. */
+  font-size-adjust: 0.52;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Display type keeps its own proportions. */
+h1,
+h2,
+h3,
+h4,
+[class*='title'],
+[class*='heading'] {
+  font-size-adjust: none;
+}
+
+/* Numbers and small technical labels keep the monospace face. */
+.wallet,
+.diagnostics,
+kbd,
+code {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+/* Dialogs ---------------------------------------------------------------------------------- */
+.settings-dialog {
+  background: linear-gradient(180deg, var(--surface-top), var(--surface) 70%);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    0 30px 90px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+  line-height: 1.45;
+}
+.settings-dialog::backdrop {
+  background: rgba(3, 7, 14, 0.7);
+  backdrop-filter: blur(4px);
+}
+.settings-head {
+  background: var(--surface-top);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+.settings-head h2 {
+  font-size: 30px;
+  letter-spacing: 0.01em;
+  color: #f3f8f7;
+}
+.settings-head .icon-button {
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  transition:
+    background var(--ease),
+    border-color var(--ease);
+}
+.settings-head .icon-button:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--line-strong);
+}
+.lobby-dialog p {
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+.lobby-dialog h3,
+.lobby-dialog h4 {
+  color: #eef6f4;
+  letter-spacing: 0.015em;
+}
+.lobby-dialog .shop-jumps {
+  background: var(--surface-top);
+  box-shadow: 0 10px 14px -12px #000;
+}
+
+/* Tabs and filter chips: one pill style everywhere. --------------------------------------- */
+.lobby-dialog .field-book nav,
+.lobby-dialog .missions-head nav,
+.lobby-dialog .guest-collection nav,
+.lobby-dialog .shop-jumps,
+.lobby-dialog .organism-species,
+.lobby-dialog .shop-collections {
+  gap: 6px;
+}
+.lobby-dialog .field-book nav button,
+.lobby-dialog .missions-head nav button,
+.lobby-dialog .guest-collection nav button,
+.lobby-dialog .shop-jumps button,
+.lobby-dialog .organism-species button,
+.lobby-dialog .shop-collections button {
+  flex: none;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--ink-muted);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background var(--ease),
+    border-color var(--ease),
+    color var(--ease);
+}
+.lobby-dialog .field-book nav button:hover,
+.lobby-dialog .missions-head nav button:hover,
+.lobby-dialog .guest-collection nav button:hover,
+.lobby-dialog .shop-jumps button:hover,
+.lobby-dialog .organism-species button:hover,
+.lobby-dialog .shop-collections button:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.07);
+}
+.lobby-dialog .field-book nav button[aria-current],
+.lobby-dialog .missions-head nav button[aria-pressed='true'],
+.lobby-dialog .guest-collection nav button[aria-pressed='true'],
+.lobby-dialog .organism-species button[aria-pressed='true'],
+.lobby-dialog .shop-collections button[aria-pressed='true'] {
+  color: #e6fff8;
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.lobby-dialog .missions-head nav button[aria-pressed='true'] .mission-badge {
+  background: var(--accent);
+  color: #06231c;
+}
+.lobby-dialog .field-book nav {
+  gap: 4px;
+}
+.lobby-dialog .field-book nav button {
+  padding-inline: 9px;
+}
+@media (max-width: 600px) {
+  .lobby-dialog .field-book nav {
+    gap: 6px;
+  }
+  .lobby-dialog .field-book nav button {
+    padding-inline: 4px;
+  }
+}
+
+/* Buttons ---------------------------------------------------------------------------------- */
+.lobby-dialog .field-book button:not(nav button),
+.lobby-dialog .missions > button,
+.lobby-dialog .guest-collection button:not(nav button),
+.lobby-dialog .shop-action,
+.lobby-dialog .pass-seasons button {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+  font-weight: 500;
+  transition:
+    background var(--ease),
+    border-color var(--ease),
+    transform var(--ease);
+}
+.lobby-dialog .field-book button:not(nav button):hover:not(:disabled),
+.lobby-dialog .missions > button:hover:not(:disabled),
+.lobby-dialog .guest-collection button:not(nav button):hover:not(:disabled),
+.lobby-dialog .shop-action:hover:not(:disabled),
+.lobby-dialog .pass-seasons button:hover {
+  border-color: var(--accent-line);
+  background: rgba(88, 228, 200, 0.08);
+}
+.lobby-dialog .field-book button[aria-pressed='true']:not(nav button),
+.lobby-dialog .guest-collection button[aria-pressed='true']:not(nav button),
+.lobby-dialog .pass-seasons button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: #e6fff8;
+}
+/* The action that completes a form or claims a reward. */
+.lobby-dialog .field-book form > button:not(nav button),
+.lobby-dialog .missions .mission-claim,
+.lobby-dialog .shop-detail .shop-action {
+  min-height: 40px;
+  border-color: rgba(88, 228, 200, 0.6);
+  background: linear-gradient(180deg, rgba(88, 228, 200, 0.26), rgba(88, 228, 200, 0.14));
+  color: #effffa;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.lobby-dialog .field-book form > button:not(nav button):hover:not(:disabled),
+.lobby-dialog .missions .mission-claim:hover:not(:disabled),
+.lobby-dialog .shop-detail .shop-action:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(88, 228, 200, 0.36), rgba(88, 228, 200, 0.2));
+  border-color: var(--accent);
+}
+.lobby-dialog button:focus-visible,
+.settings-dialog button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.lobby-dialog button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Fields ----------------------------------------------------------------------------------- */
+.guest-field input,
+.lobby-dialog input:not([type='checkbox']):not([type='radio']):not([type='range']),
+.lobby-dialog select,
+.settings-dialog select {
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  transition:
+    border-color var(--ease),
+    box-shadow var(--ease);
+}
+.lobby-dialog input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
+.lobby-dialog select:focus,
+.settings-dialog select:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px rgba(88, 228, 200, 0.15);
+}
+.lobby-dialog input::placeholder {
+  color: var(--ink-faint);
+}
+.lobby-dialog input[type='checkbox'],
+.settings-dialog input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+}
+.lobby-dialog label {
+  color: var(--ink);
+  font-weight: 500;
+}

@@ -52,6 +52,20 @@ update social_groups set tag=null where tag is not null;
 drop index if exists clan_tag;
 alter table social_groups add constraint group_identity check((kind='party' and name is null and tag is null) or (kind='clan' and name is not null and tag is null));
 `
+/**
+ * Schema version 30. Admins upload catalog logo art with a label and a crystal price. A clan buys
+ * art like a built-in logo: `clan_logos` and `social_groups.logo` hold the art's id. Retired art
+ * is no longer sold, but clans that bought it keep showing it.
+ */
+export const clanLogoArtSchema = `
+create table clan_logo_art (
+ id uuid primary key, label text not null check(length(label) between 1 and 32),
+ price integer not null check(price between 1 and 100000), image bytea not null, digest text not null,
+ enabled boolean not null default true, created_by uuid not null, created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);
+create index clan_logo_art_order on clan_logo_art(created_at);
+`
 /** Adds the custom-logo offer to a catalog seeded before it existed. */
 export async function seedClanLogoOffer(tx: TransactionSql, at: Date) {
   const o = commercialOffersById.get(clanRules.customLogoProduct)!
@@ -67,26 +81,32 @@ export async function seedClanLogoOffer(tx: TransactionSql, at: Date) {
 type Db = Sql | TransactionSql
 /** The mark of the account's clan, or undefined outside a clan. */
 export async function clanMark(db: Db, account: string): Promise<ClanMark | undefined> {
-  const [row] = await db`select g.number,g.name,g.logo,c.id as image from group_members m
+  const [row] =
+    await db`select g.number,g.name,g.logo,a.id as art,c.id as image from group_members m
     join social_groups g on g.id=m.group_id
+    left join clan_logo_art a on a.id::text=g.logo
     left join clan_custom_logos c on c.id=g.custom_logo and c.banned_at is null
     where m.account=${account} and m.kind='clan'`
   return row ? markOf(row) : undefined
 }
 /** Marks for every member of one clan, for a live arena update. */
 export async function clanMembers(db: Db, clan: string) {
-  const rows = await db`select m.account,g.number,g.name,g.logo,c.id as image from group_members m
+  const rows =
+    await db`select m.account,g.number,g.name,g.logo,a.id as art,c.id as image from group_members m
     join social_groups g on g.id=m.group_id
+    left join clan_logo_art a on a.id::text=g.logo
     left join clan_custom_logos c on c.id=g.custom_logo and c.banned_at is null
     where g.id=${clan}`
   return rows.map((r) => ({ account: String(r.account), mark: markOf(r) }))
 }
 function markOf(row: Record<string, unknown>): ClanMark {
   const logo = typeof row.logo === 'string' && clanLogosById.has(row.logo) ? row.logo : undefined
+  // Admin art is an image served from the same route as uploads, so the wire is unchanged.
+  const image = row.art ? String(row.art) : row.image ? String(row.image) : undefined
   return {
     number: Number(row.number),
     name: String(row.name),
-    ...(logo ? { logo } : row.image ? { image: String(row.image) } : {}),
+    ...(logo ? { logo } : image ? { image } : {}),
   }
 }
 /** Unused custom-logo uploads paid for by the account. A revoked grant no longer counts. */
@@ -105,7 +125,8 @@ export function chosenClanName(name: string, number: number | null) {
 }
 /** Buys a catalog logo for the clan from the buyer's crystals and shows it. Locks the profile. */
 export async function buyClanLogo(tx: TransactionSql, clan: string, buyer: string, id: unknown) {
-  const logo = typeof id === 'string' ? clanLogosById.get(id) : undefined
+  const logo =
+    typeof id === 'string' ? (clanLogosById.get(id) ?? (await artFor(tx, id))) : undefined
   if (!logo) throw new AccountError(400, 'Unknown clan logo.')
   const [owner] = await tx`select crystals from profiles where id=${buyer} for update`
   if (!owner) throw new AccountError(404, 'Account unavailable.')
@@ -117,6 +138,84 @@ export async function buyClanLogo(tx: TransactionSql, clan: string, buyer: strin
   await changeBalance(tx, buyer, 'crystals', -logo.price, 'clan-logo', purchase)
   await tx`update social_groups set logo=${logo.id} where id=${clan}`
 }
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** Admin art on sale, with its current price. Retired art cannot be bought. */
+async function artFor(tx: TransactionSql, id: string) {
+  if (!uuid.test(id)) return undefined
+  const [row] = await tx`select id,price from clan_logo_art where id=${id} and enabled for share`
+  return row ? { id: String(row.id), price: Number(row.price) } : undefined
+}
+export interface LogoArt {
+  id: string
+  label: string
+  price: number
+  enabled: boolean
+}
+const artRow = (r: Record<string, unknown>): LogoArt => ({
+  id: String(r.id),
+  label: String(r.label),
+  price: Number(r.price),
+  enabled: Boolean(r.enabled),
+})
+/** Art a clan can buy, and retired art it already owns, oldest first. */
+export async function clanArt(db: Db, clan: string) {
+  const rows = await db`select id,label,price,enabled from clan_logo_art a
+    where enabled or exists(select 1 from clan_logos l where l.clan=${clan} and l.logo=a.id::text)
+    order by created_at,id`
+  return rows.map(artRow)
+}
+/** Every piece of art, for the admin portal. */
+export async function logoArt(sql: Sql) {
+  const rows = await sql`select a.id,a.label,a.price,a.enabled,a.created_at,
+    (select count(*)::int from clan_logos l where l.logo=a.id::text) as sold
+    from clan_logo_art a order by a.created_at desc,a.id`
+  return rows.map((r) => ({
+    ...artRow(r),
+    sold: Number(r.sold),
+    createdAt: new Date(r.created_at).toISOString(),
+  }))
+}
+function artLabel(value: unknown) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 32)
+    throw new AccountError(400, 'Give the logo a name of 1 to 32 characters.')
+  return value.trim()
+}
+function artPrice(value: unknown) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 100_000)
+    throw new AccountError(400, 'Price the logo between 1 and 100,000 crystals.')
+  return value
+}
+/** Adds admin art to the clan logo catalog. The image passes the same checks as an upload. */
+export async function addLogoArt(
+  tx: TransactionSql,
+  admin: string,
+  input: { label: unknown; price: unknown; image: unknown },
+) {
+  const label = artLabel(input.label),
+    price = artPrice(input.price),
+    png = validLogoPng(input.image),
+    id = randomUUID()
+  await tx`insert into clan_logo_art(id,label,price,image,digest,created_by)
+    values(${id},${label},${price},${png},${createHash('sha256').update(png).digest('hex')},${admin})`
+  return { id, label, price, enabled: true }
+}
+/** Renames, reprices, retires or restores art. Past purchases keep the price they paid. */
+export async function editLogoArt(
+  tx: TransactionSql,
+  id: string,
+  input: { label?: unknown; price?: unknown; enabled?: unknown },
+) {
+  const [row] = await tx`select label,price,enabled from clan_logo_art where id=${id} for update`
+  if (!row) throw new AccountError(404, 'Unknown logo.')
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean')
+    throw new AccountError(400, 'Choose whether the logo is on sale.')
+  const label = input.label === undefined ? String(row.label) : artLabel(input.label),
+    price = input.price === undefined ? Number(row.price) : artPrice(input.price),
+    enabled = input.enabled === undefined ? Boolean(row.enabled) : input.enabled
+  await tx`update clan_logo_art set label=${label},price=${price},enabled=${enabled},updated_at=now() where id=${id}`
+  return { id, label, price, enabled }
+}
+
 /** Selects an owned catalog logo, or with null falls back to the custom logo, then the name. */
 export async function selectClanLogo(tx: TransactionSql, clan: string, id: unknown) {
   if (id !== null) {
@@ -220,9 +319,10 @@ export async function uploadClanLogo(
   await tx`update social_groups set custom_logo=${id},logo=null where id=${clan}`
   return id
 }
-/** The image of an unbanned upload, or undefined. */
+/** The image of an unbanned upload or of admin art, or undefined. */
 export async function logoImage(sql: Sql, id: string) {
-  const [row] = await sql`select image from clan_custom_logos where id=${id} and banned_at is null`
+  const [row] = await sql`select image from clan_custom_logos where id=${id} and banned_at is null
+    union all select image from clan_logo_art where id=${id} limit 1`
   return row ? Buffer.from(row.image as Uint8Array) : undefined
 }
 /** Uploads for moderator review, newest first. */

@@ -67,6 +67,9 @@ importers:
 
   apps/client:
     dependencies:
+      '@fontsource/barlow':
+        specifier: 5.2.6
+        version: 5.2.6
       '@fontsource/barlow-condensed':
         specifier: 5.2.6
         version: 5.2.6
@@ -500,6 +503,9 @@ packages:
 
   '@fontsource/barlow-condensed@5.2.6':
     resolution: {integrity: sha512-VCZdIGxJtdcdDflOkodQcq+aT7CllW+3Fxcu1UraVbXQd67Cw+XPbl478ICTID48zzFPKmxg4sZ6MVyJPgx1yQ==}
+
+  '@fontsource/barlow@5.2.6':
+    resolution: {integrity: sha512-+Pdt0FkBlbwq+byIEPnD6vHs1TS9CuLWEpqG3M2Jw1mA4s5Ia1DVDAInUKdO4MvsjrwvGNJmdsjgA8mQCCh4mQ==}
 
   '@fontsource/ibm-plex-mono@5.2.6':
     resolution: {integrity: sha512-LTZJNTcpoT19fmwERZNMDI+ljHueuyhF2Qn+bICJ4Y4hxBLAAoJ2MRsGnyp0QNutW6t/25eyZpvaUK1LDrCo7Q==}
@@ -2257,6 +2263,8 @@ snapshots:
       levn: 0.4.1
 
   '@fontsource/barlow-condensed@5.2.6': {}
+
+  '@fontsource/barlow@5.2.6': {}
 
   '@fontsource/ibm-plex-mono@5.2.6': {}
 

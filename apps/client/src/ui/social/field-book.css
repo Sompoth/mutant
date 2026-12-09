@@ -19,8 +19,14 @@
   align-items: center;
 }
 .field-book nav {
-  padding: 0.55rem 0 0.8rem;
-  border-bottom: 1px solid #38514b;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line, #38514b);
+}
+.field-book nav::-webkit-scrollbar {
+  display: none;
 }
 .field-book button,
 .network-trigger {
@@ -42,11 +48,13 @@
   opacity: 0.45;
   cursor: default;
 }
-.field-book nav button[aria-current],
 .field-book button[aria-pressed='true'] {
   background: #264638;
   color: #d4f3d4;
   border-color: #6ea78d;
+}
+.field-book nav + * {
+  margin-top: 14px;
 }
 .field-book h3,
 .field-book h4 {
@@ -170,12 +178,6 @@
   border: 1px solid #455d55;
 }
 @media (max-width: 600px) {
-  .field-book nav {
-    gap: 0.2rem;
-  }
-  .field-book nav button {
-    padding: 0.42rem 0.48rem;
-  }
   .profile-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

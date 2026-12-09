@@ -3,6 +3,7 @@ import type { ArenaAudio } from '../audio/arena-audio'
 import type { MotionMode, PresentationSettings, Quality } from '../game/preferences'
 import { counterToolIds, counterTools } from '@mutant-io/game-config'
 import { Icon } from './Icons'
+import { useBackdropDismiss } from './backdrop'
 import { privacySignal } from '../network/playtest'
 import { readAnalyticsPreference, saveAnalyticsPreference } from '../network/analytics'
 
@@ -15,7 +16,8 @@ export function Settings({
   audio: ArenaAudio
   onClose: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null),
+    backdrop = useBackdropDismiss(onClose)
   const prefs = useSyncExternalStore(settings.subscribe, settings.get)
   const [analytics, setAnalytics] = useState<boolean | null>(null),
     [analyticsError, setAnalyticsError] = useState('')
@@ -40,18 +42,7 @@ export function Settings({
       className="settings-dialog"
       aria-labelledby="settings-title"
       onCancel={onClose}
-      onClick={(e) => {
-        if (e.target === dialog.current) {
-          const b = dialog.current.getBoundingClientRect()
-          if (
-            e.clientX < b.left ||
-            e.clientX > b.right ||
-            e.clientY < b.top ||
-            e.clientY > b.bottom
-          )
-            onClose()
-        }
-      }}
+      {...backdrop}
     >
       <div className="settings-head">
         <h2 id="settings-title">Field settings</h2>
