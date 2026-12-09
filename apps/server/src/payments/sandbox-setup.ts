@@ -19,14 +19,19 @@ const lookup = (offer: string) => 'mutant_' + offer.replace(/[^a-z0-9]+/g, '_')
 
 async function main() {
   const offers = commercialOffers.filter((o) => o.released)
-  const existing = await stripe.prices.list({
-    lookup_keys: offers.map((o) => lookup(o.id)),
-    limit: 100,
-    active: true,
-  })
+  // Stripe accepts at most 10 lookup keys per list request.
+  const existing: Stripe.Price[] = []
+  for (let i = 0; i < offers.length; i += 10) {
+    const page = await stripe.prices.list({
+      lookup_keys: offers.slice(i, i + 10).map((o) => lookup(o.id)),
+      limit: 100,
+      active: true,
+    })
+    existing.push(...page.data)
+  }
   const ids: Record<string, string> = {}
   for (const offer of offers) {
-    const found = existing.data.find(
+    const found = existing.find(
       (p) =>
         p.lookup_key === lookup(offer.id) &&
         p.unit_amount === offer.amountMinor &&
